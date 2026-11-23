@@ -62,6 +62,7 @@ function fmtRascunhoSalvoEm(value: any): string {
 const TROCA_MAX_FOTOS = 3;
 
 export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps) {
+  const ehDegustacao = (salesCard as any)?.source === 'degustacao';
   const { toast } = useToast();
   const [, navigate] = useLocation();
   
@@ -1520,6 +1521,8 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                   </div>
                 )}
 
+                {ehDegustacao && (<p className="text-xs text-muted-foreground">Amostra de degustação: localização e logística de entrega vêm do cadastro do cliente.</p>)}
+                {!ehDegustacao && (<>
                 {/* Localização do Cliente */}
                 <div className="space-y-2">
                   <Label className="text-sm flex items-center gap-2">
@@ -1717,6 +1720,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                     )}
                   </div>
                 </div>
+                </>)}
 
                 {/* Alerta de Bloqueio */}
                 {hasOverdueDebt && (

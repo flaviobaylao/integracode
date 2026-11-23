@@ -30,7 +30,7 @@ type Degustacao = {
   sellerId?: string; vendedorNome?: string | null;
   data: string; horaInicio: string; horaFim?: string | null; local?: string | null;
   executorTipo: "honest" | "terceirizada"; empresaNome?: string | null; empresaContato?: string | null; empresaTelefone?: string | null;
-  responsavelExecucao?: string | null; materiais: string[]; materiaisOutros?: string | null; publicoEstimado?: number | null; observacoes?: string | null;
+  responsavelExecucao?: string | null; materiais: string[]; materiaisOutros?: string | null; justificativa?: string | null; observacoes?: string | null;
   salesCardId?: string | null; amostra: { codigo: string; label: string }; amostraValor?: number | null; amostraProdutos?: any[];
   chamadoId?: string | null; chamadoCodigo?: string | null; chamadoStatus?: string | null;
   criadoPorNome?: string; concluidaEm?: string | null; canceladaEm?: string | null; motivoCancelamento?: string | null;
@@ -39,12 +39,12 @@ type Cliente = { id: string; nome: string; razao?: string; documento?: string; e
 type Form = {
   customerId: string; clienteNome: string; data: string; horaInicio: string; horaFim: string; local: string;
   executorTipo: "honest" | "terceirizada"; empresaNome: string; empresaContato: string; empresaTelefone: string; responsavelExecucao: string;
-  materiais: string[]; materiaisOutros: string; publicoEstimado: string; observacoes: string;
+  materiais: string[]; materiaisOutros: string; justificativa: string; observacoes: string;
 };
 
 const FORM_VAZIO: Form = {
   customerId: "", clienteNome: "", data: "", horaInicio: "", horaFim: "", local: "", executorTipo: "honest",
-  empresaNome: "", empresaContato: "", empresaTelefone: "", responsavelExecucao: "", materiais: [], materiaisOutros: "", publicoEstimado: "", observacoes: "",
+  empresaNome: "", empresaContato: "", empresaTelefone: "", responsavelExecucao: "", materiais: [], materiaisOutros: "", justificativa: "", observacoes: "",
 };
 const FILTROS = [{ v: "aberta", l: "Em aberto" }, { v: "concluida", l: "Concluídas" }, { v: "cancelada", l: "Canceladas" }, { v: "", l: "Todas" }];
 const STATUS_COR: Record<string, string> = { aberta: "bg-amber-100 text-amber-800", concluida: "bg-green-100 text-green-800", cancelada: "bg-gray-200 text-gray-700" };
@@ -55,14 +55,20 @@ const CHAMADO_LABEL: Record<string, string> = { novo: "Novo", em_atendimento: "E
 const dBR = (s?: string | null) => { const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : "—"; };
 const dtBR = (s?: string | null) => { if (!s) return ""; const d = new Date(s); return isNaN(d.getTime()) ? String(s) : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); };
 const erroMsg = (e: any) => { const t = String(e?.message || e || "Erro"); const i = t.indexOf("{"); if (i >= 0) { try { return JSON.parse(t.slice(i)).message || t; } catch { /* texto cru */ } } return t.replace(/^\d{3}:\s*/, ""); };
+// Degustações antigas gravavam itens combinados ("Mesa / balcão"); hoje cada material é um flag.
+const MATERIAIS_LEGADO: Record<string, string[]> = {
+  "Mesa / balcão": ["Mesa", "Balcão"], "Caixa térmica / gelo": ["Caixa térmica", "Gelo"], "Banner / wind banner": ["Banner", "Wind banner"],
+  "Folder / tabela de preços": ["Folder", "Tabela de preços"], "Avental / uniforme Honest": ["Avental", "Uniforme Honest"], "Lixeira / saco de lixo": ["Lixeira", "Saco de lixo"],
+};
+const separarMateriais = (l: string[]) => Array.from(new Set(l.flatMap((m) => MATERIAIS_LEGADO[m] || [m])));
 const brl = (n?: number | null) => (n == null ? "" : n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 
 function deParaForm(d: Degustacao): Form {
   return {
     customerId: d.customerId, clienteNome: d.clienteNome, data: d.data || "", horaInicio: d.horaInicio || "", horaFim: d.horaFim || "", local: d.local || "",
     executorTipo: d.executorTipo, empresaNome: d.empresaNome || "", empresaContato: d.empresaContato || "", empresaTelefone: d.empresaTelefone || "",
-    responsavelExecucao: d.responsavelExecucao || "", materiais: d.materiais || [], materiaisOutros: d.materiaisOutros || "",
-    publicoEstimado: d.publicoEstimado ? String(d.publicoEstimado) : "", observacoes: d.observacoes || "",
+    responsavelExecucao: d.responsavelExecucao || "", materiais: separarMateriais(d.materiais || []), materiaisOutros: d.materiaisOutros || "",
+    justificativa: d.justificativa || "", observacoes: d.observacoes || "",
   };
 }
 
@@ -173,7 +179,7 @@ export default function Degustacoes() {
     if (form.executorTipo === "terceirizada" && !form.empresaNome.trim()) return toast({ title: "Informe a empresa que vai executar", variant: "destructive" });
     setSalvando(true);
     try {
-      const body = { ...form, publicoEstimado: form.publicoEstimado || null };
+      const body = { ...form };
       if (editId) {
         await apiRequest("PATCH", `/api/degustacoes/${editId}`, body);
         toast({ title: "Degustação atualizada", description: "Agendas e chamado atualizados." });
@@ -321,6 +327,10 @@ export default function Degustacoes() {
               <div><Label>Término</Label><Input type="time" value={form.horaFim} onChange={(e) => set("horaFim", e.target.value)} /></div>
             </div>
             <div><Label>Local</Label><Input placeholder="Endereço / ponto dentro da loja" value={form.local} onChange={(e) => set("local", e.target.value)} /></div>
+            <div>
+              <Label>Justificativa da Ação / Detalhes do Cliente</Label>
+              <Textarea rows={3} placeholder="Por que fazer a degustação neste cliente, perfil da loja, público, oportunidade…" value={form.justificativa} onChange={(e) => set("justificativa", e.target.value)} />
+            </div>
 
             <div>
               <Label>Quem executa a degustação *</Label>
@@ -351,9 +361,6 @@ export default function Degustacoes() {
               <Input className="mt-2" placeholder="Outros materiais…" value={form.materiaisOutros} onChange={(e) => set("materiaisOutros", e.target.value)} />
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div><Label>Público estimado</Label><Input type="number" min={0} value={form.publicoEstimado} onChange={(e) => set("publicoEstimado", e.target.value)} /></div>
-            </div>
             <div>
               <Label>Observações</Label>
               <Textarea rows={4} placeholder="Sabores, abordagem, ação comercial, cuidados… (vão para o chamado e para o bloqueio da amostra)" value={form.observacoes} onChange={(e) => set("observacoes", e.target.value)} />
@@ -390,7 +397,7 @@ export default function Degustacoes() {
                 <div className="rounded border p-3 space-y-1">
                   <div className="flex items-center gap-1 font-medium"><CalendarClock className="h-4 w-4" />{dBR(d.data)} · {d.horaInicio}{d.horaFim ? ` às ${d.horaFim}` : ""}</div>
                   <div className="flex items-start gap-1 text-muted-foreground"><MapPin className="h-4 w-4 mt-0.5 shrink-0" />{d.local || d.clienteEndereco || "—"}</div>
-                  {d.publicoEstimado ? <div className="flex items-center gap-1 text-muted-foreground"><Users className="h-4 w-4" />{d.publicoEstimado} pessoas</div> : null}
+                  {d.justificativa ? <div className="text-muted-foreground whitespace-pre-wrap"><span className="font-medium text-foreground">Justificativa / detalhes do cliente: </span>{d.justificativa}</div> : null}
                   <div className="text-xs text-muted-foreground pt-1">Na agenda de Flávio, Cinthia, Lanucy e do vendedor.</div>
                 </div>
                 <div className="rounded border p-3 space-y-1">

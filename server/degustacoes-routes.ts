@@ -39,9 +39,9 @@ const COR_AGENDA = "#16a34a";
 const MARCADOR = (n: number) => `[DEGUSTAÇÃO ${numeroFmt(n)}]`;
 
 export const MATERIAIS_PADRAO = [
-  "Mesa / balcão", "Toalha de mesa", "Copos descartáveis (50 ml)", "Guardanapos", "Caixa térmica / gelo",
-  "Bandeja", "Banner / wind banner", "Display de produto", "Folder / tabela de preços", "Avental / uniforme Honest",
-  "Lixeira / saco de lixo", "Extensão elétrica",
+  "Mesa", "Balcão", "Toalha de mesa", "Copos descartáveis (50 ml)", "Guardanapos", "Caixa térmica", "Gelo",
+  "Bandeja", "Banner", "Wind banner", "Display de produto", "Folder", "Tabela de preços", "Avental", "Uniforme Honest",
+  "Lixeira", "Saco de lixo", "Extensão elétrica",
 ];
 
 const rows = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
@@ -74,6 +74,7 @@ function ensureTable(): Promise<void> {
         materiais jsonb NOT NULL DEFAULT '[]'::jsonb,
         materiais_outros text,
         publico_estimado integer,
+        justificativa text,
         observacoes text,
         sales_card_id varchar,
         chamado_id varchar,
@@ -86,6 +87,7 @@ function ensureTable(): Promise<void> {
         created_at timestamp NOT NULL DEFAULT now(),
         updated_at timestamp NOT NULL DEFAULT now()
       )`);
+      await db.execute(sql`ALTER TABLE degustacoes ADD COLUMN IF NOT EXISTS justificativa text`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS ix_degustacoes_data ON degustacoes (data)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS ix_degustacoes_card ON degustacoes (sales_card_id)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS ix_degustacoes_chamado ON degustacoes (chamado_id)`);
@@ -119,8 +121,8 @@ function linhasDetalhe(d: any): string[] {
     `Cliente: ${d.cliente_nome || d.customer_id}`,
     `Data: ${dataBR(d.data)} — ${d.hora_inicio}${d.hora_fim ? ` às ${d.hora_fim}` : ""}`,
     `Local: ${d.local || "(endereço do cliente)"}`,
+    d.justificativa ? `Justificativa da ação / detalhes do cliente: ${d.justificativa}` : "",
     `Execução: ${exec}`,
-    d.publico_estimado ? `Público estimado: ${d.publico_estimado} pessoas` : "",
     `Materiais: ${mats.length ? mats.join("; ") : "(nenhum informado)"}`,
     d.observacoes ? `Observações: ${d.observacoes}` : "",
     d.vendedor_nome ? `Vendedor responsável: ${d.vendedor_nome}` : "",
@@ -166,7 +168,7 @@ function saida(d: any) {
     data: isoDia(d.data), horaInicio: d.hora_inicio, horaFim: d.hora_fim, local: d.local,
     executorTipo: d.executor_tipo, empresaNome: d.empresa_nome, empresaContato: d.empresa_contato, empresaTelefone: d.empresa_telefone,
     responsavelExecucao: d.responsavel_execucao, materiais: d.materiais || [], materiaisOutros: d.materiais_outros,
-    publicoEstimado: d.publico_estimado, observacoes: d.observacoes,
+    justificativa: d.justificativa, observacoes: d.observacoes,
     salesCardId: d.sales_card_id, amostra: situacaoAmostra(d), amostraValor: d.card_valor ? Number(d.card_valor) : null,
     amostraProdutos: Array.isArray(d.card_produtos) ? d.card_produtos : [],
     chamadoId: d.chamado_id, chamadoCodigo: d.chamado_numero ? "CH-" + String(d.chamado_numero).padStart(4, "0") : null, chamadoStatus: d.chamado_status || null,
@@ -313,11 +315,10 @@ function lerCorpo(b: any, parcial: boolean) {
   if (!parcial || tem("local")) out.local = String(b?.local || "").trim().slice(0, 500) || null;
   if (!parcial || tem("executorTipo")) out.executor_tipo = b?.executorTipo === "terceirizada" ? "terceirizada" : "honest";
   for (const [k, col, max] of [["empresaNome", "empresa_nome", 200], ["empresaContato", "empresa_contato", 200], ["empresaTelefone", "empresa_telefone", 40],
-    ["responsavelExecucao", "responsavel_execucao", 200], ["materiaisOutros", "materiais_outros", 1000], ["observacoes", "observacoes", 4000]] as const) {
+    ["responsavelExecucao", "responsavel_execucao", 200], ["materiaisOutros", "materiais_outros", 1000], ["justificativa", "justificativa", 4000], ["observacoes", "observacoes", 4000]] as const) {
     if (!parcial || tem(k)) out[col] = String(b?.[k] ?? "").trim().slice(0, max) || null;
   }
   if (!parcial || tem("materiais")) out.materiais = Array.isArray(b?.materiais) ? b.materiais.map((x: any) => String(x).slice(0, 120)).filter(Boolean).slice(0, 40) : [];
-  if (!parcial || tem("publicoEstimado")) { const n = parseInt(String(b?.publicoEstimado ?? ""), 10); out.publico_estimado = Number.isFinite(n) && n > 0 ? n : null; }
   const tipo = out.executor_tipo ?? (parcial ? undefined : "honest");
   if (tipo === "terceirizada" && (!parcial || tem("empresaNome")) && !out.empresa_nome) throw new Error("Informe a empresa que vai executar a degustação");
   return out;
@@ -427,10 +428,10 @@ export function registerDegustacoes(app: Express) {
       if (!c.local) c.local = [cli.address, cli.neighborhood, cli.city].filter(Boolean).join(" — ") || null;
       const ins = rows(await db.execute(sql`INSERT INTO degustacoes
           (customer_id, seller_id, data, hora_inicio, hora_fim, local, executor_tipo, empresa_nome, empresa_contato, empresa_telefone,
-           responsavel_execucao, materiais, materiais_outros, publico_estimado, observacoes, criado_por, criado_por_nome)
+           responsavel_execucao, materiais, materiais_outros, justificativa, observacoes, criado_por, criado_por_nome)
         VALUES (${customerId}, ${cli.seller_id || null}, ${c.data}::date, ${c.hora_inicio}, ${c.hora_fim}, ${c.local}, ${c.executor_tipo},
           ${c.empresa_nome}, ${c.empresa_contato}, ${c.empresa_telefone}, ${c.responsavel_execucao}, ${JSON.stringify(c.materiais)}::jsonb,
-          ${c.materiais_outros}, ${c.publico_estimado}, ${c.observacoes}, ${String(u.id)}, ${nomeDe(u)}) RETURNING id`));
+          ${c.materiais_outros}, ${c.justificativa}, ${c.observacoes}, ${String(u.id)}, ${nomeDe(u)}) RETURNING id`));
       const id = String(ins[0].id);
       let d = await carregar(id);
 
@@ -511,7 +512,17 @@ export function registerDegustacoes(app: Express) {
       const hoje = new Date();
       const dias = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"];
       const notes = `${MARCADOR(d.numero)} Amostra para PROMOÇÃO DE DEGUSTAÇÃO em ${dataBR(d.data)} ${d.hora_inicio}.${d.observacoes ? `\nObs.: ${d.observacoes}` : ""}`;
+      // localização e logística vêm do cadastro do cliente (não se editam na amostra)
+      let cad: any = {};
+      try {
+        cad = rows(await db.execute(sql`SELECT latitude, longitude, exclusive_vehicle, vehicle_types, delivery_weekdays,
+          delivery_time_slots, delivery_saturday_time_slots FROM customers WHERE id = ${d.customer_id}`))[0] || {};
+      } catch (e: any) { console.warn("[degustacoes] cadastro do cliente:", e?.message || e); }
       const card = await storage.createSalesCard({
+        customerLatitude: cad.latitude ?? null, customerLongitude: cad.longitude ?? null,
+        exclusiveVehicle: !!cad.exclusive_vehicle, vehicleTypes: cad.vehicle_types || [],
+        deliveryWeekdays: cad.delivery_weekdays || [], deliveryTimeSlots: cad.delivery_time_slots || [],
+        deliverySaturdayTimeSlots: cad.delivery_saturday_time_slots || [],
         customerId: d.customer_id, sellerId, status: "draft", scheduledDate: hoje,
         routeDay: dias[hoje.getDay()], recurrenceType: "semanal", isRecurring: false, isPermanent: false,
         operationType: "amostra", paymentMethod: "a_vista", products: [], notes, source: "degustacao",
