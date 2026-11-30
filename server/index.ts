@@ -1839,6 +1839,7 @@ async function _cupEnsureSchema(): Promise<{ ok: boolean; steps: any[] }> {
   await run('col_once', "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS once_per_customer boolean NOT NULL DEFAULT true");
   await run('col_channels', "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS channels varchar NOT NULL DEFAULT 'todos'");
   await run('col_enabled', "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS enabled_2_0 boolean NOT NULL DEFAULT false");
+  await run('col_first_order', "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS first_order_only boolean NOT NULL DEFAULT false");
   await run('red_order_ref', "ALTER TABLE coupon_redemptions ADD COLUMN IF NOT EXISTS order_ref varchar");
   await run('red_snap_type', "ALTER TABLE coupon_redemptions ADD COLUMN IF NOT EXISTS discount_type varchar");
   await run('red_snap_value', "ALTER TABLE coupon_redemptions ADD COLUMN IF NOT EXISTS discount_value numeric(10,2)");
@@ -1955,6 +1956,11 @@ app.get('/api/coupons/validate', async (req: Request, res: Response) => {
     if (c.min_order_value != null && total < Number(c.min_order_value)) return res.json({ valid: false, reason: 'pedido_minimo', minOrderValue: Number(c.min_order_value) });
     if (c.channels && String(c.channels) !== 'todos' && channel && String(c.channels) !== channel) return res.json({ valid: false, reason: 'canal_nao_permitido', channels: c.channels });
     if (!customerId && doc) customerId = _cupEsc(await _cupResolveCustomerByDoc(doc));
+    // So na primeira compra (nov/2026): cliente ja identificado com pedido anterior nao usa.
+    if (_cupTrue(c.first_order_only) && customerId) {
+      const pr: any = await db.execute(sql.raw("SELECT 1 FROM sales_cards WHERE customer_id = '" + customerId + "' AND COALESCE(sale_value,0) > 0 LIMIT 1"));
+      if (((pr.rows || pr) as any[]).length > 0) return res.json({ valid: false, reason: 'so_primeira_compra' });
+    }
     if (c.once_per_customer !== false && customerId) {
       const dr: any = await db.execute(sql.raw("SELECT * FROM coupon_redemptions WHERE upper(coupon_code) = '" + code + "' AND customer_id = '" + customerId + "' LIMIT 20"));
       if (((dr.rows || dr) as any[]).filter((x: any) => !x.cancelled_at).length > 0) return res.json({ valid: false, reason: 'ja_usado_por_este_cliente' });
@@ -2044,10 +2050,11 @@ app.post('/api/admin/coupons', authenticateUser, requireRole(['admin', 'coordina
     const desc = _cupEsc(String(b.description || '').slice(0, 300));
     const active = b.isActive === false ? 'false' : 'true';
     const once = b.oncePerCustomer === false ? 'false' : 'true';
+    const firstOnly = b.firstOrderOnly === true ? 'true' : 'false';
     const channels = ['todos', 'hotsite', 'vendedor'].includes(String(b.channels || 'todos')) ? String(b.channels || 'todos') : 'todos';
     const by = _cupEsc(((req as any).currentUser && ((req as any).currentUser.email || (req as any).currentUser.id)) || 'admin');
     await _cupEnsureSchema();
-    const cols = "description = " + (desc ? "'" + desc + "'" : 'NULL') + ", discount_type = '" + (isPct ? 'percent' : 'fixed') + "', discount_value = " + value + ", valid_from = " + (from ? "'" + from + "'" : 'NULL') + ", valid_until = " + (until ? "'" + until + "'" : 'NULL') + ", is_active = " + active + ", max_uses = " + (maxUsesRaw == null ? 'NULL' : maxUsesRaw) + ", min_order_value = " + (minOrderRaw == null ? 'NULL' : minOrderRaw) + ", once_per_customer = " + once + ", channels = '" + channels + "', enabled_2_0 = true, updated_at = now()";
+    const cols = "description = " + (desc ? "'" + desc + "'" : 'NULL') + ", discount_type = '" + (isPct ? 'percent' : 'fixed') + "', discount_value = " + value + ", valid_from = " + (from ? "'" + from + "'" : 'NULL') + ", valid_until = " + (until ? "'" + until + "'" : 'NULL') + ", is_active = " + active + ", max_uses = " + (maxUsesRaw == null ? 'NULL' : maxUsesRaw) + ", min_order_value = " + (minOrderRaw == null ? 'NULL' : minOrderRaw) + ", once_per_customer = " + once + ", first_order_only = " + firstOnly + ", channels = '" + channels + "', enabled_2_0 = true, updated_at = now()";
     const ex: any = await db.execute(sql.raw("SELECT id FROM coupons WHERE upper(code) = '" + code + "' LIMIT 1"));
     const prev = ((ex.rows || ex) as any[])[0];
     let row: any = null;
@@ -2055,7 +2062,7 @@ app.post('/api/admin/coupons', authenticateUser, requireRole(['admin', 'coordina
       const up: any = await db.execute(sql.raw("UPDATE coupons SET " + cols + " WHERE id = '" + _cupEsc(prev.id) + "' RETURNING *"));
       row = ((up.rows || up) as any[])[0];
     } else {
-      const ins: any = await db.execute(sql.raw("INSERT INTO coupons (id, code, used_count, created_by_user_id, created_at, " + "description, discount_type, discount_value, valid_from, valid_until, is_active, max_uses, min_order_value, once_per_customer, channels, enabled_2_0, updated_at) VALUES (gen_random_uuid(), '" + code + "', 0, '" + by + "', now(), " + (desc ? "'" + desc + "'" : 'NULL') + ", '" + (isPct ? 'percent' : 'fixed') + "', " + value + ", " + (from ? "'" + from + "'" : 'NULL') + ", " + (until ? "'" + until + "'" : 'NULL') + ", " + active + ", " + (maxUsesRaw == null ? 'NULL' : maxUsesRaw) + ", " + (minOrderRaw == null ? 'NULL' : minOrderRaw) + ", " + once + ", '" + channels + "', true, now()) RETURNING *"));
+      const ins: any = await db.execute(sql.raw("INSERT INTO coupons (id, code, used_count, created_by_user_id, created_at, " + "description, discount_type, discount_value, valid_from, valid_until, is_active, max_uses, min_order_value, once_per_customer, first_order_only, channels, enabled_2_0, updated_at) VALUES (gen_random_uuid(), '" + code + "', 0, '" + by + "', now(), " + (desc ? "'" + desc + "'" : 'NULL') + ", '" + (isPct ? 'percent' : 'fixed') + "', " + value + ", " + (from ? "'" + from + "'" : 'NULL') + ", " + (until ? "'" + until + "'" : 'NULL') + ", " + active + ", " + (maxUsesRaw == null ? 'NULL' : maxUsesRaw) + ", " + (minOrderRaw == null ? 'NULL' : minOrderRaw) + ", " + once + ", " + firstOnly + ", '" + channels + "', true, now()) RETURNING *"));
       row = ((ins.rows || ins) as any[])[0];
     }
     console.log('🎟️ [CUPOM] cadastro', code, isPct ? value + '%' : 'R$ ' + value, 'por', by);
