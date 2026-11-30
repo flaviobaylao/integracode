@@ -561,6 +561,26 @@ async function __regenerateCustomerAgendaCore(customerId: string): Promise<numbe
     }
   }
 
+  // 📅 SEMANAL "toda semana" (30/nov/2026): pelo CALENDÁRIO — TODOS os dias de rota de cada
+  // semana. O encadeamento por intervalo (+7 dias a partir da última visita) só repetia o 1º dia
+  // e o cliente com 2+ dias de rota (ex.: ter a sex) perdia os outros dias da semana.
+  if (semanaRegra === 'toda' && String(periodicity || '').toLowerCase().startsWith('seman')) {
+    const DIA_NUM_S: Record<string, number> = { Dom: 0, Seg: 1, Ter: 2, Qua: 3, Qui: 4, Sex: 5, Sab: 6 };
+    let alvosS = (targetWeekdays as any[])
+      .map((d) => DIA_NUM_S[String(d)])
+      .filter((n) => n !== undefined && n >= 1 && n <= 5);
+    if (!alvosS.length && targetWeekdays === weekdaysRaw) alvosS = weekdayNums.filter((n: number) => n >= 1 && n <= 5);
+    alvosS = Array.from(new Set(alvosS));
+    if (alvosS.length) {
+      const fimJanela = new Date(today);
+      fimJanela.setDate(fimJanela.getDate() + 42);
+      const daRegra = datasPelaRegra(today, fimJanela, alvosS, 'toda')
+        .filter((d) => !serviceStart || d >= serviceStart)
+        .slice(0, 4 * alvosS.length); // 4 semanas
+      if (daRegra.length) return await __gravarAgendaDatas(c, periodicity, daRegra);
+    }
+  }
+
   // Sem semana fixa: encadeia por intervalo. ÂNCORA (regra unificada com a geração em massa):
   //   1) Data de Início do Fornecimento (serviceStart) — o núcleo faseia nela;
   //   2) em branco → ÚLTIMO DIA DE VISITA agendado (<= hoje), para continuar a cadência conforme
@@ -607,8 +627,30 @@ async function __gravarAgendaDatas(c: any, periodicity: string, dates: Date[]): 
     const ds = new Date(dt); ds.setUTCHours(12, 0, 0, 0);
     // 🛡️ Não duplica um dia que já tem linha (ex.: a visita de HOJE preservada no delete acima).
     const isoDay = ds.toISOString().slice(0, 10);
-    const jaTem: any = await db.execute(sql`SELECT 1 FROM visit_agenda WHERE customer_id = ${c.id} AND scheduled_date::date = ${isoDay}::date LIMIT 1`);
-    if (((jaTem.rows || []) as any[]).length > 0) continue;
+    let linhasDia: any[] = [];
+    try {
+      const jaTem: any = await db.execute(sql`SELECT id, visit_status, holiday_note FROM visit_agenda WHERE customer_id = ${c.id} AND scheduled_date::date = ${isoDay}::date`);
+      linhasDia = (jaTem.rows || jaTem || []) as any[];
+    } catch {
+      const jaTem: any = await db.execute(sql`SELECT id, visit_status, NULL AS holiday_note FROM visit_agenda WHERE customer_id = ${c.id} AND scheduled_date::date = ${isoDay}::date`);
+      linhasDia = (jaTem.rows || jaTem || []) as any[];
+    }
+    if (linhasDia.length > 0) {
+      // Já tem visita válida, ou foi cancelada por decisão de FERIADO → mantém como está.
+      if (linhasDia.some((r) => r.visit_status !== 'cancelled' || r.holiday_note)) continue;
+      // (30/nov/2026) Só há linha CANCELADA antiga (sem feriado — resíduo de geração anterior):
+      // ela bloqueava a data e o cliente perdia a visita (ex.: Mapah 02/12). Reativa a linha.
+      try {
+        await db.execute(sql`
+          UPDATE visit_agenda
+             SET visit_status = 'pending', scheduled_date = ${ds}, route_day = ${days[ds.getUTCDay()]},
+                 recurrence_type = ${periodicity}, is_virtual = ${c.virtualService || false}, seller_id = ${c.sellerId},
+                 customer_name = ${c.fantasyName || c.name}, actual_check_in = NULL, actual_check_out = NULL, updated_at = now()
+           WHERE id = ${linhasDia[0].id}`);
+        created++;
+      } catch (e: any) { console.warn('[agenda] reativar linha cancelada:', e?.message); }
+      continue;
+    }
     await db.insert(visitAgenda).values({
       customerId: c.id,
       sellerId: c.sellerId,
