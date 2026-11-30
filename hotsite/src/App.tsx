@@ -20,7 +20,7 @@ import { pixel, pixelUmaVez, conteudos } from './utils/pixel';
 // 🛒 Carrinhos da Loja (02/nov/2026): presença, carrinho abandonado e link de recuperação.
 import { sincronizarCarrinho, iniciarPresenca, marcarConvertido, buscarCarrinhoSalvo, informarContato, type EtapaLoja } from './utils/carrinho';
 // Aviso de cobertura de entrega (provisoria) — mostrado na vitrine, antes do carrinho.
-import { TITULO_AVISO_COBERTURA, TEXTO_AVISO_COBERTURA } from './utils/entrega';
+import { TITULO_AVISO_COBERTURA, TEXTO_AVISO_COBERTURA, TAXA_ENTREGA_PADRAO } from './utils/entrega';
 import { useRef, useMemo } from 'react';
 import { agruparPorSabor, brl } from './utils/garrafas';
 import type { Product, CartItem, Customer } from './types';
@@ -419,8 +419,10 @@ function HotsiteContent() {
     // O valor cobrado é o do SERVIDOR (já com cupom/indicação). Sem cotação, cai no
     // subtotal — nunca o contrário: a tela jamais anuncia menos do que será cobrado.
     const subtotalCard = Number(cardOrder.totalAmount) || 0;
-    const totalCard = Number(cardQuote?.total) > 0 ? Number(cardQuote.total) : subtotalCard;
-    const descontoCard = Math.round((subtotalCard - totalCard) * 100) / 100;
+    // Taxa de entrega (nov/2026): vem da cotacao do servidor; sem cotacao, a tela usa o padrao.
+    const taxaCard = cardQuote && cardQuote.taxaEntrega != null ? Number(cardQuote.taxaEntrega) || 0 : TAXA_ENTREGA_PADRAO;
+    const totalCard = Number(cardQuote?.total) > 0 ? Number(cardQuote.total) : subtotalCard + taxaCard;
+    const descontoCard = Math.round((subtotalCard + taxaCard - totalCard) * 100) / 100;
     const fmtNum = (v: string) => v.replace(/\D/g, '').slice(0, 19).replace(/(\d{4})(?=\d)/g, '$1 ');
     const fmtExp = (v: string) => {
       const d = v.replace(/\D/g, '').slice(0, 4);
@@ -456,12 +458,13 @@ function HotsiteContent() {
           <p className="font-display text-4xl font-extrabold text-honest-ink text-center mb-1 tabular-nums" data-testid="card-amount">{brl(totalCard)}</p>
           {descontoCard > 0 && (
             <p className="text-center text-sm text-honest-green font-semibold mb-3" data-testid="card-discount">
-              <span className="line-through text-gray-400 mr-2">R$ {subtotalCard.toFixed(2)}</span>
+              <span className="line-through text-gray-400 mr-2">R$ {(subtotalCard + taxaCard).toFixed(2)}</span>
               {discountInfo?.tipo === 'cupom'
                 ? <>Cupom <strong>{discountInfo.code}</strong>: −R$ {descontoCard.toFixed(2)}</>
                 : <>Desconto aplicado: −R$ {descontoCard.toFixed(2)}</>}
             </p>
           )}
+          {taxaCard > 0 && <p className="text-center text-xs text-gray-500 mb-1" data-testid="card-taxa-entrega">inclui taxa de entrega de R$ {taxaCard.toFixed(2)}</p>}
           {descontoCard <= 0 && <div className="mb-3" />}
           {cardPendingMsg ? (
             <div className="bg-honest-light rounded-2xl p-4 mb-4 text-sm text-honest-forest">{cardPendingMsg}</div>
@@ -528,6 +531,7 @@ function HotsiteContent() {
           </div>
           <h1 className="font-display text-2xl font-bold text-honest-ink mt-4 mb-1">Pague com Pix</h1>
           <p className="font-display text-4xl font-extrabold text-honest-ink mb-3 tabular-nums" data-testid="pix-amount">{brl(Number(pixData.amount))}</p>
+          {Number((pixData as any).taxaEntrega) > 0 && <p className="text-xs text-gray-500 -mt-2 mb-3" data-testid="pix-taxa-entrega">inclui taxa de entrega de R$ {Number((pixData as any).taxaEntrega).toFixed(2)}</p>}
           {discountInfo && (
             <div className="bg-honest-light rounded-2xl p-2 mb-3 text-xs text-honest-forest">
               {discountInfo.tipo === 'cupom'

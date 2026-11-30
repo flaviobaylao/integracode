@@ -100,6 +100,7 @@ export const api = {
   // mostravam o preço cheio enquanto a Cielo cobrava o valor com desconto.
   async quoteOrder(order: any): Promise<{
     subtotal: number;
+    taxaEntrega?: number;
     total: number;
     discount: number;
     couponDiscount?: { code: string; amount: number; total: number } | null;

@@ -48,7 +48,10 @@ function onlyDigits(s: any): string { return String(s || '').replace(/\D/g, '');
 // ou recompensa acumulada — e sem deixar rastro (nem cobranca, nem linha de pendencia, nem
 // diario). A conferencia agora e feita contra `subtotal`, exatamente como faz o
 // POST /api/public/orders (valida o total sem desconto e so depois aplica o desconto).
-export async function computeServerTotal(body: any): Promise<{ total: number; subtotal: number; refPct: number; refDiscount: number; cupom?: { code: string; discount: number } | null } | { error: string }> {
+export async function computeServerTotal(body: any): Promise<{ total: number; subtotal: number; refPct: number; refDiscount: number; taxaEntrega: number; cupom?: { code: string; discount: number } | null } | { error: string }> {
+  // Taxa de entrega (nov/2026): entra no TOTAL cobrado; subtotal continua sendo so produtos.
+  const { taxaEntregaHotsite } = await import('./taxa-entrega');
+  const taxaEntrega = await taxaEntregaHotsite();
   const items = Array.isArray(body.items) ? body.items : [];
   if (!items.length) return { error: 'Adicione pelo menos um produto' };
   let subtotal = 0;
@@ -94,8 +97,8 @@ export async function computeServerTotal(body: any): Promise<{ total: number; su
     } catch { /* cupom indisponivel nao bloqueia a venda */ }
   }
   if (cupom) {
-    const total = Math.round((subtotal - cupom.discount) * 100) / 100;
-    return { total, subtotal: Math.round(subtotal * 100) / 100, refPct: 0, refDiscount: 0, cupom };
+    const total = Math.round((subtotal - cupom.discount + taxaEntrega) * 100) / 100;
+    return { total, subtotal: Math.round(subtotal * 100) / 100, refPct: 0, refDiscount: 0, taxaEntrega, cupom };
   }
 
   // Desconto de indicação — mesmos endpoints internos usados pelo endpoint de pedido
@@ -113,8 +116,8 @@ export async function computeServerTotal(body: any): Promise<{ total: number; su
   } catch { /* indicação indisponível não bloqueia a venda */ }
 
   const refDiscount = refPct > 0 ? Math.round(subtotal * (refPct / 100) * 100) / 100 : 0;
-  const total = Math.round((subtotal - refDiscount) * 100) / 100;
-  return { total, subtotal: Math.round(subtotal * 100) / 100, refPct, refDiscount, cupom: null };
+  const total = Math.round((subtotal - refDiscount + taxaEntrega) * 100) / 100;
+  return { total, subtotal: Math.round(subtotal * 100) / 100, refPct, refDiscount, taxaEntrega, cupom: null };
 }
 
 // Finaliza um pedido pendente cujo PIX foi CONFIRMADO: claim atômico + chamada
@@ -292,6 +295,7 @@ export function registerHotsitePix(app: Express): void {
         pendingId,
         txid: charge.txid,
         amount: totals.total,
+        taxaEntrega: totals.taxaEntrega,
         qrCodeBase64: charge.qrCodeBase64,
         pixCopiaECola: charge.pixCopiaECola,
         expiresAt: expiresAt.toISOString(),

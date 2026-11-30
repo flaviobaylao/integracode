@@ -261,8 +261,11 @@ async function reconstruirItensSeIncompletos(nfId: string, item: any): Promise<b
   const aliqIcms = modelo.aliqIcms ?? '0';
   const cstIcms = modelo.cstIcms || null;
 
-  const liquido = parseFloat(String(nf.totalInvoice ?? 0)) || 0;
+  const frete = parseFloat(String((nf as any).totalFreight ?? 0)) || 0;
+  const liquido = (parseFloat(String(nf.totalInvoice ?? 0)) || 0) - frete;
   const desconto = somaPedido > 0 && liquido > 0 && somaPedido - liquido >= 0.01 ? r2(somaPedido - liquido) : 0;
+  let fretes: number[] = [];
+  if (frete > 0) { const { ratear } = await import('./taxa-entrega'); fretes = ratear(frete, products.map((p: any) => r2(parseFloat(String(p.totalPrice ?? 0)) || (Number(p.quantity) * Number(p.unitPrice))))); }
 
   const linhas: any[] = [];
   let acc = 0;
@@ -287,6 +290,7 @@ async function reconstruirItensSeIncompletos(nfId: string, item: any): Promise<b
       lotNumber: null, lotId: null, ncm, cfop, unit: 'UN',
       quantity: String(p.quantity), unitPrice: String(p.unitPrice), totalPrice: total.toFixed(2),
       discount: d.toFixed(2), csosn, aliqIcms, ...(cstIcms ? { cstIcms } : {}),
+      ...(fretes[i] > 0 ? { valorFrete: fretes[i].toFixed(2) } : {}),
     });
   }
   // Troca atomica: apaga e regrava dentro de uma transacao (nunca fica pela metade).
@@ -3324,7 +3328,7 @@ export function registerBillingPipelineRoutes(app: Express) {
         const nfFull2: any = await storage.getFiscalInvoice(nf.id);
         if (nfItems && nfItems.length > 0 && nfFull2) {
           const gross = +nfItems.reduce((s, it) => s + (parseFloat(String(it.totalPrice ?? 0)) || 0), 0).toFixed(2);
-          const liq = parseFloat(String(nfFull2.totalInvoice ?? 0)) || 0;
+          const liq = (parseFloat(String(nfFull2.totalInvoice ?? 0)) || 0) - (parseFloat(String((nfFull2 as any).totalFreight ?? 0)) || 0);
           if (gross > 0 && liq > 0 && gross - liq >= 0.01) {
             const desc = +(gross - liq).toFixed(2);
             await storage.updateFiscalInvoice(nf.id, { totalProducts: gross.toFixed(2), totalDiscount: desc.toFixed(2) } as any);
@@ -3836,10 +3840,17 @@ async function createInvoiceFromPipelineItem(item: any, user: any, lotMap?: Mapa
   // e o desconto rateado por item (vDesc de cada det) para fechar tambem a validacao 533.
   const _prodsForTotals = (item.products as Array<{ totalPrice: number }> | null) || [];
   const grossProducts = _prodsForTotals.reduce((s, p) => s + (parseFloat(String(p?.totalPrice ?? 0)) || 0), 0);
+  // [FRETE NA NF] (nov/2026) Taxa de entrega da loja: o saleValue ja inclui o frete. Ele sai
+  // como vFrete (rateado nos itens) e o desconto e calculado sobre o valor SO dos produtos:
+  // vNF = vProd - vDesc + vFrete = saleValue.
+  let freightTotal = 0;
+  try { const { freteDoPedido } = await import('./taxa-entrega'); freightTotal = await freteDoPedido(item.salesCardId); } catch {}
+  if (!(freightTotal > 0) || freightTotal >= totalValue) freightTotal = 0;
+  const _liquidoProdutos = +(totalValue - freightTotal).toFixed(2);
   // Se nao ha itens (ou o bruto nao supera o liquido) mantem o comportamento antigo: sem desconto.
-  const hasGross = grossProducts > 0 && grossProducts >= totalValue;
-  const productsTotal = hasGross ? +grossProducts.toFixed(2) : totalValue;
-  const discountTotal = hasGross ? +(grossProducts - totalValue).toFixed(2) : 0;
+  const hasGross = grossProducts > 0 && grossProducts >= _liquidoProdutos;
+  const productsTotal = hasGross ? +grossProducts.toFixed(2) : _liquidoProdutos;
+  const discountTotal = hasGross ? +(grossProducts - _liquidoProdutos).toFixed(2) : 0;
   if (discountTotal > 0) {
     console.log(`[NFE-DESC] Pedido ${item.orderNumber || item.salesCardId}: bruto ${productsTotal.toFixed(2)} - desconto ${discountTotal.toFixed(2)} = liquido ${totalValue.toFixed(2)}`);
   }
@@ -3974,6 +3985,7 @@ async function createInvoiceFromPipelineItem(item: any, user: any, lotMap?: Mapa
     fiscalScenarioId,
     totalProducts: productsTotal.toFixed(2),
     totalDiscount: discountTotal.toFixed(2),
+    totalFreight: freightTotal.toFixed(2),
     totalInvoice: totalValue.toFixed(2),
     // Forma de pagamento EFETIVA (cadastro do cliente sobrepoe a venda) — a mesma dos titulos/boleto.
     // EXCECAO (25/ago/2026): pedido PRE-PAGO na loja (hotsite/Google Pay/link/maquininha) ja esta
@@ -4036,6 +4048,12 @@ async function createInvoiceFromPipelineItem(item: any, user: any, lotMap?: Mapa
   // UNICO INSERT no fim — ou entram todas, ou nenhuma. Antes cada linha era um insert
   // separado e uma queda no meio deixava a nota com parte dos itens (rejeicao 564).
   const __linhasNf: any[] = [];
+  // [FRETE NA NF] rateio do frete pelo valor de cada item (soma = vFrete do total).
+  let __fretePorItem: number[] = [];
+  if (freightTotal > 0 && products && products.length > 0) {
+    const { ratear } = await import('./taxa-entrega');
+    __fretePorItem = ratear(freightTotal, products.map((p: any) => parseFloat(String(p?.totalPrice ?? 0)) || 0));
+  }
   if (products && products.length > 0) {
     for (let i = 0; i < products.length; i++) {
       const p = products[i];
@@ -4081,6 +4099,7 @@ async function createInvoiceFromPipelineItem(item: any, user: any, lotMap?: Mapa
         unitPrice: p.unitPrice.toString(),
         totalPrice: p.totalPrice.toString(),
         discount: itemDiscount.toFixed(2),
+        ...(__fretePorItem[i] > 0 ? { valorFrete: __fretePorItem[i].toFixed(2) } : {}),
         csosn: custCsosn,
         aliqIcms: custPcred,
       });

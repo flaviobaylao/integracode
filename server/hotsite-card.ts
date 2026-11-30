@@ -378,9 +378,10 @@ export function registerHotsiteCard(app: Express): void {
       const order = (req.body && req.body.order) || req.body || {};
       const totals = await computeServerTotal(order);
       if ('error' in totals) return res.status(400).json({ message: totals.error });
-      const desconto = Math.round((totals.subtotal - totals.total) * 100) / 100;
+      const desconto = Math.round((totals.subtotal + totals.taxaEntrega - totals.total) * 100) / 100;
       res.json({
         subtotal: totals.subtotal,
+        taxaEntrega: totals.taxaEntrega,
         total: totals.total,
         discount: desconto > 0 ? desconto : 0,
         couponDiscount: totals.cupom

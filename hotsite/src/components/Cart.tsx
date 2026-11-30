@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CartItem } from '../types';
 import { useCustomerType } from '../contexts/CustomerTypeContext';
-import { TEXTO_AREA_ATENDIDA } from '../utils/entrega';
+import { TEXTO_AREA_ATENDIDA, useTaxaEntrega } from '../utils/entrega';
 // 📦 Pack fechado para CNPJ — MESMA regra do servidor (shared/pack-pj.ts).
 import { itensForaDoPack, textoSugestao } from '../../../shared/pack-pj';
 import { identificar, imagemDoProduto, brl } from '../utils/garrafas';
@@ -24,7 +24,8 @@ export default function Cart({ items, onUpdateQuantity, onRemoveItem, onCheckout
   const { category, consumerTier, resellerLocation } = useCustomerType();
   
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const total = subtotal; // Sem desconto - preços já são diferenciados por tabela
+  const taxaEntrega = useTaxaEntrega();
+  const total = subtotal + taxaEntrega; // produtos + taxa de entrega (descontos entram no checkout)
 
   // 🔒 TRAVA DE VALOR DO CONSUMIDOR (ago/2026) — o teste de pagamento online de
   // 18/jul, que liberava pedido mínimo zero para consumidores, foi encerrado.
@@ -177,7 +178,7 @@ export default function Cart({ items, onUpdateQuantity, onRemoveItem, onCheckout
             <div className="mb-3 p-3 bg-honest-light rounded-2xl">
               <p className="text-sm font-bold text-honest-forest flex items-center gap-2">
                 <span aria-hidden="true">🚚</span>
-                Frete Grátis para {TEXTO_AREA_ATENDIDA}
+                {taxaEntrega > 0 ? `Entrega de ${brl(taxaEntrega)} para ${TEXTO_AREA_ATENDIDA}` : `Frete Grátis para ${TEXTO_AREA_ATENDIDA}`}
               </p>
               <p className="text-xs text-honest-forest/80 mt-1">
                 Confirmamos o seu CEP na próxima etapa. Ainda não entregamos fora dessa
@@ -230,8 +231,8 @@ export default function Cart({ items, onUpdateQuantity, onRemoveItem, onCheckout
                 <span>{brl(subtotal)}</span>
               </div>
               <div className="flex justify-between text-sm text-honest-green">
-                <span>Frete</span>
-                <span className="font-semibold">Grátis na área atendida</span>
+                <span>Taxa de entrega</span>
+                <span className="font-semibold">{taxaEntrega > 0 ? brl(taxaEntrega) : 'Grátis na área atendida'}</span>
               </div>
               <div className="flex justify-between items-baseline font-display text-xl font-bold text-honest-ink border-t border-black/10 pt-2">
                 <span>Total</span>
