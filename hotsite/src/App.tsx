@@ -10,6 +10,7 @@ import BadgesSection from './components/BadgesSection';
 import ProductShowcase from './components/ProductShowcase';
 import BenefitsSection from './components/BenefitsSection';
 import FlavorStories from './components/FlavorStories';
+import KitsSection from './components/KitsSection';
 import { CustomerTypeProvider, useCustomerType } from './contexts/CustomerTypeContext';
 import { getProductPrice } from './utils/pricing';
 import { api } from './utils/api';
@@ -260,6 +261,22 @@ function HotsiteContent() {
     });
 
     // Abrir carrinho (permanece aberto até cliente fechar)
+    setIsCartOpen(true);
+  };
+
+  // 🧺 Kits 900 ml (nov/2026): soma as garrafas do kit ao carrinho de uma vez.
+  const addKit = (linhas: Array<{ product: Product; qtd: number }>) => {
+    let novo = [...cart];
+    let valor = 0;
+    for (const { product, qtd } of linhas) {
+      const preco = getProductPrice(product, priceTable);
+      valor += preco * qtd;
+      const i = novo.findIndex((it) => it.id === product.id);
+      if (i >= 0) novo[i] = { ...novo[i], quantity: novo[i].quantity + qtd };
+      else novo.push({ ...product, price: preco, quantity: qtd });
+    }
+    setCart(novo);
+    pixel('AddToCart', { content_type: 'product', content_ids: linhas.map((l) => String(l.product.id)), content_name: 'Kit 900 ml', value: valor, currency: 'BRL' });
     setIsCartOpen(true);
   };
 
@@ -760,6 +777,10 @@ function HotsiteContent() {
                 <p className="text-xl text-gray-600">Nenhum sabor disponível agora. Fale com a gente no WhatsApp.</p>
               </div>
             ) : (
+              <>
+              {category === 'consumer' && (
+                <KitsSection products={products} precoDe={(pr) => getProductPrice(pr, priceTable)} onAddKit={addKit} />
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5" data-testid="products-grid">
                 {grupos.map((grupo) => (
                   <ProductCard
@@ -769,6 +790,7 @@ function HotsiteContent() {
                   />
                 ))}
               </div>
+              </>
             )}
           </main>
         </div>
