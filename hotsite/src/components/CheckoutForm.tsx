@@ -111,6 +111,7 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
       case 'canal_nao_permitido': return 'Este cupom não vale para compras pelo site.';
       case 'ja_usado_por_este_cliente':
       case 'ja_usou': return 'Você já usou este código.';
+      case 'so_primeira_compra': return 'Este cupom é só para a primeira compra.';
       case 'auto_indicacao': return 'Você não pode usar o seu próprio código de indicação.';
       case 'desconto_invalido_para_este_valor': return 'O desconto não se aplica a este valor de pedido.';
       case 'sem_codigo': return 'Digite um código.';

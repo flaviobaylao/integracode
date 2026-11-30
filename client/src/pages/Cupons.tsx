@@ -7,7 +7,7 @@ interface Coupon {
   valid_from?: string | null; valid_until?: string | null;
   is_active: boolean; max_uses?: number | null; used_count: number;
   min_order_value?: string | number | null;
-  once_per_customer?: boolean; channels?: string; enabled_2_0?: boolean;
+  once_per_customer?: boolean; first_order_only?: boolean; channels?: string; enabled_2_0?: boolean;
   created_by_user_id?: string | null; created_at?: string;
 }
 interface Redemption {
@@ -17,7 +17,7 @@ interface Redemption {
   redeemed_at?: string;
 }
 
-const EMPTY = { code: "", description: "", discountType: "percent", discountValue: "", validFrom: "", validUntil: "", maxUses: "", minOrderValue: "", oncePerCustomer: true, channels: "todos", isActive: true };
+const EMPTY = { code: "", description: "", discountType: "percent", discountValue: "", validFrom: "", validUntil: "", maxUses: "", minOrderValue: "", oncePerCustomer: true, firstOrderOnly: false, channels: "todos", isActive: true };
 
 export default function Cupons() {
   const [coupons, setCoupons] = useState<Coupon[]>([]);
@@ -70,6 +70,7 @@ export default function Cupons() {
       maxUses: c.max_uses == null ? "" : String(c.max_uses),
       minOrderValue: c.min_order_value == null ? "" : String(c.min_order_value),
       oncePerCustomer: c.once_per_customer !== false,
+      firstOrderOnly: c.first_order_only === true,
       channels: c.channels || "todos",
       isActive: c.is_active !== false,
     });
@@ -195,6 +196,7 @@ export default function Cupons() {
           </div>
           <div className="flex items-center gap-4 text-sm">
             <label className="flex items-center gap-2"><input type="checkbox" checked={!!form.oncePerCustomer} onChange={(e) => setForm({ ...form, oncePerCustomer: e.target.checked })} /> Apenas 1 uso por cliente</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={!!(form as any).firstOrderOnly} onChange={(e) => setForm({ ...form, firstOrderOnly: e.target.checked } as any)} /> Só na primeira compra do cliente</label>
             <label className="flex items-center gap-2"><input type="checkbox" checked={!!form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /> Ativo</label>
           </div>
           <div className="flex gap-2">
