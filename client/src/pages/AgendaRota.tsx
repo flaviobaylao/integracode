@@ -413,10 +413,10 @@ export default function AgendaRota() {
                   <li><b>Presencial / Virtual</b> — pelo atendimento virtual marcado no cadastro do cliente.</li>
                 </ul>
                 <p className="text-muted-foreground">
-                  A <b>semana é contada pela segunda-feira</b>: ela pertence ao mês da segunda dela. Por
-                  isso a última semana pode terminar já no mês seguinte, e os primeiros dias de um mês
-                  podem pertencer à última semana do mês anterior. É o que faz a soma das semanas fechar
-                  exatamente com o total do mês.
+                  A <b>semana (seg a sex) pertence ao mês em que cai a maior parte dos dias úteis dela</b>
+                  (o mês da quarta-feira). Por isso a 1ª semana pode começar no fim do mês anterior
+                  (ex.: 30/11 a 04/12 é a 1ª semana de dezembro) e a última pode terminar já no mês
+                  seguinte. É o que faz a soma das semanas fechar exatamente com o total do mês.
                 </p>
                 <p className="text-muted-foreground">
                   Fica de fora só o filtro “já comprou no ciclo”, que é uma decisão do dia na Rota do
