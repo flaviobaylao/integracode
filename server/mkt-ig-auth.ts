@@ -218,7 +218,7 @@ function paginaHtml(titulo: string, corpo: string, ok: boolean): string {
 <style>body{font-family:system-ui,sans-serif;background:#f6f7f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
 .c{background:#fff;border-radius:16px;padding:32px 36px;max-width:460px;box-shadow:0 8px 30px rgba(0,0,0,.08);text-align:center}
 h1{font-size:20px;margin:0 0 8px;color:${ok ? '#15803d' : '#b91c1c'}}p{color:#374151;line-height:1.5}a{color:#2563eb}</style></head>
-<body><div class="c"><h1>${titulo}</h1><p>${corpo}</p><p><a href="/marketing">Voltar para a Central de Marketing</a></p></div></body></html>`;
+<body><div class="c"><h1>${titulo}</h1><p>${corpo}</p><p><a href="/marketing/avancado">Voltar para a Central de Marketing</a></p></div></body></html>`;
 }
 
 export function registerMktIgAuth(app: any, authenticateUser: any, requireRole: any) {

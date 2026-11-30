@@ -127,6 +127,7 @@ import PrecosGrade from "@/pages/PrecosGrade";
 import Cupons from "@/pages/Cupons";
 import Marketing from "@/pages/Marketing";
 import MarketingHoje from "@/pages/MarketingHoje";
+import MarketingDia from "@/pages/MarketingDia";
 import Fornecedores from "@/pages/Fornecedores";
 import FornecedoresCriticos from "@/pages/FornecedoresCriticos";
 import TrocasRecorrentes from "@/pages/TrocasRecorrentes";
@@ -359,7 +360,8 @@ function Router() {
           <Route path="/tabela-precos" component={TabelaPrecos} />
           <Route path="/precos-grade" component={PrecosGrade} />
           <Route path="/cupons" component={Cupons} />
-          <Route path="/marketing" component={Marketing} />
+          <Route path="/marketing" component={MarketingDia} />
+          <Route path="/marketing/avancado" component={Marketing} />
           <Route path="/marketing/hoje" component={MarketingHoje} />
           <Route path="/fornecedores" component={Fornecedores} />
           <Route path="/fornecedores-criticos" component={FornecedoresCriticos} />
