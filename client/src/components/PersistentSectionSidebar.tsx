@@ -35,6 +35,7 @@ const SECTIONS: Section[] = [
   { label: "Financeiro", icon: "fas fa-dollar-sign", hex: "#f43f5e", canView: (f) => f.canAccessReports || f.isVendedor || f.isTelemarketing },
   { label: "Comunicação", icon: "fas fa-comments", hex: "#14b8a6", canView: (f) => f.canAccessReports || f.isTelemarketing || f.isVendedor },
   { label: "Agentes IA", icon: "fas fa-robot", hex: "#8b5cf6", canView: (f) => f.canAccessReports },
+  { label: "Marketing", icon: "fas fa-bullseye", hex: "#c026d3", href: "/marketing", canView: (f) => f.canAccessReports },
   { label: "Indústria", icon: "fas fa-industry", hex: "#059669", canView: (f) => f.canAccessIndustria },
   { label: "Relatórios", icon: "fas fa-chart-bar", hex: "#06b6d4", canView: (f) => f.canAccessReports },
   { label: "Administração", icon: "fas fa-cog", hex: "#6366f1", canView: (f) => f.canAccessReports || f.isVendedor },
@@ -80,7 +81,7 @@ export default function PersistentSectionSidebar() {
       <div className="flex-1 py-2 px-1.5 space-y-1">
         {sections.map((s) => {
           const href = s.href || (s.label === "Geral" ? "/" : `/?secao=${encodeURIComponent(s.label)}`);
-          const isCurrent = !!s.href && currentPath.startsWith(s.href);
+          const isCurrent = !!s.href && (currentPath === s.href || currentPath.startsWith(s.href + "/"));
           const badge = s.label === "Chamados" ? chamadosBadge : 0;
           return (
             <Link key={s.label} href={href}>
