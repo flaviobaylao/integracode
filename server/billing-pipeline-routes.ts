@@ -3781,8 +3781,11 @@ async function createInvoiceFromPipelineItem(item: any, user: any, lotMap?: Mapa
   const isWithinState = issuerUf === customerUf;
   const operationType = item.operationType || 'venda';
 
-  let cfop = isWithinState ? '5101' : '6101'; // venda padrão (set/2026: era 5102/6102)
-  let natureOfOperation = 'Venda de mercadoria';
+  // Venda padrão 5101/6101 (set/2026). EXCEÇÃO: Puro Serviços (SERV) revende
+  // mercadoria adquirida da GYN → 5102/6102 (Flavio 30/nov/2026).
+  const _isServIssuer = String(issuerCnpj || '').replace(/\D/g, '') === '52921727000105';
+  let cfop = _isServIssuer ? (isWithinState ? '5102' : '6102') : (isWithinState ? '5101' : '6101');
+  let natureOfOperation = _isServIssuer ? 'Venda de mercadoria adquirida de terceiros' : 'Venda de mercadoria';
   let fiscalScenarioId: string | null = null;
   if (operationType === 'bonificacao') {
     cfop = isWithinState ? '5910' : '6910';

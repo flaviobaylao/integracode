@@ -216,10 +216,31 @@ export function bsbStSaleOverride(
 // (venda de produção do estabelecimento). Aplicado na emissão (XML + registro
 // gravado), então vale também para rascunhos/retentativas criados antes da
 // mudança. Não mexe em ST (5405/6404), bonificação, troca, amostra nem transferência.
-export function cfopVendaPadrao(cfop: string | null | undefined): string | null {
+//
+// EXCEÇÃO PURO SERVIÇOS (instância SERV, CNPJ 52.921.727/0001-05) — Flavio
+// 30/nov/2026: a Puro Serviços NÃO fabrica; revende o que compra da GYN. Venda
+// dela sai em 5102/6102 (mercadoria adquirida de terceiros) — e qualquer
+// 5101/6101 gravado numa NF da SERV é convertido para 5102/6102.
+export const CNPJ_PURO_SERVICOS = '52921727000105';
+export function isEmitentePuroServicos(issuerCnpj: string | null | undefined): boolean {
+  return String(issuerCnpj || '').replace(/\D/g, '') === CNPJ_PURO_SERVICOS;
+}
+export function cfopVendaPadrao(cfop: string | null | undefined, issuerCnpj?: string | null): string | null {
   const c = String(cfop || '').replace(/\D/g, '');
+  if (isEmitentePuroServicos(issuerCnpj)) {
+    if (c === '5101') return '5102';
+    if (c === '6101') return '6102';
+    return null;
+  }
   if (c === '5102') return '5101';
   if (c === '6102') return '6101';
+  return null;
+}
+// Natureza da operação coerente com o CFOP da SERV: "Venda de produção do
+// estabelecimento" (texto do 5101) vira "Venda de mercadoria adquirida de terceiros".
+export function naturezaVendaPadrao(natureza: string | null | undefined, issuerCnpj?: string | null): string | null {
+  if (!isEmitentePuroServicos(issuerCnpj)) return null;
+  if (/produ[çc][ãa]o\s+do\s+estabelecimento/i.test(String(natureza || ''))) return 'Venda de mercadoria adquirida de terceiros';
   return null;
 }
 
@@ -1026,6 +1047,7 @@ function buildDocumento(
   // mantêm 5102/102 como antes.
   const _issuerCnpjDigits = onlyDigits(invoice.issuerCnpj || '');
   const _isBsbIssuer = _issuerCnpjDigits === '28295493000315';
+  const _isServIssuer = isEmitentePuroServicos(_issuerCnpjDigits);
   const _defaultCfop = _isBsbIssuer
     ? (isInterstateOp ? '6404' : '5405')
     : '5101';
@@ -1033,7 +1055,7 @@ function buildDocumento(
 
   const primaryCfopCandidates = [items[0]?.cfop, invoice.cfop, scenario?.cfop, _defaultCfop];
   const _primaryRaw = primaryCfopCandidates.find(c => c && /^\d{4}$/.test(c)) || _defaultCfop;
-  const primaryCfop = cfopVendaPadrao(_primaryRaw) || _primaryRaw;
+  const primaryCfop = cfopVendaPadrao(_primaryRaw, _issuerCnpjDigits) || _primaryRaw;
   const cfopFirstDigit = primaryCfop.charAt(0);
   // idDest pela COMPARAÇÃO REAL de UFs (emitente x destinatário), não pelo 1º
   // dígito do CFOP gravado: um CFOP desatualizado na NF/itens não pode mais
@@ -1096,9 +1118,9 @@ function buildDocumento(
   const detList = items.map((item, idx) => {
     const cfopCandidates = [item.cfop, invoice.cfop, scenario?.cfop, _defaultCfop];
     let cfop = cfopCandidates.find(c => c && /^\d{4}$/.test(c)) || _defaultCfop;
-    const _vendaPadrao = cfopVendaPadrao(cfop);
+    const _vendaPadrao = cfopVendaPadrao(cfop, _issuerCnpjDigits);
     if (_vendaPadrao) {
-      console.log(`🔧 [NFE-XML] CFOP ${cfop} → ${_vendaPadrao} (venda padrão 5101/6101)`);
+      console.log(`🔧 [NFE-XML] CFOP ${cfop} → ${_vendaPadrao} (venda padrão ${_isServIssuer ? '5102/6102 Puro Serviços' : '5101/6101'})`);
       cfop = _vendaPadrao;
     }
     // Direção do CFOP sempre coerente com a operação REAL (UF emitente x UF
@@ -1656,7 +1678,7 @@ function buildDocumento(
     ide: {
       cUF,
       cNF,
-      natOp: sanitizeStr(invoice.natureOfOperation || scenario?.description || 'Venda de Mercadoria', 60),
+      natOp: sanitizeStr((() => { const n = invoice.natureOfOperation || scenario?.description || 'Venda de Mercadoria'; return naturezaVendaPadrao(n, invoice.issuerCnpj) || n; })(), 60),
       mod: modelo,
       serie: String(parseInt(invoice.series || (isNFCe ? '1' : '1'), 10)),
       nNF: String(invoice.invoiceNumber || 1),
@@ -2274,15 +2296,17 @@ export class SefazService {
       // ── CFOP DE VENDA PADRÃO: 5102/6102 gravados → 5101/6101 (NF-e e NFC-e) ──
       try {
         const _invUpdV: Record<string, any> = {};
-        const _novoInvCfop = cfopVendaPadrao(invoice.cfop);
+        const _novoInvCfop = cfopVendaPadrao(invoice.cfop, invoice.issuerCnpj);
         if (_novoInvCfop) _invUpdV.cfop = _novoInvCfop;
+        const _novaNatureza = naturezaVendaPadrao(invoice.natureOfOperation, invoice.issuerCnpj);
+        if (_novaNatureza) _invUpdV.natureOfOperation = _novaNatureza;
         let _itensV = 0;
         for (const it of items) {
-          const to = cfopVendaPadrao((it as any).cfop);
+          const to = cfopVendaPadrao((it as any).cfop, invoice.issuerCnpj);
           if (to) { await storage.updateFiscalInvoiceItem((it as any).id, { cfop: to } as any); _itensV++; }
         }
-        if (_novoInvCfop) await storage.updateFiscalInvoice(invoiceId, _invUpdV as any);
-        if (_novoInvCfop || _itensV > 0) {
+        if (Object.keys(_invUpdV).length > 0) await storage.updateFiscalInvoice(invoiceId, _invUpdV as any);
+        if (_novoInvCfop || _novaNatureza || _itensV > 0) {
           console.log(`[SEFAZ] 🔁 NF #${invoice.invoiceNumber}: CFOP de venda ${invoice.cfop || ''} → ${_novoInvCfop || '(itens)'}; ${_itensV} item(ns)`);
           invoice = (await storage.getFiscalInvoice(invoiceId)) || invoice;
           const _recarregados = await storage.getFiscalInvoiceItems(invoiceId);
