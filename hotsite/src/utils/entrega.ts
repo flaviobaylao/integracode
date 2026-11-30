@@ -154,3 +154,29 @@ export function montarEnderecoCompleto(params: {
   ].filter((p) => p && p.trim());
   return partes.join(' - ');
 }
+
+// ──────────────────────────────────────────────────────────────────────────────
+// TAXA DE ENTREGA (30/nov/2026) — R$ 10,00 para Goiânia e Aparecida.
+// O valor oficial vem do servidor (system_settings 'hotsite_taxa_entrega'); o que
+// é COBRADO sempre sai do servidor (computeServerTotal). Aqui é só para a tela.
+// ──────────────────────────────────────────────────────────────────────────────
+import { useEffect, useState } from 'react';
+
+export const TAXA_ENTREGA_PADRAO = 10;
+let _taxaPromise: Promise<number> | null = null;
+
+export function buscarTaxaEntrega(): Promise<number> {
+  if (!_taxaPromise) {
+    _taxaPromise = fetch('/api/public/taxa-entrega')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => (j && Number.isFinite(Number(j.taxa)) ? Number(j.taxa) : TAXA_ENTREGA_PADRAO))
+      .catch(() => TAXA_ENTREGA_PADRAO);
+  }
+  return _taxaPromise;
+}
+
+export function useTaxaEntrega(): number {
+  const [taxa, setTaxa] = useState<number>(TAXA_ENTREGA_PADRAO);
+  useEffect(() => { let vivo = true; buscarTaxaEntrega().then((t) => { if (vivo) setTaxa(t); }); return () => { vivo = false; }; }, []);
+  return taxa;
+}

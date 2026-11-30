@@ -1519,7 +1519,8 @@ function buildDocumento(
     // ATENÇÃO: no XSD o IBSCBS é o ÚLTIMO filho de <imposto> (depois de ICMS,
     // PIS, COFINS, ICMSUFDest e IS). Manter esta atribuição no fim do bloco.
     if (rtAtivo) {
-      const rtBc = Math.max(0, parseFloat(totPrc) - (descVal > 0 ? descVal : 0));
+      const freteItem = parseFloat((item as any).valorFrete || '0') || 0;
+      const rtBc = Math.max(0, parseFloat(totPrc) - (descVal > 0 ? descVal : 0) + (freteItem > 0 ? freteItem : 0));
       // Redução de alíquota (0 = sem redução). Override futuro por item.
       const redPct = Math.min(100, Math.max(0, Number((item as any).rtPRedAliq ?? RT_RED_PADRAO)));
       const fatorEfet = (100 - redPct) / 100;
@@ -1587,7 +1588,9 @@ function buildDocumento(
         ...(item.cest ? { CEST: item.cest } : {}),
         ...(cBenef ? { cBenef } : {}),
         ...(descVal > 0 ? { vDesc: descVal.toFixed(2) } : {}),
-        ...(isDevolucaoCompra && parseFloat((item as any).valorFrete || '0') > 0 ? { vFrete: parseFloat((item as any).valorFrete).toFixed(2) } : {}),
+        // vFrete do item: devolucao de compra (frete da NF de entrada) e, desde nov/2026,
+        // a taxa de entrega da loja rateada pelo pipeline. Soma dos itens = vFrete do <ICMSTot>.
+        ...(parseFloat((item as any).valorFrete || '0') > 0 ? { vFrete: parseFloat((item as any).valorFrete).toFixed(2) } : {}),
         ...(isDevolucaoCompra && parseFloat((item as any).valorSeguro || '0') > 0 ? { vSeg: parseFloat((item as any).valorSeguro).toFixed(2) } : {}),
         ...(isDevolucaoCompra && parseFloat((item as any).valorOutras || '0') > 0 ? { vOutro: parseFloat((item as any).valorOutras).toFixed(2) } : {}),
       },
@@ -1743,7 +1746,9 @@ function buildDocumento(
       } : {}),
     },
     transp: {
-      modFrete: '9',
+      // 0 = frete por conta do remetente (CIF): a loja entrega e cobra a taxa na nota.
+      // Sem frete continua 9 (sem ocorrencia de transporte), como sempre foi.
+      modFrete: totalFreight > 0 ? '0' : '9',
       // Volumes transportados (fardos) com peso bruto/líquido totalizados — só na
       // NF-e (modelo 55) e só quando todos os itens têm peso cadastrado.
       ...(!isNFCe && volumes && volumes.qVol > 0 ? {

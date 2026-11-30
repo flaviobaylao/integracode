@@ -791,7 +791,7 @@ export default function PedidoRapido() {
         ) : null}
 
         <p className="text-center text-white/70 text-sm mt-8">
-          Suco natural sem adição de açúcares • Entrega rápida • Frete grátis
+          Suco natural sem adição de açúcares • Entrega rápida em Goiânia e Aparecida • Taxa de entrega R$ 10
         </p>
       </div>
     </div>

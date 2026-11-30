@@ -23627,6 +23627,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.log('🎟️ [CUPOM loja]', _cupVal.code, 'desconto R$', _cupD, 'de', serverTotal, '->', validatedData.totalAmount, 'resgate=', _cupResgatado);
       }
       
+      // 🚚 TAXA DE ENTREGA (nov/2026): somada DEPOIS dos descontos — cupom e minimo
+      // valem sobre os produtos. Mesmo valor que computeServerTotal cobrou no PIX/cartao.
+      let _taxaEntrega = 0;
+      try {
+        const { taxaEntregaHotsite } = await import('./taxa-entrega');
+        _taxaEntrega = await taxaEntregaHotsite();
+        if (_taxaEntrega > 0) validatedData.totalAmount = Math.round((validatedData.totalAmount + _taxaEntrega) * 100) / 100;
+      } catch (_te: any) { console.warn('[PUBLIC-ORDER] taxa de entrega indisponivel (segue sem):', _te?.message); _taxaEntrega = 0; }
+
       // ✅ CONFIGURAÇÃO DINÂMICA PARA PEDIDOS HOTSITE:
       // - Se cliente já existe: manter vendedor, rota e periodicidade existentes
       // - Se cliente novo: Flavio + Domingo + Mensal
@@ -23701,7 +23710,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         operationType: 'venda',
         products: formattedProducts, // ✅ Usar produtos formatados com todos os campos necessários
         saleValue: validatedData.totalAmount.toString(), // ✅ Valor total validado pelo servidor
-        notes: `Pedido online via ${validatedData.source} - ${orderNumber}\nItens: ${validatedData.items.map(i => `${i.productName} (${i.quantity}x)`).join(', ')}\nTotal: R$ ${validatedData.totalAmount.toFixed(2)}\nMétodo de pagamento: ${validatedData.paymentMethod}`,
+        notes: `Pedido online via ${validatedData.source} - ${orderNumber}\nItens: ${validatedData.items.map(i => `${i.productName} (${i.quantity}x)`).join(', ')}\n${_taxaEntrega > 0 ? `Taxa de entrega: R$ ${_taxaEntrega.toFixed(2)}\n` : ''}Total: R$ ${validatedData.totalAmount.toFixed(2)}\nMétodo de pagamento: ${validatedData.paymentMethod}`,
         deliveryWeekdays: [],
         deliveryTimeSlots: [],
         deliverySaturdayTimeSlots: [],
@@ -23718,6 +23727,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       console.log('💾 Salvando pedido com source:', validatedData.source);
       const salesCard = await storage.createSalesCard(orderData);
+      // 🚚 grava a taxa no pedido ANTES do pipeline: a NF-e le daqui para sair com vFrete.
+      if (_taxaEntrega > 0) {
+        try { const { gravarTaxaNoPedido } = await import('./taxa-entrega'); await gravarTaxaNoPedido(salesCard.id, _taxaEntrega); }
+        catch (_tg: any) { console.error('[PUBLIC-ORDER] falha ao gravar taxa de entrega no pedido:', _tg?.message); }
+      }
       // 📓 vincula o diário ao card recém-criado (número + id). Não bloqueia o fluxo.
       try {
         const { journalOrderCreated } = await import('./order-journal');

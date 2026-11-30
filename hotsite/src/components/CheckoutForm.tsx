@@ -16,6 +16,7 @@ import {
   WHATSAPP_HONEST,
   type EnderecoCep,
   type ResultadoCobertura,
+  useTaxaEntrega,
 } from '../utils/entrega';
 
 interface CheckoutFormProps {
@@ -92,6 +93,10 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
   const [codePreview, setCodePreview] = useState<CupomPreview | null>(null);
   // Mexeu no campo (ou no carrinho) => previa antiga nao vale mais.
   useEffect(() => { setCodePreview(null); }, [code, total]);
+  // Taxa de entrega (nov/2026): somada ao total exibido; o servidor cobra o mesmo valor.
+  const taxaEntrega = useTaxaEntrega();
+  const totalProdutos = codePreview?.ok && codePreview.discount ? Number(codePreview.total ?? total) : total;
+  const totalComEntrega = Math.round((totalProdutos + taxaEntrega) * 100) / 100;
 
   const motivoCupom = (r: any, temDoc: boolean): string => {
     const motivo = String((r && r.reason) || '');
@@ -626,14 +631,14 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
                 </div>
               </>
             ) : null}
-            <div className="flex justify-between text-gray-600">
-              <span>Frete</span>
-              <span className="text-honest-green font-semibold">Grátis na área atendida</span>
+            <div className="flex justify-between text-gray-600" data-testid="linha-taxa-entrega">
+              <span>Taxa de entrega</span>
+              <span className={taxaEntrega > 0 ? 'tabular-nums' : 'text-honest-green font-semibold'}>{taxaEntrega > 0 ? brl(taxaEntrega) : 'Grátis na área atendida'}</span>
             </div>
             <div className="flex justify-between items-baseline pt-2">
               <span className="font-display text-lg font-bold text-honest-ink">Total</span>
               <span className="font-display text-2xl font-extrabold text-honest-ink tabular-nums">
-                {brl(codePreview?.ok && codePreview.discount ? Number(codePreview.total ?? total) : total)}
+                {brl(totalComEntrega)}
               </span>
             </div>
           </div>
@@ -835,7 +840,7 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
                     <>
                       <div className="p-4 bg-honest-light rounded-2xl" data-testid="endereco-encontrado">
                         <p className="text-sm font-semibold text-honest-forest">
-                          Entregamos no seu endereço — frete grátis!
+                          {taxaEntrega > 0 ? `Entregamos no seu endereço — taxa de entrega ${brl(taxaEntrega)}` : 'Entregamos no seu endereço — frete grátis!'}
                         </p>
                         <p className="text-sm text-honest-forest/80 mt-1">
                           {enderecoCep.logradouro ? `${enderecoCep.logradouro}, ` : ''}
@@ -1067,7 +1072,7 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
                 ) : foraDaArea ? (
                   'Endereço fora da área de entrega'
                 ) : (
-                  `Confirmar pedido · ${brl(codePreview?.ok && codePreview.discount ? Number(codePreview.total ?? total) : total)}`
+                  `Confirmar pedido · ${brl(totalComEntrega)}`
                 )}
               </button>
             </>

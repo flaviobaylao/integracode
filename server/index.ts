@@ -935,6 +935,7 @@ run();
   registerPaymentVerificationRoutes(app);
   registerCommunicationAutomationsRoutes(app);
   registerHotsitePix(app);
+  try { const { registerTaxaEntrega, garantirColuna } = await import('./taxa-entrega'); registerTaxaEntrega(app); void garantirColuna(); } catch (e: any) { console.warn('[TAXA-ENTREGA] rota:', e?.message); }
   registerHotsiteCard(app);
   registerLioApp(app);
 
