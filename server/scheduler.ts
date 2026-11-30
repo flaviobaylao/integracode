@@ -1064,6 +1064,8 @@ cron.schedule('40 6 * * *', async () => {
     };
     if ((await chave('oficial_dispatch_mode')) === 'off') return;
     if ((await chave('oficial_recompra')) === 'off') return;
+    // Modo simples: quem monta o lote e o Marketing do Dia (08:00), nao este cron.
+    try { if (await (await import('./mkt-dia')).simplesLigado()) return; } catch {}
 
     const p: any = await db.execute(sql`
       SELECT id, criado_em, EXTRACT(EPOCH FROM (now() - criado_em)) / 86400 AS dias
@@ -1115,12 +1117,13 @@ cron.schedule('40 6 * * *', async () => {
 // 05:45 — Auditor da Central: checagens do proprio sistema, autocorrecoes seguras e
 //         melhorias propostas (acoes 'sistema' na Caixa). Antes do Radar de proposito.
 cron.schedule('45 5 * * *', async () => {
-  try { const { rodar } = await import('./mkt-auditor'); const r = await rodar({ quem: 'cron' }); console.log('[MKT-AUDITOR] nota ' + r.nota + ' · ' + r.checagens.filter((c: any) => c.gravidade !== 'ok').length + ' ponto(s) · ' + r.autofix.length + ' autocorrecao(oes) · ' + r.melhorias.length + ' melhoria(s)'); }
+  try { if (await (await import('./mkt-dia')).simplesLigado()) return; const { rodar } = await import('./mkt-auditor'); const r = await rodar({ quem: 'cron' }); console.log('[MKT-AUDITOR] nota ' + r.nota + ' · ' + r.checagens.filter((c: any) => c.gravidade !== 'ok').length + ' ponto(s) · ' + r.autofix.length + ' autocorrecao(oes) · ' + r.melhorias.length + ' melhoria(s)'); }
   catch (e: any) { console.error('[MKT-AUDITOR] cron falhou:', e?.message || e); }
 }, { timezone: 'America/Sao_Paulo' });
 
 cron.schedule('30 6 * * *', async () => {
   try {
+    if (await (await import('./mkt-dia')).simplesLigado()) return; 
     const { rodar } = await import('./mkt-radar');
     const r = await rodar({ quem: 'cron' });
     if (!r.ok) console.warn('[MKT-RADAR] ' + (r.motivo || 'falhou'));
@@ -1129,10 +1132,34 @@ cron.schedule('30 6 * * *', async () => {
 
 cron.schedule('30 7 * * *', async () => {
   try {
+    if (await (await import('./mkt-dia')).simplesLigado()) return; // substituido pela mensagem unica das 08:00
     const { enviarResumo } = await import('./mkt-acoes');
     const r = await enviarResumo();
     console.log('[MKT-ACOES] resumo: ' + r.pendentes + ' pendente(s), ' + r.enviados.filter((e: any) => e.success).length + '/' + r.enviados.length + ' entregue(s)');
   } catch (e: any) { console.error('[MKT-ACOES] resumo falhou:', e?.message || e); }
+}, { timezone: 'America/Sao_Paulo' });
+
+// MARKETING DO DIA (modo simples, nov/2026)
+// 08:00 — monta a regua do dia e manda UMA mensagem ao aprovador (numeros + regua + post de hoje)
+cron.schedule('0 8 * * *', async () => {
+  try {
+    const d = await import('./mkt-dia');
+    if (!(await d.simplesLigado())) return;
+    const m = await d.montarReguaDoDia('cron');
+    if (!m.ok) console.log('[MKT-DIA] regua: ' + m.motivo);
+    const r = await d.enviarMensagemDoDia();
+    console.log('[MKT-DIA] mensagem: ' + r.enviados.filter((e: any) => e.success).length + '/' + r.enviados.length);
+  } catch (e: any) { console.error('[MKT-DIA] 08:00 falhou:', e?.message || e); }
+}, { timezone: 'America/Sao_Paulo' });
+
+// 11:00 — regua sem decisao sai sozinha (dentro do teto), se mkt_dia_regua_auto = on
+cron.schedule('0 11 * * *', async () => {
+  try {
+    const d = await import('./mkt-dia');
+    if (!(await d.simplesLigado())) return;
+    const r = await d.liberarSeSemDecisao();
+    if (r.ok) console.log('[MKT-DIA] regua liberada sozinha as 11:00');
+  } catch (e: any) { console.error('[MKT-DIA] 11:00 falhou:', e?.message || e); }
 }, { timezone: 'America/Sao_Paulo' });
 
 // 09:05 — publicador tenta por o post no ar (modo on); o que nao saiu chega pronto no WhatsApp
@@ -1175,13 +1202,13 @@ cron.schedule('*/10 7-23 * * *', async () => {
 
 // Segunda 06:00 — otimizador: o que a Central fez x o que rendeu -> mkt_learnings
 cron.schedule('0 6 * * 1', async () => {
-  try { const { rodar } = await import('./mkt-otimizador'); const r = await rodar({ quem: 'cron' }); console.log('[MKT-OTIMIZADOR] ' + (r.ok ? (r.gravados?.length || 0) + ' aprendizado(s)' : r.motivo)); }
+  try { if (await (await import('./mkt-dia')).simplesLigado()) return; const { rodar } = await import('./mkt-otimizador'); const r = await rodar({ quem: 'cron' }); console.log('[MKT-OTIMIZADOR] ' + (r.ok ? (r.gravados?.length || 0) + ' aprendizado(s)' : r.motivo)); }
   catch (e: any) { console.error('[MKT-OTIMIZADOR] cron falhou:', e?.message || e); }
 }, { timezone: 'America/Sao_Paulo' });
 
 // Segunda 07:15 — os 12 numeros da semana no WhatsApp do aprovador
 cron.schedule('15 7 * * 1', async () => {
-  try { const { relatorioSemanal } = await import('./mkt-analista'); const r = await relatorioSemanal(); console.log('[MKT-ANALISTA] semanal: ' + r.enviados.filter((e: any) => e.success).length + '/' + r.enviados.length); }
+  try { if (await (await import('./mkt-dia')).simplesLigado()) return; const { relatorioSemanal } = await import('./mkt-analista'); const r = await relatorioSemanal(); console.log('[MKT-ANALISTA] semanal: ' + r.enviados.filter((e: any) => e.success).length + '/' + r.enviados.length); }
   catch (e: any) { console.error('[MKT-ANALISTA] cron falhou:', e?.message || e); }
 }, { timezone: 'America/Sao_Paulo' });
 
@@ -1194,6 +1221,7 @@ cron.schedule('50 3 * * *', async () => {
 // 03:40 — visao tagueia criativos que ainda nao passaram por ela (lote pequeno)
 cron.schedule('40 3 * * *', async () => {
   try {
+    if (await (await import('./mkt-dia')).simplesLigado()) return; 
     const { classificarPendentes } = await import('./mkt-visao');
     const r = await classificarPendentes(20);
     if (r.feitos || r.erros) console.log('[MKT-VISAO] ' + r.feitos + ' classificado(s), ' + r.erros + ' erro(s)');

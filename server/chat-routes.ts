@@ -361,7 +361,8 @@ export async function processIncomingMessage(data: any, originalPhone: string): 
       try {
         const { responderWhatsApp } = await import('./mkt-acoes');
         const { responderPostei } = await import('./mkt-entrega');
-        const resposta = (await responderPostei(normalizedPhone, finalContent)) || (await responderWhatsApp(normalizedPhone, finalContent));
+        const { responderWhatsApp: responderDia } = await import('./mkt-dia');
+        const resposta = (await responderDia(normalizedPhone, finalContent)) || (await responderPostei(normalizedPhone, finalContent)) || (await responderWhatsApp(normalizedPhone, finalContent));
         if (resposta) {
           await replyVia(normalizedPhone, resposta);
           console.log(`✅ [MKT-ACOES] decisao por WhatsApp de ${normalizedPhone}: ${finalContent.slice(0, 40)}`);

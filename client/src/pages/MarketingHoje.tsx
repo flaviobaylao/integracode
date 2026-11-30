@@ -96,7 +96,7 @@ export default function MarketingHoje() {
               <i className="fas fa-address-book mr-2" />Comunicação
             </Button>
           </Link>
-          <Link href="/marketing"><Button size="sm" variant="outline">Central completa</Button></Link>
+          <Link href="/marketing/avancado"><Button size="sm" variant="outline">Central completa</Button></Link>
         </span>
       </div>
 
