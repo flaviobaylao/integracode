@@ -378,7 +378,7 @@ export const ROTULO_SEMANA: Record<SemanaAtendimento, string> = {
  */
 export const AJUDA_SEMANA_ATENDIMENTO = [
   "Em qual semana do mês o cliente é visitado (além do dia da rota e da periodicidade).",
-  "A semana é contada pela segunda-feira: a semana pertence ao mês da segunda-feira dela.",
+  "A semana (seg a sex) pertence ao mês em que cai a maior parte dos dias úteis dela (o mês da quarta-feira).",
   "",
   "• Toda semana: em todas as semanas (só o dia da rota + periodicidade).",
   "• 1ª e 3ª do mês: visita na 1ª e na 3ª semana.",
@@ -418,11 +418,17 @@ export function ocorrenciasDaSemana(semana: SemanaAtendimento): (number | "ultim
  * coluna do quadro e a regra do cliente falam da mesma semana.
  */
 export function segundasDoMes(ano: number, mes: number): Date[] {
+  // (30/nov/2026, Flavio — opção B) A semana (seg–sex) pertence ao mês em que cai a MAIOR
+  // parte dos dias úteis dela = o mês da QUARTA-FEIRA. Ex.: 30/11–04/12/2026 é a 1ª semana de
+  // DEZEMBRO (antes era a 5ª de novembro e esvaziava a rota). Por isso a 1ª segunda de um mês
+  // pode estar no fim do mês anterior (29, 30 ou 31) e as segundas 29–31 do mês ficam no seguinte.
   const fora: Date[] = [];
   const ultimoDia = new Date(ano, mes + 1, 0).getDate();
-  for (let d = 1; d <= ultimoDia; d++) {
+  for (let d = -1; d <= ultimoDia; d++) {
     const data = new Date(ano, mes, d);
-    if (data.getDay() === 1) fora.push(data);
+    if (data.getDay() !== 1) continue;
+    const quarta = new Date(ano, mes, d + 2);
+    if (quarta.getMonth() === mes) fora.push(data);
   }
   return fora;
 }
@@ -490,9 +496,12 @@ export function datasPelaRegra(
 export function semanaDoMesDaData(d: Date): { mes: number; ano: number; n: number; ultima: boolean } {
   const segunda = new Date(d);
   segunda.setDate(segunda.getDate() - ((segunda.getDay() + 6) % 7));
-  const ano = segunda.getFullYear();
-  const mes = segunda.getMonth();
+  // O mês da semana é o da QUARTA-FEIRA dela (maioria dos dias úteis) — ver segundasDoMes.
+  const quarta = new Date(segunda); quarta.setDate(quarta.getDate() + 2);
+  const ano = quarta.getFullYear();
+  const mes = quarta.getMonth();
   const segundas = segundasDoMes(ano, mes);
-  const n = segundas.findIndex((x) => x.getDate() === segunda.getDate()) + 1;
+  const chave = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
+  const n = segundas.findIndex((x) => chave(x) === chave(segunda)) + 1;
   return { mes, ano, n: n || 1, ultima: n === segundas.length };
 }
