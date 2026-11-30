@@ -36,6 +36,7 @@ import OmieInstanceBadge from "@/components/OmieInstanceBadge";
 import RouteMap from "@/components/RouteMap";
 import LeadActions from "@/components/LeadActions";
 import FotoPicker from "@/components/FotoPicker";
+import { VirtualFotosDialog } from "@/components/VirtualFotos";
 import LeadAmostras, { SeloAmostra } from "@/components/LeadAmostras";
 import NovoLeadDialog from "@/components/NovoLeadDialog";
 import SalesCardDetailsModal from "@/components/SalesCardDetailsModal";
@@ -176,27 +177,55 @@ function SalesCycleDots({ cycles }: { cycles?: SalesCycle[] | null }) {
   );
 }
 
-// ℹ️ Botão "i" ao lado das ações do cabeçalho: abre um balão explicando o que a ação faz
-// (Popover, funciona no clique — inclusive no celular, onde não há "hover").
+// ℹ️ Botão "i" ao lado das ações do cabeçalho: abre um balão explicando o que a ação faz.
+// Abre ao PASSAR O MOUSE (computador) e ao TOCAR/CLICAR (celular). (nov/2026) Antes só abria no
+// clique e o mouse mostrava apenas "O que faz: X" — o balão agora traz também o comparativo
+// dos 3 botões (Atualizar / Atualizar Todas / Regenerar).
 function InfoTip({ titulo, children, testId }: { titulo: string; children: React.ReactNode; testId?: string }) {
+  const [open, setOpen] = useState(false);
+  const fecharRef = useRef<any>(null);
+  const abrir = () => { if (fecharRef.current) clearTimeout(fecharRef.current); setOpen(true); };
+  const fecharDepois = () => { if (fecharRef.current) clearTimeout(fecharRef.current); fecharRef.current = setTimeout(() => setOpen(false), 200); };
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           className="inline-flex h-7 w-7 items-center justify-center rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 dark:hover:text-gray-200 dark:hover:bg-gray-800"
           aria-label={`O que faz: ${titulo}`}
-          title={`O que faz: ${titulo}`}
+          onMouseEnter={abrir}
+          onMouseLeave={fecharDepois}
           data-testid={testId}
         >
           <Info className="h-4 w-4" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-80 text-sm" align="end">
-        <p className="font-semibold mb-1">{titulo}</p>
+      <PopoverContent className="w-[22rem] max-w-[92vw] text-sm" align="end" onMouseEnter={abrir} onMouseLeave={fecharDepois}>
+        <p className="font-semibold mb-1">O que faz: {titulo}</p>
         <div className="text-muted-foreground space-y-1">{children}</div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+// Comparativo dos botões do cabeçalho da Rota do Dia (aparece em todos os "i").
+// Mostra só os botões que o usuário enxerga: Atualizar Todas (admin/coordenação) e Regenerar (admin).
+function ComparativoBotoesRota({ atual, verTodas, verRegenerar }: { atual: 'atualizar' | 'todas' | 'regenerar'; verTodas: boolean; verRegenerar: boolean }) {
+  const linha = (k: 'atualizar' | 'todas' | 'regenerar', nome: string, txt: string) => (
+    <li className={k === atual ? 'font-medium text-foreground' : ''}>
+      <b>{nome}</b> — {txt}
+    </li>
+  );
+  return (
+    <div className="mt-2 border-t pt-2">
+      <p className="text-xs font-semibold text-foreground mb-1">Qual usar?</p>
+      <ul className="text-xs space-y-1 list-disc pl-4">
+        {linha('atualizar', 'Atualizar', 'só o vendedor selecionado. Rápido. Use depois de mudar um cadastro ou se a rota parecer desatualizada.')}
+        {verTodas && linha('todas', 'Atualizar Todas', 'o mesmo do Atualizar, para todos os vendedores de uma vez (1 a 2 min).')}
+        {verRegenerar && linha('regenerar', 'Regenerar', 'refaz a agenda futura de todos os clientes (feriados, periodicidade, semana do mês). Mais pesado: use quando mudar uma regra geral ou muitos cadastros.')}
+      </ul>
+      <p className="text-xs mt-1">Nenhum deles apaga visitas concluídas nem as incluídas manualmente.</p>
+    </div>
   );
 }
 
@@ -283,6 +312,8 @@ export default function RotaDoDia() {
   
   // Estado para modal de atendimento virtual
   const [virtualServiceCustomer, setVirtualServiceCustomer] = useState<{ id: string; name: string } | null>(null);
+  // 📷 Fotos/imagens do cliente VIRTUAL (nov/2026) — não conta como atendimento.
+  const [virtualFotosCustomer, setVirtualFotosCustomer] = useState<{ id: string; name: string } | null>(null);
   // Ajuste admin de check-in/out
   const [adminEditVisit, setAdminEditVisit] = useState<any>(null);
   const [adminCheckInTime, setAdminCheckInTime] = useState('');
@@ -1427,6 +1458,24 @@ export default function RotaDoDia() {
   }, [presentialVisits, checkedOutCustomerIds, presentialSearch, presentialFilter]);
 
   // Atendimentos virtuais (apenas virtuais)
+  // 📷 Contagem de fotos anexadas por cliente virtual no dia (badge no botão de fotos).
+  const virtualFotoIds = useMemo(
+    () => Array.from(new Set((route?.visits || [])
+      .filter((v: any) => (v.isVirtual || v.visitType === 'virtual') && v.customerId)
+      .map((v: any) => String(v.customerId)))).sort(),
+    [route?.visits]
+  );
+  const { data: virtualFotoCountsData } = useQuery<{ counts: Record<string, number> }>({
+    queryKey: ['/api/virtual-fotos/counts', selectedDate, virtualFotoIds.join(',')],
+    queryFn: async () => {
+      const r = await fetch(`/api/virtual-fotos/counts?date=${selectedDate}&ids=${encodeURIComponent(virtualFotoIds.join(','))}`, { credentials: 'include' });
+      if (!r.ok) return { counts: {} };
+      return r.json();
+    },
+    enabled: !!selectedDate && virtualFotoIds.length > 0,
+  });
+  const virtualFotoCounts = virtualFotoCountsData?.counts || {};
+
   const allVirtualVisits = useMemo(
     () => (route?.visits || []).filter((v: any) => v.isVirtual || v.visitType === 'virtual'),
     [route?.visits]
@@ -1778,9 +1827,10 @@ export default function RotaDoDia() {
           )}
           {selectedSellerId && (
             <InfoTip titulo="Atualizar" testId="info-atualizar">
-              <p>Recarrega a rota <b>deste vendedor</b> na data escolhida.</p>
-              <p>Antes, corrige a agenda só dos clientes que estão <b>diferentes do cadastro</b> (dia de rota, periodicidade ou sem próxima visita). Quem já está certo não muda de data.</p>
-              <p>Visitas incluídas manualmente permanecem.</p>
+              <p>Recarrega a rota <b>do vendedor selecionado</b> na data escolhida.</p>
+              <p>Antes, corrige a agenda dele só nos clientes que estão <b>diferentes do cadastro</b> (dia de rota, periodicidade ou sem próxima visita). Quem já está certo não muda de data.</p>
+              <p>Tira da rota quem ficou inativo ou saiu da carteira. Visitas incluídas manualmente permanecem.</p>
+              <ComparativoBotoesRota atual="atualizar" verTodas={!!isAdmin} verRegenerar={user?.role === 'admin'} />
             </InfoTip>
           )}
           {isAdmin && (
@@ -1801,6 +1851,8 @@ export default function RotaDoDia() {
             <InfoTip titulo="Atualizar Todas" testId="info-atualizar-todas">
               <p>Faz o mesmo que o <b>Atualizar</b>, para <b>todos os vendedores</b> de uma vez, na data escolhida.</p>
               <p>Corrige só quem está diferente do cadastro, tira inativos e clientes fora da carteira. Visitas incluídas manualmente permanecem.</p>
+              <p>O botão mostra o andamento (ex.: 11/15 vendedores). Leva de 1 a 2 minutos.</p>
+              <ComparativoBotoesRota atual="todas" verTodas={!!isAdmin} verRegenerar={user?.role === 'admin'} />
             </InfoTip>
           )}
           {user?.role === 'admin' && (
@@ -1822,7 +1874,8 @@ export default function RotaDoDia() {
             <InfoTip titulo="Regenerar" testId="info-regenerar">
               <p>Recalcula a agenda de <b>todos os clientes ativos de todos os vendedores</b> a partir do cadastro: dia de rota, periodicidade, semana de atendimento (em Brasília, a partir da última entrega).</p>
               <p>Aplica as <b>regras de Feriados</b>: semanal vai para o próximo dia útil; quinzenal e mensal são antecipados para o dia útil anterior. Se a antecipação cair em data que já passou, a visita daquele ciclo é pulada.</p>
-              <p>Visitas já concluídas não mudam. No fim, reorganiza as rotas da data escolhida. Pode levar alguns minutos.</p>
+              <p>Visitas já concluídas e as incluídas manualmente não mudam. No fim, reorganiza as rotas da data escolhida de todos os vendedores. Pode levar alguns minutos.</p>
+              <ComparativoBotoesRota atual="regenerar" verTodas={!!isAdmin} verRegenerar={user?.role === 'admin'} />
             </InfoTip>
           )}
         </div>
@@ -3686,6 +3739,27 @@ export default function RotaDoDia() {
                                     <FileText className="h-4 w-4" />
                                   </Button>
                                 )}
+                                {/* 📷 Fotos / imagens do cliente virtual (câmera, galeria ou colar) */}
+                                {visit.customerId && (
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="relative h-8 w-8 text-purple-600 hover:text-purple-700 hover:bg-purple-100 dark:hover:bg-purple-900"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setVirtualFotosCustomer({ id: visit.customerId!, name: visit.customerName });
+                                    }}
+                                    title={virtualFotoCounts[String(visit.customerId)] ? `Fotos / imagens (${virtualFotoCounts[String(visit.customerId)]} anexada(s) hoje)` : 'Anexar fotos / imagens'}
+                                    data-testid={`button-virtual-fotos-${visit.customerId}`}
+                                  >
+                                    <Camera className="h-4 w-4" />
+                                    {!!virtualFotoCounts[String(visit.customerId)] && (
+                                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-purple-600 text-white text-[10px] leading-4 text-center">
+                                        {virtualFotoCounts[String(visit.customerId)]}
+                                      </span>
+                                    )}
+                                  </Button>
+                                )}
                                 {/* Botão Excluir card (SOMENTE admin e administrativo) */}
                                 {visit.customerId && canDeleteVisit && route.id && (
                                   <Button
@@ -3892,6 +3966,7 @@ export default function RotaDoDia() {
           onStartNoSale={handleNoSale}
           customerDebt={(() => { const cid = selectedCard?.customerId || selectedCard?.customer?.id; return cid ? Number(customerInfo?.debts?.[cid] || 0) : 0; })()}
           cicloPresencial={(() => { const cid = String(selectedCard?.customerId || selectedCard?.customer?.id || ''); return !!cid && ((response?.route?.visits || []) as any[]).some((v: any) => String(v.customerId) === cid && v.cicloPresencial); })()}
+          routeDate={selectedDate}
         />
       )}
 
@@ -4424,6 +4499,17 @@ export default function RotaDoDia() {
         <Crosshair className="h-5 w-5" />
         <span className="text-sm font-medium hidden sm:inline">Consultar local</span>
       </button>
+
+      {/* 📷 Fotos / imagens do cliente virtual */}
+      {virtualFotosCustomer && (
+        <VirtualFotosDialog
+          open={!!virtualFotosCustomer}
+          onClose={() => setVirtualFotosCustomer(null)}
+          customerId={virtualFotosCustomer.id}
+          customerName={virtualFotosCustomer.name}
+          date={selectedDate || getBrazilDateISO()}
+        />
+      )}
 
       {/* Modal de Atendimento Virtual */}
       {virtualServiceCustomer && (
