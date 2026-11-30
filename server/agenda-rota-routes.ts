@@ -80,12 +80,15 @@ const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** As segundas-feiras de um mes — cada uma abre uma semana. */
+// (30/nov/2026, opção B) A semana pertence ao mês da QUARTA-FEIRA dela (maioria dos dias
+// úteis) — mesma regra de shared/visitSchedule.segundasDoMes.
 function segundasDoMes(ano: number, mes0: number): Date[] {
   const fora: Date[] = [];
   const ultimo = new Date(ano, mes0 + 1, 0).getDate();
-  for (let d = 1; d <= ultimo; d++) {
+  for (let d = -1; d <= ultimo; d++) {
     const data = new Date(ano, mes0, d);
-    if (data.getDay() === 1) fora.push(data);
+    if (data.getDay() !== 1) continue;
+    if (new Date(ano, mes0, d + 2).getMonth() === mes0) fora.push(data);
   }
   return fora;
 }
@@ -101,7 +104,8 @@ export type SemanaMes = {
 
 /**
  * As semanas de um mes 'YYYY-MM', de segunda a sexta. A semana e' do mes da
- * segunda dela, entao a ultima pode terminar ja no mes seguinte.
+ * quarta-feira dela (maioria dos dias uteis): pode comecar no fim do mes anterior
+ * ou terminar ja no mes seguinte.
  */
 export function semanasDoMes(mes: string): SemanaMes[] {
   const [a, m] = mes.split("-").map(Number);

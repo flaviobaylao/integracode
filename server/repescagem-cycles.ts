@@ -59,11 +59,13 @@ export function normSemanaAtendimento(v: any): string {
   return SEMANA_OCORRENCIAS[s] ? s : 'toda';
 }
 // n = qual segunda-feira do mês abre a semana da data; ultima = é a última semana do mês.
+// (30/nov/2026, opção B) A semana pertence ao mês da QUARTA-FEIRA dela (maioria dos dias úteis):
+// a n-ésima semana é a da n-ésima quarta do mês. Mesma regra de shared/visitSchedule.segundasDoMes.
 function semanaDoMesUTC(dt: Date): { n: number; ultima: boolean } {
-  const mon = new Date(dt);
-  mon.setUTCDate(dt.getUTCDate() - ((dt.getUTCDay() + 6) % 7));
-  const lastDay = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth() + 1, 0)).getUTCDate();
-  return { n: Math.floor((mon.getUTCDate() - 1) / 7) + 1, ultima: mon.getUTCDate() + 7 > lastDay };
+  const wed = new Date(dt);
+  wed.setUTCDate(dt.getUTCDate() - ((dt.getUTCDay() + 6) % 7) + 2);
+  const lastDay = new Date(Date.UTC(wed.getUTCFullYear(), wed.getUTCMonth() + 1, 0)).getUTCDate();
+  return { n: Math.floor((wed.getUTCDate() - 1) / 7) + 1, ultima: wed.getUTCDate() + 7 > lastDay };
 }
 
 // Mesma logica do Resumo de Visitas: uma data e "agendada" para o cliente?
