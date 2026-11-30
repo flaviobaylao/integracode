@@ -16,6 +16,8 @@ import { Plus, Image, FileText, User, Clock, Trash2, Upload, X, DollarSign, Shop
 import { Input } from "@/components/ui/input";
 import { ChangeRequestControl } from "@/components/change-request/ChangeRequestControl";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { FotoViewer } from "@/components/VirtualFotos";
+import { Camera } from "lucide-react";
 
 type ServiceType = 'debito_vencido' | 'venda' | 'nao_venda' | 'prospecao' | 'solicitacao_alteracao' | 'registro';
 
@@ -94,6 +96,8 @@ export default function VirtualServiceLogModal({
   const [nextContactDate, setNextContactDate] = useState<string>("");
   const [temperature, setTemperature] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const [verImagem, setVerImagem] = useState<string | null>(null);
   const [loadingConversa, setLoadingConversa] = useState(false);
 
   // Reset serviceType when modal opens with a new defaultServiceType
@@ -242,6 +246,9 @@ export default function VirtualServiceLogModal({
       setUploadingImage(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
+      }
+      if (cameraInputRef.current) {
+        cameraInputRef.current.value = "";
       }
     }
   };
@@ -530,11 +537,14 @@ export default function VirtualServiceLogModal({
                         <img
                           src={img}
                           alt={`Anexo ${index + 1}`}
-                          className="w-20 h-20 object-cover rounded border"
+                          className="w-20 h-20 object-cover rounded border cursor-pointer"
+                          onClick={() => setVerImagem(img)}
                         />
                         <button
+                          type="button"
+                          title="Remover imagem"
                           onClick={() => removeImage(index)}
-                          className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 shadow"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -554,11 +564,30 @@ export default function VirtualServiceLogModal({
                         </>
                       )}
                     </button>
+                    {/* 📷 Câmera (celular): abre a câmera traseira direto. O "Adicionar" abre galeria/arquivos. */}
+                    <button
+                      type="button"
+                      onClick={() => cameraInputRef.current?.click()}
+                      disabled={uploadingImage}
+                      className="w-20 h-20 border-2 border-dashed rounded flex flex-col items-center justify-center text-muted-foreground hover:border-primary hover:text-primary transition-colors"
+                      data-testid="vsl-camera"
+                    >
+                      <Camera className="h-6 w-6" />
+                      <span className="text-xs mt-1">Câmera</span>
+                    </button>
                     <input
                       ref={fileInputRef}
                       type="file"
                       accept="image/*"
                       multiple
+                      onChange={handleImageUpload}
+                      className="hidden"
+                    />
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
                       onChange={handleImageUpload}
                       className="hidden"
                     />
@@ -648,19 +677,19 @@ export default function VirtualServiceLogModal({
                             {log.images && log.images.length > 0 && (
                               <div className="mt-2 flex flex-wrap gap-2">
                                 {log.images.map((img, index) => (
-                                  <a
+                                  <button
                                     key={index}
-                                    href={img}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                    type="button"
+                                    onClick={() => setVerImagem(img)}
                                     className="block"
+                                    title="Ampliar"
                                   >
                                     <img
                                       src={img}
                                       alt={`Anexo ${index + 1}`}
                                       className="w-16 h-16 object-cover rounded border hover:opacity-80 transition-opacity"
                                     />
-                                  </a>
+                                  </button>
                                 ))}
                               </div>
                             )}
@@ -698,6 +727,7 @@ export default function VirtualServiceLogModal({
             Fechar
           </Button>
         </DialogFooter>
+        <FotoViewer src={verImagem} onClose={() => setVerImagem(null)} title="Imagem do atendimento" />
       </DialogContent>
     </Dialog>
   );

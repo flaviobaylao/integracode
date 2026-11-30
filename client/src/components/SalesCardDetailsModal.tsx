@@ -13,6 +13,8 @@ import WhatsAppButton from "./WhatsAppButton";
 import EditablePhoneField from "./EditablePhoneField";
 import { ChangeRequestControl } from "@/components/change-request/ChangeRequestControl";
 import CustomerEditModal from "@/components/CustomerEditModal";
+import { VirtualFotosPanel, FotoViewer } from "@/components/VirtualFotos";
+import { getBrazilDateISO } from "@/lib/brazilTimezone";
 import { usePermissions } from "@/lib/permissions";
 import { 
   Calendar, 
@@ -58,9 +60,11 @@ interface SalesCardDetailsModalProps {
   customerDebt?: number;
   // Cliente virtual cuja visita de HOJE é a PRESENCIAL do ciclo: faz check-in como presencial.
   cicloPresencial?: boolean;
+  // Data da rota (YYYY-MM-DD) — fotos do cliente virtual ficam vinculadas a este dia (padrão: hoje).
+  routeDate?: string;
 }
 
-export default function SalesCardDetailsModal({ isOpen, onClose, card, onStartSale, onStartNoSale, onResumeDraft, customerDebt = 0, cicloPresencial = false }: SalesCardDetailsModalProps) {
+export default function SalesCardDetailsModal({ isOpen, onClose, card, onStartSale, onStartNoSale, onResumeDraft, customerDebt = 0, cicloPresencial = false, routeDate }: SalesCardDetailsModalProps) {
   // Virtual "de verdade" para check-in: cliente virtual que NÃO está no dia presencial do ciclo.
   const virtualSemCheckin = !!card?.customer?.virtualService && !cicloPresencial;
   // ✏️ Editar cadastro do cliente direto do card (nov/2026). O que cada um pode alterar segue o
@@ -68,6 +72,7 @@ export default function SalesCardDetailsModal({ isOpen, onClose, card, onStartSa
   const perms = usePermissions();
   const podeEditarCadastro = perms.can("Clientes / Carteira", "editar");
   const [clienteEdicao, setClienteEdicao] = useState<any>(null);
+  const [fotoCheckinView, setFotoCheckinView] = useState<string | null>(null);
   const [carregandoCadastro, setCarregandoCadastro] = useState(false);
   const abrirEdicaoCadastro = async (customerId: string) => {
     setCarregandoCadastro(true);
@@ -740,6 +745,25 @@ export default function SalesCardDetailsModal({ isOpen, onClose, card, onStartSa
             </Card>
           )}
 
+          {/* 📷 Fotos / imagens do CLIENTE VIRTUAL (nov/2026): o virtual não faz check-in, então
+              as fotos do dia (print de conversa, foto enviada pelo cliente...) são anexadas aqui. */}
+          {!!card?.customer?.virtualService && (card.customerId || card.customer?.id) && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center space-x-2">
+                  <span>📷</span>
+                  <span>Fotos / imagens</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <VirtualFotosPanel
+                  customerId={String(card.customerId || card.customer?.id)}
+                  date={routeDate && /^\d{4}-\d{2}-\d{2}$/.test(routeDate) ? routeDate : getBrazilDateISO()}
+                />
+              </CardContent>
+            </Card>
+          )}
+
           {/* Bloco de integracao com ERP removido do formulario da Rota do Dia (04/08/2026). */}
         </div>
 
@@ -858,7 +882,7 @@ export default function SalesCardDetailsModal({ isOpen, onClose, card, onStartSa
                           src={displayCard.checkInPhotoUrl}
                           alt="Foto do check-in"
                           className="w-full max-w-sm rounded-lg border border-gray-300 cursor-pointer hover:opacity-90 transition-opacity"
-                          onClick={() => displayCard.checkInPhotoUrl && window.open(displayCard.checkInPhotoUrl, '_blank')}
+                          onClick={() => displayCard.checkInPhotoUrl && setFotoCheckinView(displayCard.checkInPhotoUrl)}
                           data-testid="img-check-in-photo"
                         />
                       </div>
@@ -1037,6 +1061,9 @@ export default function SalesCardDetailsModal({ isOpen, onClose, card, onStartSa
           }}
         />
       )}
+
+      {/* Visualizador da foto do check-in (data URL não abre em nova aba no Chrome) */}
+      <FotoViewer src={fotoCheckinView} onClose={() => setFotoCheckinView(null)} title="Foto do check-in" />
 
       {/* Modal de Check-In com foto */}
       {card && (
