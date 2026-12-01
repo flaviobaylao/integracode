@@ -56,7 +56,7 @@ export default function LeadAmostras({ leadId, leadName, leadContact, leadPhone,
   const { toast } = useToast();
   const [lista, setLista] = useState<Amostra[]>([]);
   const [carregando, setCarregando] = useState(true);
-  const [cfg, setCfg] = useState<{ maxPedidosLead: number; podeSolicitar?: boolean }>({ maxPedidosLead: 1, podeSolicitar: false });
+  const [cfg, setCfg] = useState<{ maxPedidosLead: number; podeSolicitar?: boolean; externo?: boolean; admin?: boolean }>({ maxPedidosLead: 1, podeSolicitar: false });
   const [formOpen, setFormOpen] = useState(false);
   const [degustDe, setDegustDe] = useState<Amostra | null>(null);
 
@@ -105,13 +105,13 @@ export default function LeadAmostras({ leadId, leadName, leadContact, leadPhone,
           {a.status === "recusado" && a.rejectedReason && <div className="text-[11px] text-red-700 dark:text-red-400">Motivo: {a.rejectedReason}</div>}
           {a.tastingNotes && <div className="text-[11px] italic text-muted-foreground">“{a.tastingNotes}”</div>}
           <div className="flex gap-1.5 flex-wrap pt-0.5">
-            {["aprovado", "separado"].includes(a.status) && a.deliveryMode === "vendedor" && (
+            {["aprovado", "separado"].includes(a.status) && a.deliveryMode === "vendedor" && (cfg.externo || cfg.admin) && (
               <Button size="sm" variant="outline" className="h-8 text-xs border-emerald-400 text-emerald-700" onClick={() => mudarStatus(a, "entregue")} data-testid={`button-amostra-entregue-${a.id}`}><Truck className="h-3.5 w-3.5 mr-1" /> Entreguei</Button>
             )}
-            {["aprovado", "separado", "entregue"].includes(a.status) && (
+            {["aprovado", "separado", "entregue"].includes(a.status) && !cfg.externo && (
               <Button size="sm" className="h-8 text-xs bg-violet-600 hover:bg-violet-700 text-white" onClick={() => setDegustDe(a)} data-testid={`button-amostra-degustacao-${a.id}`}><Check className="h-3.5 w-3.5 mr-1" /> Registrar degustação</Button>
             )}
-            {a.status === "solicitado" && (
+            {a.status === "solicitado" && !cfg.externo && (
               <Button size="sm" variant="ghost" className="h-8 text-xs text-red-600" onClick={() => mudarStatus(a, "cancelado")} data-testid={`button-amostra-cancelar-${a.id}`}><XCircle className="h-3.5 w-3.5 mr-1" /> Cancelar</Button>
             )}
           </div>
@@ -143,7 +143,9 @@ function FormAmostra({ leadId, leadName, leadContact, leadPhone, onClose, onCrea
   const [produtos, setProdutos] = useState<any[]>([]);
   const [qtd, setQtd] = useState<Record<string, number>>({});
   const [busca, setBusca] = useState("");
-  const [deliveryMode, setDeliveryMode] = useState<"rota" | "vendedor">("rota");
+  // Entrega é pela regra: vendedor externo do lead leva; lead sem externo vai pela rota de entrega.
+  const [entrega, setEntrega] = useState<{ modo: "rota" | "vendedor"; vendedor: string | null } | null>(null);
+  useEffect(() => { apiRequest("GET", `/api/leads/${leadId}/amostra-entrega`).then((d: any) => d?.ok && setEntrega({ modo: d.modo, vendedor: d.vendedor })).catch(() => {}); }, [leadId]);
   const [deliveryDate, setDeliveryDate] = useState(hojeMais(2));
   const [receiver, setReceiver] = useState(leadContact || "");
   const [objective, setObjective] = useState("Degustação com o dono / comprador");
@@ -188,7 +190,7 @@ function FormAmostra({ leadId, leadName, leadContact, leadPhone, onClose, onCrea
     if (!cnpjOk) { toast({ title: "Informe o CNPJ e use a lupa", description: "A amostra gera nota fiscal de amostra grátis, por isso precisa dos dados da Receita.", variant: "destructive" }); return; }
     setSalvando(true);
     try {
-      const d: any = await apiRequest("POST", `/api/leads/${leadId}/amostras`, { items: itens, deliveryMode, deliveryDate, receiver, objective, returnDate, observation, cnpj, fiscal: { ...fiscal, ie } });
+      const d: any = await apiRequest("POST", `/api/leads/${leadId}/amostras`, { items: itens, deliveryDate, receiver, objective, returnDate, observation, cnpj, fiscal: { ...fiscal, ie } });
       if (d?.ok) { toast({ title: `Pedido de amostra #A-${d.amostra.id} enviado`, description: d.avisoPipeline ? `Atenção: ${d.avisoPipeline}` : "Já está no Pipeline (Bloqueados), aguardando aprovação do administrativo." }); onCreated(); }
       else toast({ title: "Não foi possível enviar", description: d?.message, variant: "destructive" });
     } catch (e: any) { toast({ title: "Erro ao enviar", description: e?.message, variant: "destructive" }); }
@@ -245,9 +247,10 @@ function FormAmostra({ leadId, leadName, leadContact, leadPhone, onClose, onCrea
 
           <div className="rounded-md border p-3 space-y-2">
             <span className="text-[11px] font-bold text-muted-foreground tracking-wide">3 · ENTREGA</span>
-            <div className="grid grid-cols-2 gap-2">
-              <Button type="button" variant="outline" className={`h-11 ${deliveryMode === "rota" ? "border-violet-500 bg-violet-50 dark:bg-violet-950/30" : ""}`} onClick={() => setDeliveryMode("rota")}><Truck className="h-4 w-4 mr-1.5" /> Rota de entrega</Button>
-              <Button type="button" variant="outline" className={`h-11 ${deliveryMode === "vendedor" ? "border-violet-500 bg-violet-50 dark:bg-violet-950/30" : ""}`} onClick={() => setDeliveryMode("vendedor")}><User className="h-4 w-4 mr-1.5" /> Vendedor leva</Button>
+            <div className="rounded-md bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-900 px-2.5 py-2 text-xs flex items-center gap-1.5" data-testid="amostra-entrega-info">
+              {!entrega ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Verificando quem leva…</>
+                : entrega.modo === "vendedor" ? <><User className="h-4 w-4 text-violet-700" /> Leva: <strong>{entrega.vendedor || "vendedor externo do lead"}</strong> (vendedor externo)</>
+                : <><Truck className="h-4 w-4 text-violet-700" /> Lead sem vendedor externo: vai pela <strong>rota de entrega</strong></>}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div><Label className="text-xs">Data prevista</Label><Input type="date" value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} /></div>
