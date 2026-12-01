@@ -225,12 +225,35 @@ function ehVendedorExterno(user: any): boolean {
   return user?.role === 'vendedor' && tipo !== 'telemarketing';
 }
 
+// 30/11 (Flavio): quem LEVA a amostra é o vendedor EXTERNO do lead. Lead sem vendedor externo
+// (sem vendedor ou no nome de um interno) → vai pela rota de entrega.
+async function entregaDoLead(assignedTo: any): Promise<{ modo: 'vendedor' | 'rota'; sellerId: string | null; vendedor: string | null }> {
+  if (!assignedTo) return { modo: 'rota', sellerId: null, vendedor: null };
+  try {
+    const u: any = await db.execute(sql`SELECT id, role::text AS role, seller_type, first_name, last_name FROM users WHERE id = ${String(assignedTo)} LIMIT 1`);
+    const x = u.rows?.[0];
+    if (x && ehVendedorExterno({ role: x.role, seller_type: x.seller_type })) {
+      return { modo: 'vendedor', sellerId: String(x.id), vendedor: [x.first_name, x.last_name].filter(Boolean).join(' ') || null };
+    }
+  } catch {}
+  return { modo: 'rota', sellerId: String(assignedTo), vendedor: null };
+}
+
 export function registerLeadAmostras(app: any, authenticateUser: any) {
   // Config visível ao app (limites)
   app.get('/api/amostras/config', authenticateUser, async (req: Req, res: Res) => {
     const u = req.currentUser;
     res.json({ maxUnidades: 0, maxPorSabor: 1, somente350: true, maxPedidosLead: await setting('amostra_max_pedidos_lead', 1),
-      podeSolicitar: PODE_PEDIR.includes(u?.role) && !ehVendedorExterno(u) });
+      podeSolicitar: PODE_PEDIR.includes(u?.role) && !ehVendedorExterno(u), externo: ehVendedorExterno(u), admin: ADMIN.includes(u?.role) });
+  });
+
+  // Quem vai levar a amostra deste lead (mostrado no formulário do pedido)
+  app.get('/api/leads/:id/amostra-entrega', authenticateUser, async (req: Req, res: Res) => {
+    try {
+      const lr: any = await db.execute(sql`SELECT assigned_to FROM leads WHERE id = ${String(req.params.id)} LIMIT 1`);
+      const e = await entregaDoLead(lr.rows?.[0]?.assigned_to);
+      res.json({ ok: true, modo: e.modo, vendedor: e.vendedor });
+    } catch (e: any) { res.status(500).json({ ok: false, message: e?.message }); }
   });
 
   // Dados fiscais já conhecidos do lead (pré-preenche o CNPJ no formulário)
@@ -286,7 +309,9 @@ export function registerLeadAmostras(app: any, authenticateUser: any) {
       const anteriores = (ant.rows || []) as any[];
       if (anteriores.length >= maxPed) return res.status(400).json({ ok: false, message: maxPed === 1 ? 'Este lead já teve a sua amostra (1 por lead).' : `Este lead já tem ${anteriores.length} pedido(s) de amostra (limite ${maxPed}).` });
 
-      const deliveryMode = b.deliveryMode === 'vendedor' ? 'vendedor' : 'rota';
+      // Entrega definida pela regra (não pelo formulário): vendedor externo do lead leva; senão, rota de entrega.
+      const entrega = await entregaDoLead(lead.assigned_to);
+      const deliveryMode = entrega.modo;
       const dOk = (s: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : null;
       // NF de amostra grátis exige CNPJ + dados fiscais (vêm da lupa da Receita no formulário)
       const cnpjDig = String(b.cnpj || '').replace(/\D/g, '');
@@ -305,7 +330,7 @@ export function registerLeadAmostras(app: any, authenticateUser: any) {
       } catch (e: any) { console.warn('[amostra] gravar fiscal no lead:', e?.message); }
       const ins: any = await db.execute(sql`INSERT INTO lead_sample_orders
         (lead_id, seller_id, requested_by, requested_by_name, status, items, total_units, total_value, delivery_mode, delivery_date, receiver, objective, return_date, observation, cnpj, company_name, fiscal)
-        VALUES (${leadId}, ${lead.assigned_to || (user.role === 'vendedor' ? user.id : null)}, ${user.id}, ${nome(user)}, 'solicitado', ${JSON.stringify(items)}::jsonb, ${totalUnits}, ${totalValue.toFixed(2)},
+        VALUES (${leadId}, ${entrega.sellerId}, ${user.id}, ${nome(user)}, 'solicitado', ${JSON.stringify(items)}::jsonb, ${totalUnits}, ${totalValue.toFixed(2)},
                 ${deliveryMode}, ${dOk(b.deliveryDate)}, ${String(b.receiver || '').slice(0, 120) || null}, ${String(b.objective || '').slice(0, 120) || null}, ${dOk(b.returnDate)}, ${String(b.observation || '').slice(0, 2000) || null},
                 ${receitaService.formatarCNPJ(cnpjDig)}, ${fiscal.razaoSocial}, ${JSON.stringify(fiscal)}::jsonb)
         RETURNING *`);
@@ -341,10 +366,12 @@ export function registerLeadAmostras(app: any, authenticateUser: any) {
       const a = r.rows?.[0];
       if (!a) return res.status(404).json({ ok: false, message: 'Pedido de amostra não encontrado.' });
       const isAdmin = ADMIN.includes(user?.role);
-      const dono = a.requested_by === user?.id || a.seller_id === user?.id;
-      // Permissões: aprovar/recusar/separar = administrativo; entregue = admin ou (vendedor leva e é o dono); cancelar = admin ou dono enquanto solicitado
+      // Permissões: aprovar/recusar/separar = administrativo; entregue = admin ou o vendedor externo que leva;
+      // cancelar = admin ou quem pediu (time interno), enquanto solicitado. Vendedor externo só confirma a entrega.
+      const dono = a.requested_by === user?.id && !ehVendedorExterno(user);
+      const levador = a.delivery_mode === 'vendedor' && a.seller_id === user?.id;
       if (['aprovado', 'recusado', 'separado'].includes(novo) && !isAdmin) return res.status(403).json({ ok: false, message: 'Só o administrativo aprova, recusa ou separa amostras.' });
-      if (novo === 'entregue' && !isAdmin && !(a.delivery_mode === 'vendedor' && dono)) return res.status(403).json({ ok: false, message: 'Entrega só pode ser confirmada pelo administrativo ou pelo vendedor que leva a amostra.' });
+      if (novo === 'entregue' && !isAdmin && !levador) return res.status(403).json({ ok: false, message: 'Entrega só pode ser confirmada pelo administrativo ou pelo vendedor que leva a amostra.' });
       if (novo === 'cancelado' && !isAdmin && !(dono && a.status === 'solicitado')) return res.status(403).json({ ok: false, message: 'Só dá para cancelar enquanto está solicitado.' });
       if (novo === 'recusado' && motivo.length < 3) return res.status(400).json({ ok: false, message: 'Informe o motivo da recusa.' });
       if (novo === 'degustado') return res.status(400).json({ ok: false, message: 'Use o registro de degustação.' });
@@ -380,6 +407,7 @@ export function registerLeadAmostras(app: any, authenticateUser: any) {
       const user = req.currentUser;
       const id = Number(req.params.id);
       const resultado = String(req.body?.resultado || '');
+      if (ehVendedorExterno(user)) return res.status(403).json({ ok: false, message: 'A degustação é registrada pelo time interno. O vendedor externo só confirma a entrega.' });
       if (!['gostou', 'pensar', 'nao_gostou'].includes(resultado)) return res.status(400).json({ ok: false, message: 'Resultado inválido.' });
       const r: any = await db.execute(sql`SELECT * FROM lead_sample_orders WHERE id = ${id} LIMIT 1`);
       const a = r.rows?.[0];
