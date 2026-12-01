@@ -19,7 +19,7 @@ import { escolherDocumentoFiscal } from './fiscal-doc';
 import { resolveDestinoFiscal, resolvePontoEntrega } from './rede-clientes-routes';
 import { escolherCenarioTransferencia } from './cfop-transferencia';
 import { runSnapshotClasses } from './carteira-routes';
-import { infoDistribuidorDoCliente, ESTAGIOS_PROIBIDOS_SELLOUT, papelPodeLancarParaDistribuidor } from './distribuidor';
+import { infoDistribuidorDoCliente, ESTAGIOS_PROIBIDOS_SELLOUT, papelPodeLancarParaDistribuidor, selloutPorVendedorDf } from './distribuidor';
 import {
   instanciaSemControleDeEstoque, verificarEstoqueEmUso, baixarEstoqueEmUso, baixaVigenteDoPedido, lotesJaBaixados, ultimoEstornoDoPedido,
   descreverFaltas, textoLotes, distribuirLotes, ehBloqueioEstoque, SemInstanciaEstoqueError,
@@ -699,9 +699,16 @@ export async function autoSendToBillingPipeline(salesCard: any, createdByEmail: 
     // marcado; a partir de 'pedido' ele so' pode ir para a raia 'amorix' (nunca a_faturar/NF).
     const _infoDist = await infoDistribuidorDoCliente(salesCard.customerId);
     if (_infoDist.sellout) console.log(`🟣 [BILLING-PIPELINE] Pedido SELL-OUT (carteira ${_infoDist.distribuidorNome || 'distribuidor'}) — vai para a raia Amorix, sem NF.`);
+    // BRASÍLIA VIA AMORIX (01/dez/2026): cliente de Brasília/DF da carteira OU lançado por um vendedor
+    // da lista (ex.: Radilton) também vai para a raia Amorix — o vendedor segue dono e leva a venda.
+    let _selloutDf = false;
+    if (!_infoDist.sellout) {
+      try { _selloutDf = await selloutPorVendedorDf(customer, pedidoSellerId, (customer as any)?.sellerId); } catch {}
+      if (_selloutDf) console.log(`🟣 [BILLING-PIPELINE] Pedido de Brasília de vendedor com Amorix (${pedidoSellerName || pedidoSellerId}) — vai para a raia Amorix, sem NF.`);
+    }
 
     const item = await storage.createBillingPipelineItem({
-      amorixSellout: _infoDist.sellout,
+      amorixSellout: _infoDist.sellout || _selloutDf,
       salesCardId: salesCard.id,
       customerId: salesCard.customerId,
       customerName: customer?.fantasyName || customer?.name || 'Cliente desconhecido',
