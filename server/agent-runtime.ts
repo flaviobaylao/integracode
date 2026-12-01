@@ -65,7 +65,7 @@ TOOL_DEFS.push({ name: 'registrar_indicacao', description: 'Registra a INDICAÇ�
 // Ferramenta EXTRA (só habilitada no canal Instagram): registra um pedido no pipeline de faturamento.
 const ORDER_TOOL: any = {
   name: 'registrar_pedido',
-  description: 'Registra um PEDIDO no pipeline de faturamento. O pedido entra como PENDENTE e NÃO é faturado automaticamente — a equipe confirma antes. Use SOMENTE quando o cliente confirmar que quer comprar E você já tiver coletado TODOS os dados do pedido completo. Você NÃO define o preço: o sistema calcula pela tabela oficial conforme o tipo de cliente (consumidor: varejo com pedido mínimo de R$80 / atacado a partir de R$200; revenda: por região). Na triagem, descubra se o cliente é consumidor final ou revendedor; para revenda, pergunte a região (Goiânia, interior de Goiás ou Brasília/entorno). Se faltar qualquer dado, NÃO chame esta ferramenta: pergunte ao cliente primeiro.',
+  description: 'Registra um PEDIDO no pipeline de faturamento. O pedido entra como PENDENTE e NÃO é faturado automaticamente — a equipe confirma antes. Use SOMENTE quando o cliente confirmar que quer comprar E você já tiver coletado TODOS os dados do pedido completo. Você NÃO define o preço: o sistema calcula pela tabela oficial conforme o tipo de cliente (consumidor: varejo com pedido mínimo de R$80 / atacado a partir de R$200, MAIS taxa de entrega de R$ 10 para consumidor final em Goiânia e Aparecida — avise o cliente dessa taxa ao passar o total; revenda: por região). Na triagem, descubra se o cliente é consumidor final ou revendedor; para revenda, pergunte a região (Goiânia, interior de Goiás ou Brasília/entorno). Se faltar qualquer dado, NÃO chame esta ferramenta: pergunte ao cliente primeiro.',
   input_schema: {
     type: 'object',
     properties: {
@@ -751,7 +751,7 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
     const _cup = String(inp.cupom || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
     if (_cup) {
       try {
-        const cq: any = await db.execute(sql`SELECT id, code, discount_type, discount_value::float AS v, valid_until, is_active, max_uses, used_count, min_order_value::float AS minimo, once_per_customer
+        const cq: any = await db.execute(sql`SELECT id, code, discount_type, discount_value::float AS v, valid_until, is_active, max_uses, used_count, min_order_value::float AS minimo, once_per_customer, COALESCE(first_order_only, false) AS first_order_only
           FROM coupons WHERE upper(code) = ${_cup} LIMIT 1`);
         const c = cq.rows?.[0];
         const docDigits = onlyDigits(inp.documento);
@@ -761,7 +761,21 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
         else if (c.valid_until && new Date(c.valid_until).getTime() < Date.now()) motivo = 'cupom vencido';
         else if (c.max_uses && Number(c.used_count || 0) >= Number(c.max_uses)) motivo = 'cupom esgotado';
         else if (c.minimo && total < Number(c.minimo)) motivo = 'pedido abaixo do minimo do cupom (' + brl(c.minimo) + ')';
-        else if (c.once_per_customer && docDigits) {
+        else if (c.first_order_only && (clienteCadastro || docDigits)) {
+          // So na 1a compra (nov/2026, BEMVINDO15): mesma regra do /api/coupons/validate do hotsite —
+          // cliente ja identificado com pedido anterior (valor > 0) nao usa.
+          let _cidFo: string | null = null;
+          try { _cidFo = await resolveCustomerId(ctx, inp.documento); } catch {}
+          if (!_cidFo && docDigits) {
+            const fr: any = await db.execute(sql`SELECT id FROM customers WHERE regexp_replace(COALESCE(cnpj, cpf, ''),'[^0-9]','','g') = ${docDigits} LIMIT 1`);
+            _cidFo = fr.rows?.[0]?.id || null;
+          }
+          if (_cidFo) {
+            const pr: any = await db.execute(sql`SELECT 1 FROM sales_cards WHERE customer_id = ${_cidFo} AND COALESCE(sale_value,0) > 0 LIMIT 1`);
+            if (pr.rows?.length) motivo = 'cupom valido so na primeira compra e este cliente ja comprou antes';
+          }
+        }
+        if (!motivo && c.once_per_customer && docDigits) {
           const u: any = await db.execute(sql`SELECT 1 FROM coupon_redemptions r JOIN customers cu ON cu.id = r.customer_id
             WHERE r.coupon_id = ${c.id} AND regexp_replace(COALESCE(cu.cnpj, cu.cpf, ''),'[^0-9]','','g') = ${docDigits} LIMIT 1`);
           if (u.rows?.length) motivo = 'cupom ja usado por este cliente';
@@ -799,6 +813,17 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       } catch (e: any) {
         console.warn('[IG-ORDER] leitura do pedido minimo falhou (segue sem trava):', e?.message);
       }
+    }
+
+    // 🚚 TAXA DE ENTREGA (nov/2026): consumidor final paga a mesma taxa do hotsite
+    // (system_settings 'hotsite_taxa_entrega', padrao R$ 10). Entra no TOTAL cobrado
+    // (PIX/cartao usam saleValue) e fica em sales_cards.delivery_fee -> NF-e como frete.
+    // O pedido minimo e o cupom continuam calculados sobre os PRODUTOS. Revenda nao paga.
+    let taxaEntrega = 0;
+    const totalProdutos = total;
+    if (tipo === 'consumidor') {
+      try { const { taxaEntregaHotsite } = await import('./taxa-entrega'); taxaEntrega = await taxaEntregaHotsite(); } catch { taxaEntrega = 0; }
+      if (taxaEntrega > 0) total = Math.round((total + taxaEntrega) * 100) / 100;
     }
 
     const { storage } = await import('./storage');
@@ -888,6 +913,10 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       vehicleTypes: ['carro'],
     } as any);
 
+    if (taxaEntrega > 0) {
+      try { const { gravarTaxaNoPedido } = await import('./taxa-entrega'); await gravarTaxaNoPedido(String(card?.id || ''), taxaEntrega); }
+      catch (e: any) { console.error('[IG-ORDER] taxa entrega', e?.message || e); }
+    }
     try { const { autoSendToBillingPipeline } = await import('./billing-pipeline-routes'); await autoSendToBillingPipeline(card, 'chatgpt-ai'); } catch (e: any) { console.error('[IG-ORDER] autoSend', e?.message || e); }
 
     // 🎯 CENTRAL DE MARKETING (buraco 3): FECHA O CICLO DO ANUNCIO.
@@ -918,7 +947,7 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
     if (cupomInfo) {
       try {
         await db.execute(sql`INSERT INTO coupon_redemptions (coupon_id, coupon_code, sales_card_id, customer_id, order_total_before, discount_applied, order_total_after)
-          VALUES (${cupomInfo.id}, ${cupomInfo.code}, ${card?.id || null}, ${customer?.id || null}, ${Number((inp as any)._totalAntes || 0).toFixed(2)}, ${cupomInfo.desconto.toFixed(2)}, ${total.toFixed(2)})`);
+          VALUES (${cupomInfo.id}, ${cupomInfo.code}, ${card?.id || null}, ${customer?.id || null}, ${Number((inp as any)._totalAntes || 0).toFixed(2)}, ${cupomInfo.desconto.toFixed(2)}, ${totalProdutos.toFixed(2)})`);
         await db.execute(sql`UPDATE coupons SET used_count = COALESCE(used_count,0) + 1, updated_at = now() WHERE id = ${cupomInfo.id}`);
       } catch (e: any) { console.error('[IG-ORDER] cupom', e?.message || e); }
     }
@@ -952,7 +981,7 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
     console.log(`[IG-ORDER] pedido card=${card?.id} total=${total.toFixed(2)} tabela=${table} conv=${ctx?.conversationId}`);
     let convite = '';
     try { const { instrucaoConvite } = await import('./ia-indicacao'); convite = await instrucaoConvite(customer?.id || null); } catch {}
-    return 'OK: pedido registrado no pipeline de faturamento como PENDENTE (aguarda confirmação da equipe; NÃO foi faturado). Total ' + brl(total) + (cupomInfo ? ' (cupom ' + cupomInfo.code + ' aplicado: -' + brl(cupomInfo.desconto) + ')' : '') + cupomAviso + ' pela tabela ' + (tabelaLabel[table] || table) + '. Itens: ' + products.map((p) => `${p.quantity}x ${p.name} = ${brl(p.totalPrice)}`).join('; ') + '. Diga ao cliente que o pedido foi registrado e que a equipe vai confirmar valor, pagamento e entrega em breve. NÃO prometa prazo específico de entrega.' + convite;
+    return 'OK: pedido registrado no pipeline de faturamento como PENDENTE (aguarda confirmação da equipe; NÃO foi faturado). Total ' + brl(total) + (cupomInfo ? ' (cupom ' + cupomInfo.code + ' aplicado: -' + brl(cupomInfo.desconto) + ')' : '') + (taxaEntrega > 0 ? ' (inclui taxa de entrega de ' + brl(taxaEntrega) + ' — produtos ' + brl(totalProdutos) + '; informe isso ao cliente)' : '') + cupomAviso + ' pela tabela ' + (tabelaLabel[table] || table) + '. Itens: ' + products.map((p) => `${p.quantity}x ${p.name} = ${brl(p.totalPrice)}`).join('; ') + '. Diga ao cliente que o pedido foi registrado e que a equipe vai confirmar valor, pagamento e entrega em breve. NÃO prometa prazo específico de entrega.' + convite;
   } catch (e: any) {
     console.error('[IG-ORDER]', e?.message || e);
     return 'Não consegui registrar o pedido agora (erro interno). Transfira para um atendente humano.';
