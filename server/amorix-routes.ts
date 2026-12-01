@@ -29,8 +29,11 @@ const rows = (r: any) => (r?.rows ?? r ?? []) as any[];
 async function getSetting(key: string): Promise<string | null> {
   try { return rows(await db.execute(sql`SELECT value FROM system_settings WHERE key = ${key} LIMIT 1`))[0]?.value ?? null; } catch { return null; }
 }
-async function setSetting(key: string, value: string): Promise<void> {
-  await db.execute(sql`INSERT INTO system_settings (key, value) VALUES (${key}, ${value}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+// system_settings.updated_by é NOT NULL: sem ele o INSERT falhava e, como a rota não tratava
+// o erro, o PUT /api/distribuidores/config ficava pendurado sem resposta (01/dez/2026).
+async function setSetting(key: string, value: string, updatedBy: string): Promise<void> {
+  await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${key}, ${value}, ${updatedBy || 'amorix'})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`);
 }
 const fmtBRL = (v: any) => (parseFloat(String(v ?? 0)) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const fmtDoc = (d: any) => { const s = String(d || "").replace(/\D/g, ""); return s.length === 14 ? s.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, "$1.$2.$3/$4-$5") : s.length === 11 ? s.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4") : s; };
@@ -105,9 +108,14 @@ export function registerAmorixRoutes(app: Express) {
   });
   app.put("/api/distribuidores/config", authenticateUser, async (req: any, res) => {
     if (!somenteGestor(req, res)) return;
-    const tel = String(req.body?.amorixWhatsappPedidos || "").replace(/\D/g, "");
-    await setSetting("amorix_whatsapp_pedidos", tel);
-    res.json({ ok: true, amorixWhatsappPedidos: tel });
+    try {
+      const tel = String(req.body?.amorixWhatsappPedidos || "").replace(/\D/g, "");
+      const _u = req.currentUser || req.user;
+      await setSetting("amorix_whatsapp_pedidos", tel, String(_u?.email || _u?.id || 'amorix'));
+      res.json({ ok: true, amorixWhatsappPedidos: tel });
+    } catch (e: any) {
+      res.status(500).json({ message: e?.message || "Erro ao salvar a configuração da Amorix" });
+    }
   });
 
   app.get("/api/billing-pipeline/:id/amorix/pdf", authenticateUser, async (req: any, res) => {
