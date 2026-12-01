@@ -94,3 +94,47 @@ export async function vendedoresDistribuidores(): Promise<Array<{ id: string; no
 
 /** Estagios que um pedido sell-out NAO pode visitar (sao do faturamento/entrega da Honest). */
 export const ESTAGIOS_PROIBIDOS_SELLOUT = new Set(['a_faturar', 'faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota']);
+
+// =============================================================================
+// BRASÍLIA VIA AMORIX POR VENDEDOR (01/dez/2026, Flavio): "todos os pedidos de Brasília do
+// Radilton devem entrar na raia Amorix". Diferente da carteira AMORIX (sell-out puro, só a
+// administração lança), aqui o VENDEDOR continua dono da carteira, lança normalmente e leva a
+// venda — só o DESTINO do pedido muda: raia Amorix (PDF à Amorix, sem NF da Honest).
+// Vale para pedido de cliente de Brasília/DF (cidade Brasília OU UF DF — a mesma regra do BSB)
+// que seja da CARTEIRA de um vendedor da lista OU lançado por ele.
+// Lista em system_settings 'amorix_vendedores_df' (ids de usuário separados por vírgula),
+// editável por GET/PUT /api/distribuidores/config (campo amorixVendedoresDf).
+// =============================================================================
+export const SETTING_VENDEDORES_DF = 'amorix_vendedores_df';
+let _cacheVendDf: { at: number; v: Set<string> } | null = null;
+
+export function invalidarVendedoresDfAmorix(): void { _cacheVendDf = null; }
+
+export async function vendedoresDfAmorix(): Promise<Set<string>> {
+  if (_cacheVendDf && Date.now() - _cacheVendDf.at < TTL) return _cacheVendDf.v;
+  let v = new Set<string>();
+  try {
+    const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = ${SETTING_VENDEDORES_DF} LIMIT 1`);
+    const raw = String(r.rows?.[0]?.value || '');
+    v = new Set(raw.split(',').map((x) => x.trim()).filter(Boolean));
+  } catch (e: any) { console.warn('[DISTRIBUIDOR] vendedoresDfAmorix:', e?.message || e); }
+  _cacheVendDf = { at: Date.now(), v };
+  return v;
+}
+
+const _chaveLocal = (s: any) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+/** Cliente de Brasília/DF (mesma regra do agendamento/BSB: cidade BRASILIA ou UF DF). */
+export function ehClienteBrasilia(customer: any): boolean {
+  return _chaveLocal(customer?.city) === 'BRASILIA' || _chaveLocal(customer?.state) === 'DF';
+}
+
+/**
+ * Pedido de Brasília de um vendedor da lista → raia Amorix. `sellerIds` = quem lançou e/ou o dono
+ * da carteira do cliente (basta um estar na lista).
+ */
+export async function selloutPorVendedorDf(customer: any, ...sellerIds: Array<string | null | undefined>): Promise<boolean> {
+  if (!customer || !ehClienteBrasilia(customer)) return false;
+  const lista = await vendedoresDfAmorix();
+  if (!lista.size) return false;
+  return sellerIds.some((id) => !!id && lista.has(String(id)));
+}
