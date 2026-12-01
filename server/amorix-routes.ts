@@ -23,7 +23,7 @@ import { sql } from "drizzle-orm";
 import { storage } from "./storage";
 import { authenticateUser } from "./authMiddleware";
 import { agora, paredeBR } from "@shared/tempo";
-import { vendedoresDistribuidores, papelPodeLancarParaDistribuidor, infoDistribuidorDoCliente } from "./distribuidor";
+import { vendedoresDistribuidores, papelPodeLancarParaDistribuidor, infoDistribuidorDoCliente, SETTING_VENDEDORES_DF, invalidarVendedoresDfAmorix, selloutPorVendedorDf } from "./distribuidor";
 
 const rows = (r: any) => (r?.rows ?? r ?? []) as any[];
 async function getSetting(key: string): Promise<string | null> {
@@ -104,17 +104,59 @@ export function registerAmorixRoutes(app: Express) {
 
   app.get("/api/distribuidores/config", authenticateUser, async (req: any, res) => {
     if (!somenteGestor(req, res)) return;
-    res.json({ amorixWhatsappPedidos: (await getSetting("amorix_whatsapp_pedidos")) || "" });
+    const _df = String((await getSetting(SETTING_VENDEDORES_DF)) || "").split(",").map((x) => x.trim()).filter(Boolean);
+    res.json({ amorixWhatsappPedidos: (await getSetting("amorix_whatsapp_pedidos")) || "", amorixVendedoresDf: _df });
   });
   app.put("/api/distribuidores/config", authenticateUser, async (req: any, res) => {
     if (!somenteGestor(req, res)) return;
     try {
-      const tel = String(req.body?.amorixWhatsappPedidos || "").replace(/\D/g, "");
+      // Só grava os campos ENVIADOS (enviar só a lista de vendedores não apaga o WhatsApp e vice-versa).
       const _u = req.currentUser || req.user;
-      await setSetting("amorix_whatsapp_pedidos", tel, String(_u?.email || _u?.id || 'amorix'));
-      res.json({ ok: true, amorixWhatsappPedidos: tel });
+      const _quem = String(_u?.email || _u?.id || 'amorix');
+      if (req.body?.amorixWhatsappPedidos !== undefined) {
+        const tel = String(req.body.amorixWhatsappPedidos || "").replace(/\D/g, "");
+        await setSetting("amorix_whatsapp_pedidos", tel, _quem);
+      }
+      if (req.body?.amorixVendedoresDf !== undefined) {
+        const lista = (Array.isArray(req.body.amorixVendedoresDf) ? req.body.amorixVendedoresDf : String(req.body.amorixVendedoresDf || "").split(","))
+          .map((x: any) => String(x).trim()).filter(Boolean);
+        await setSetting(SETTING_VENDEDORES_DF, Array.from(new Set(lista)).join(","), _quem);
+        invalidarVendedoresDfAmorix();
+      }
+      const _df = String((await getSetting(SETTING_VENDEDORES_DF)) || "").split(",").map((x) => x.trim()).filter(Boolean);
+      res.json({ ok: true, amorixWhatsappPedidos: (await getSetting("amorix_whatsapp_pedidos")) || "", amorixVendedoresDf: _df });
     } catch (e: any) {
       res.status(500).json({ message: e?.message || "Erro ao salvar a configuração da Amorix" });
+    }
+  });
+
+  // RECLASSIFICAR pedidos JÁ no pipeline pela regra "Brasília via Amorix por vendedor": marca como
+  // sell-out os itens ainda ANTES do faturamento (agendado/pedido), sem NF, de cliente de Brasília da
+  // carteira ou lançados por um vendedor da lista. Itens já faturados/em rota NÃO são tocados.
+  // Body { dryRun?: boolean } — dryRun lista sem alterar.
+  app.post("/api/distribuidores/reclassificar-df", authenticateUser, async (req: any, res) => {
+    if (!somenteGestor(req, res)) return;
+    try {
+      const dryRun = req.body?.dryRun === true;
+      const itens = rows(await db.execute(sql`
+        SELECT bp.id, bp.customer_name, bp.stage, bp.seller_id, bp.sale_value, c.seller_id AS carteira_id, c.city, c.state
+        FROM billing_pipeline bp LEFT JOIN customers c ON c.id = bp.customer_id
+        WHERE bp.stage IN ('agendado', 'pedido') AND COALESCE(bp.amorix_sellout, false) = false
+          AND bp.faturar_honest_por IS NULL AND (bp.invoice_number IS NULL OR bp.invoice_number = '')`));
+      const alvo: any[] = [];
+      for (const it of itens) {
+        if (await selloutPorVendedorDf({ city: it.city, state: it.state }, it.seller_id, it.carteira_id)) alvo.push(it);
+      }
+      if (!dryRun) {
+        const _u = req.currentUser || req.user;
+        for (const it of alvo) {
+          await db.execute(sql`UPDATE billing_pipeline SET amorix_sellout = true, updated_at = now() WHERE id = ${it.id}`);
+          console.log(`🟣 [AMORIX] Pedido ${it.id} (${it.customer_name}) reclassificado p/ raia Amorix por ${_u?.email || '?'}`);
+        }
+      }
+      res.json({ dryRun, total: alvo.length, pedidos: alvo.map((x) => ({ id: x.id, cliente: x.customer_name, etapa: x.stage, valor: x.sale_value })) });
+    } catch (e: any) {
+      res.status(500).json({ message: e?.message || "Erro ao reclassificar" });
     }
   });
 
