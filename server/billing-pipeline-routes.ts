@@ -3849,7 +3849,8 @@ async function createInvoiceFromPipelineItem(item: any, user: any, lotMap?: Mapa
     // Integra, e o estoque espelho entra no destino pelo mesmo caminho da
     // transferência entre filiais (mirrorTransferToDestination). Flavio 04/out/2026.
     natureOfOperation = 'Venda de mercadoria - transferencia entre empresas do grupo';
-    cfop = isWithinState ? '5101' : '6101';
+    // Flavio 01/dez/2026: venda GYN -> Puro Serviços sai em 5102/6102.
+    cfop = isWithinState ? '5102' : '6102';
   } else if (operationType === 'transferencia') {
     // Transferência entre filiais: usa o CENÁRIO FISCAL de transferência
     // (CFOP/CST/natureza configurados em Cenários Fiscais), preferindo o cenário
