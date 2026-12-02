@@ -1116,6 +1116,13 @@ cron.schedule('40 6 * * *', async () => {
 // 02:30 — Medicao (14 dias) e expiracao (48h sem decisao).
 // 05:45 — Auditor da Central: checagens do proprio sistema, autocorrecoes seguras e
 //         melhorias propostas (acoes 'sistema' na Caixa). Antes do Radar de proposito.
+// GESTOR DE ATENDIMENTO (dez/2026): revisa as conversas da IA 3x ao dia e ajusta a
+// instrucao do atendente (bloco ia_gestor_bloco). Relatorio no WhatsApp dos aprovadores.
+cron.schedule('45 11,16,21 * * *', async () => {
+  try { const { rodar } = await import('./ia-gestor'); const r = await rodar({ quem: 'cron' }); console.log('[IA-GESTOR] ' + JSON.stringify(r)); }
+  catch (e: any) { console.error('[IA-GESTOR] cron falhou:', e?.message || e); }
+}, { timezone: 'America/Sao_Paulo' });
+
 cron.schedule('45 5 * * *', async () => {
   try { if (await (await import('./mkt-dia')).simplesLigado()) return; const { rodar } = await import('./mkt-auditor'); const r = await rodar({ quem: 'cron' }); console.log('[MKT-AUDITOR] nota ' + r.nota + ' · ' + r.checagens.filter((c: any) => c.gravidade !== 'ok').length + ' ponto(s) · ' + r.autofix.length + ' autocorrecao(oes) · ' + r.melhorias.length + ' melhoria(s)'); }
   catch (e: any) { console.error('[MKT-AUDITOR] cron falhou:', e?.message || e); }
