@@ -16,6 +16,8 @@
 // SOMENTE LEITURA. Mesmo escopo da Gestão de Carteiras: admin e coordenador veem
 // qualquer cliente; os demais, só os da própria carteira.
 // GET /api/clientes/:id/dossie
+// GET/POST /api/clientes/:id/observacoes — observações livres do cliente (qualquer usuário;
+//   cada uma grava data/hora e quem escreveu; não há edição nem exclusão: fica o registro).
 // -----------------------------------------------------------------------------
 import type { Express } from "express";
 import { db } from "./db";
@@ -103,6 +105,7 @@ const MOTIVOS_NAO_VENDA: Record<string, string> = {
 };
 
 export function registerClienteDossie(app: Express): void {
+  try { registerClienteObservacoes(app); } catch (e: any) { console.error("[cliente-observacoes] registro:", e?.message); }
   app.get("/api/clientes/:id/dossie", authenticateUser, async (req: any, res) => {
     try {
       const id = String(req.params.id || "");
@@ -325,6 +328,62 @@ export function registerClienteDossie(app: Express): void {
     } catch (e: any) {
       console.error("[cliente-dossie]", e?.message);
       res.status(500).json({ message: "Falha ao montar o dossiê do cliente" });
+    }
+  });
+}
+
+// ── OBSERVAÇÕES DO CLIENTE (dez/2026) ────────────────────────────────────────
+// Campo livre no Dossiê para informações pontuais. Qualquer usuário logado escreve;
+// cada observação guarda data/hora e o nome de quem fez. Não se edita nem se apaga —
+// é um registro, como o histórico do cadastro.
+let obsPronta = false;
+async function garantirTabelaObs() {
+  if (obsPronta) return;
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS cliente_observacoes (
+    id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+    customer_id varchar NOT NULL,
+    texto text NOT NULL,
+    autor_id varchar,
+    autor_nome varchar,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_cliente_obs_customer ON cliente_observacoes (customer_id, created_at DESC)`);
+  obsPronta = true;
+}
+
+export function registerClienteObservacoes(app: Express): void {
+  app.get("/api/clientes/:id/observacoes", authenticateUser, async (req: any, res) => {
+    try {
+      await garantirTabelaObs();
+      const r = rows(await db.execute(sql`
+        SELECT id, texto, autor_nome, created_at FROM cliente_observacoes
+         WHERE customer_id = ${String(req.params.id)} ORDER BY created_at DESC LIMIT 200`));
+      res.json(r.map((o: any) => ({ id: o.id, texto: o.texto, autor: o.autor_nome || "—", data: o.created_at })));
+    } catch (e: any) {
+      console.error("[cliente-observacoes] GET", e?.message);
+      res.status(500).json({ message: "Falha ao buscar as observações" });
+    }
+  });
+
+  app.post("/api/clientes/:id/observacoes", authenticateUser, async (req: any, res) => {
+    try {
+      await garantirTabelaObs();
+      const id = String(req.params.id || "");
+      const texto = String(req.body?.texto ?? "").trim();
+      if (texto.length < 2) return res.status(400).json({ message: "Escreva a observação." });
+      if (texto.length > 4000) return res.status(400).json({ message: "Observação muito longa (máx. 4.000 caracteres)." });
+      const existe = rows(await db.execute(sql`SELECT 1 FROM customers WHERE id = ${id} LIMIT 1`));
+      if (!existe.length) return res.status(404).json({ message: "Cliente não encontrado" });
+      const u: any = req.currentUser || req.user || {};
+      const nome = [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || (u.email ? String(u.email).split("@")[0] : "Usuário");
+      const r = rows(await db.execute(sql`
+        INSERT INTO cliente_observacoes (customer_id, texto, autor_id, autor_nome)
+        VALUES (${id}, ${texto}, ${u.id ? String(u.id) : null}, ${nome})
+        RETURNING id, texto, autor_nome, created_at`))[0];
+      res.json({ id: r.id, texto: r.texto, autor: r.autor_nome, data: r.created_at });
+    } catch (e: any) {
+      console.error("[cliente-observacoes] POST", e?.message);
+      res.status(500).json({ message: "Falha ao salvar a observação" });
     }
   });
 }
