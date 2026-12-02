@@ -5057,8 +5057,22 @@ function up(){var f=document.getElementById('file').files[0];if(!f){show('Seleci
       const text =
         "SELECT bp.id, bp.customer_name, bp.seller_name, bp.order_number, bp.invoice_number, " +
         "bp.sale_value, bp.products, bp.notes, bp.stage, " +
-        "c.delivery_time_slots, c.delivery_saturday_time_slots, c.entrega_horarios_pref " +
+        "c.delivery_time_slots, c.delivery_saturday_time_slots, c.entrega_horarios_pref, " +
+        // (02/dez/2026) Cadastro do cliente na folha de pedido: CNPJ, endereço, contato, telefone.
+        // Reforço por CNPJ/CPF para itens com customer_id sintético ('omie-client-…').
+        "COALESCE(c.cnpj, cd.cnpj) AS cli_cnpj, COALESCE(c.cpf, cd.cpf) AS cli_cpf, " +
+        "COALESCE(c.company_name, cd.company_name, c.name, cd.name) AS cli_razao, " +
+        "COALESCE(c.phone, cd.phone) AS cli_phone, COALESCE(c.contact, cd.contact) AS cli_contact, " +
+        "COALESCE(c.email, cd.email) AS cli_email, COALESCE(c.address, cd.address) AS cli_address, " +
+        "COALESCE(c.neighborhood, cd.neighborhood) AS cli_bairro, COALESCE(c.city, cd.city) AS cli_city, " +
+        "COALESCE(c.state, cd.state) AS cli_uf, COALESCE(c.zip_code, cd.zip_code) AS cli_cep, " +
+        "bp.customer_document " +
         "FROM billing_pipeline bp LEFT JOIN customers c ON c.id = bp.customer_id " +
+        "LEFT JOIN LATERAL (SELECT * FROM customers x WHERE c.id IS NULL " +
+        "AND NULLIF(regexp_replace(COALESCE(bp.customer_document,''), '\\D', '', 'g'), '') IS NOT NULL " +
+        "AND regexp_replace(COALESCE(bp.customer_document,''), '\\D', '', 'g') IN " +
+        "(regexp_replace(COALESCE(x.cnpj,''), '\\D', '', 'g'), regexp_replace(COALESCE(x.cpf,''), '\\D', '', 'g')) " +
+        "ORDER BY x.is_active DESC LIMIT 1) cd ON true " +
         "WHERE bp.id IN (" + inList + ")";
       const rows = (await db.execute(sql.raw(text))).rows as any[];
       res.json(rows.map((r: any) => ({
@@ -5076,6 +5090,19 @@ function up(){var f=document.getElementById('file').files[0];if(!f){show('Seleci
         deliverySaturdayTimeSlots: r.delivery_saturday_time_slots ?? null,
         // Horário preferencial (entregas anteriores) — tem prioridade no romaneio/rota.
         horariosPref: r.entrega_horarios_pref ?? null,
+        // Cadastro do cliente — folha de pedido (quando não há NF-e, é a ÚNICA fonte).
+        customerInfo: {
+          document: r.cli_cnpj || r.cli_cpf || r.customer_document || null,
+          razaoSocial: r.cli_razao ?? null,
+          phone: r.cli_phone ?? null,
+          contact: r.cli_contact ?? null,
+          email: r.cli_email ?? null,
+          address: r.cli_address ?? null,
+          bairro: r.cli_bairro ?? null,
+          city: r.cli_city ?? null,
+          uf: r.cli_uf ?? null,
+          cep: r.cli_cep ?? null,
+        },
       })));
     } catch (e: any) {
       res.status(500).json({ error: (e && e.message) ? e.message : String(e) });

@@ -100,6 +100,7 @@ export async function carregarPedidosDasRotas(rotas: RotaImpressao[]): Promise<C
       deliveryTimeSlots: it.deliveryTimeSlots ?? null,
       deliverySaturdayTimeSlots: it.deliverySaturdayTimeSlots ?? null,
       horariosPref: it.horariosPref ?? null,
+      customerInfo: it.customerInfo ?? null,
     } as CobrancaData;
   });
 }

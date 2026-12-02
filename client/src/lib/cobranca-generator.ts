@@ -27,7 +27,41 @@ export interface CobrancaData {
   deliverySaturdayTimeSlots?: any;
   /** horário preferencial do cliente (customers.entrega_horarios_pref) */
   horariosPref?: any;
+  // ▼ Cadastro do cliente (customers) — folha de pedido. Sem NF-e é a única fonte
+  // de CNPJ/endereço; com NF-e, a nota prevalece no endereço (é o que foi faturado).
+  customerInfo?: CustomerInfo | null;
 }
+
+export interface CustomerInfo {
+  document?: string | null;      // CNPJ ou CPF
+  razaoSocial?: string | null;
+  phone?: string | null;
+  contact?: string | null;
+  email?: string | null;
+  address?: string | null;
+  bairro?: string | null;
+  city?: string | null;
+  uf?: string | null;
+  cep?: string | null;
+}
+
+function fmtDoc(v: any): string {
+  const d = String(v || '').replace(/\D/g, '');
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  return String(v || '').trim();
+}
+
+function fmtFone(v: any): string {
+  const raw = String(v || '').trim();
+  let d = raw.replace(/\D/g, '');
+  if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+  if (d.length === 11) return d.replace(/^(\d{2})(\d{5})(\d{4})$/, '($1) $2-$3');
+  if (d.length === 10) return d.replace(/^(\d{2})(\d{4})(\d{4})$/, '($1) $2-$3');
+  return raw;
+}
+
+const clean = (v: any) => { const t = String(v ?? '').trim(); return t && t !== '-' ? t : ''; };
 
 /** Uma rota (motorista) pronta para impressão — usada na folha de rosto. */
 export interface RotaImpressao {
@@ -144,9 +178,11 @@ function parseProducts(c: CobrancaData): any[] {
 function renderPedido(doc: jsPDF, c: CobrancaData, logo: string | null) {
   brandHeader(doc, logo, 'PEDIDO');
   const d = c.danfe || ({} as any);
-  const cidade = d.customerCity || '-';
-  const bairro = d.customerBairro || '-';
-  const uf = d.customerUf || '';
+  const ci: CustomerInfo = c.customerInfo || {};
+  // NF-e primeiro (endereço faturado); sem nota, cadastro do cliente.
+  const cidade = clean(d.customerCity) || clean(ci.city) || '-';
+  const bairro = clean(d.customerBairro) || clean(ci.bairro) || '-';
+  const uf = clean(d.customerUf) || clean(ci.uf);
 
   // Destaque cidade/bairro no topo
   doc.setFillColor(...GREEN); doc.rect(12, 28, 186, 11, 'F');
@@ -160,6 +196,22 @@ function renderPedido(doc: jsPDF, c: CobrancaData, logo: string | null) {
   // Dados do pedido
   let y = 47; doc.setFontSize(10);
   kv(doc, 'Cliente:', c.customerName || d.customerName || '-', y); y += 6.5;
+
+  // ── Dados do cliente (cadastro / NF-e) ──
+  const razao = clean(ci.razaoSocial) || clean(d.customerName);
+  const docCli = fmtDoc(clean(d.customerCnpjCpf) || clean(ci.document));
+  const fone = fmtFone(clean(ci.phone) || clean(d.customerPhone));
+  const contato = clean(ci.contact);
+  if (razao && razao.toUpperCase() !== String(c.customerName || '').trim().toUpperCase()) {
+    kv(doc, 'Razão Social:', razao.slice(0, 70), y); y += 6.5;
+  }
+  kv(doc, 'CNPJ/CPF:', docCli || '-', y);
+  doc.setFont('helvetica', 'bold'); doc.text('Telefone:', 130, y); doc.setFont('helvetica', 'normal'); doc.text(fone || '-', 150, y);
+  y += 6.5;
+  kv(doc, 'Contato:', (contato || '-').slice(0, 34), y);
+  if (clean(ci.email)) { doc.setFont('helvetica', 'bold'); doc.text('E-mail:', 130, y); doc.setFont('helvetica', 'normal'); doc.text(String(ci.email).trim().slice(0, 30), 150, y); }
+  y += 6.5;
+
   kv(doc, 'Vendedor:', c.sellerName || '-', y); y += 6.5;
   kv(doc, 'Nota Fiscal:', c.invoiceNumber || '-', y);
   doc.setFont('helvetica', 'bold'); doc.text('Data:', 130, y); doc.setFont('helvetica', 'normal'); doc.text(today(), 150, y);
@@ -204,11 +256,12 @@ function renderPedido(doc: jsPDF, c: CobrancaData, logo: string | null) {
   // ── Rodapé: ENDEREÇO COMPLETO DO CLIENTE + OBSERVAÇÃO DO PEDIDO ──────────────
   // Endereço vem da NF-e vinculada (logradouro/nº, bairro, cidade/UF, CEP);
   // a observação é o campo "Observações" do pedido (item.notes do pipeline).
+  const cep = clean(d.customerCep) || clean(ci.cep);
   const fullAddr = [
-    d.customerAddress,
+    clean(d.customerAddress) || clean(ci.address),
     bairro !== '-' ? bairro : '',
     cidade !== '-' ? (cidade + (uf ? '/' + uf : '')) : '',
-    d.customerCep ? 'CEP ' + d.customerCep : '',
+    cep ? 'CEP ' + cep : '',
   ].filter((p) => p && String(p).trim() && String(p).trim() !== '-').join(' · ');
   const obsText = (c.observation && String(c.observation).trim()) ? String(c.observation).trim() : 'Sem observação';
 

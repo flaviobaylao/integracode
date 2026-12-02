@@ -1267,7 +1267,14 @@ export default function BillingPipeline() {
         const fr = await fetch('/api/billing-pipeline/danfes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ids }) });
         if (fr.ok) { const invs: any[] = await fr.json(); for (const inv of invs) { if (inv?.itemId) danfeByItem.set(String(inv.itemId), inv as DanfeInvoice); } }
       } catch (e) {}
-      const list: CobrancaData[] = selectedItems.map((it) => { const r = byItem.get(it.id) || {}; const danfe = danfeByItem.get(it.id) || null; return { itemId: it.id, customerName: it.customerName, sellerName: it.sellerName, invoiceNumber: it.invoiceNumber, saleValue: it.saleValue, products: it.products, observation: it.notes, boleto: r.boleto, pix: r.pix, danfe }; });
+      // [02/dez/2026] Cadastro do cliente (CNPJ, endereço, contato, telefone) na folha de pedido —
+      // sem NF-e vinculada a folha saía só com o nome.
+      const cliByItem = new Map<string, any>();
+      try {
+        const ir = await fetch('/api/billing-pipeline/items-by-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ids }) });
+        if (ir.ok) { const its: any[] = await ir.json(); for (const x of its) { if (x?.id && x.customerInfo) cliByItem.set(String(x.id), x.customerInfo); } }
+      } catch (e) {}
+      const list: CobrancaData[] = selectedItems.map((it) => { const r = byItem.get(it.id) || {}; const danfe = danfeByItem.get(it.id) || null; return { itemId: it.id, customerName: it.customerName, sellerName: it.sellerName, invoiceNumber: it.invoiceNumber, saleValue: it.saleValue, products: it.products, observation: it.notes, boleto: r.boleto, pix: r.pix, danfe, customerInfo: cliByItem.get(it.id) || null }; });
       const n = await generateCompletoPdf(list);
       toast({ title: n + ' pedido(s) impresso(s)' });
     } catch (err: any) { toast({ title: 'Erro ao imprimir', description: err.message, variant: 'destructive' }); }
