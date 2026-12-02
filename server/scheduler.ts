@@ -257,6 +257,19 @@ cron.schedule('* * * * *', async () => {
     console.error('[SCHEDULER] erro no coletor Tuya:', error?.message || error);
   }
 }, { timezone: 'America/Sao_Paulo' });
+// 📝 ALTERAÇÕES DE CADASTRO → INBOX (02/dez/2026, pedido Flavio): às 12h e às 18h (BRT), todos
+// os dias, UMA lista no Inbox com as alterações de cadastro de clientes desde a lista anterior
+// (cliente, campo, de → para, quem alterou e quando).
+cron.schedule('0 12,18 * * *', async () => {
+  try {
+    const { gerarDigestAlteracoesCadastro } = await import('./alteracoes-cadastro-digest');
+    const r = await gerarDigestAlteracoesCadastro();
+    console.log(`📝 [ALTERACOES-CADASTRO] ${r.total} alteração(ões) em ${r.clientes} cliente(s) → Inbox ${r.reportId || '(nada novo)'}`);
+  } catch (error: any) {
+    console.error('[SCHEDULER] lista de alterações de cadastro:', error?.message || error);
+  }
+}, { timezone: 'America/Sao_Paulo' });
+
 // Primeira leitura logo no boot (não espera o próximo minuto cheio).
 (async () => {
   try {
