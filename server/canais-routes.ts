@@ -265,6 +265,7 @@ export function registerCanaisRoutes(app: Express): void {
     try {
       const def = await getHotsiteDefaults();
       const { cartaoLojaAtivo } = await import('./hotsite-card');
+      const { pixLojaAtivo } = await import('./hotsite-pix');
       let vendedorNome: string | null = null;
       if (def.vendedorId) {
         try {
@@ -276,6 +277,8 @@ export function registerCanaisRoutes(app: Express): void {
       res.json({
         ok: true,
         cartaoAtivo: await cartaoLojaAtivo(),
+        // Chave geral do PIX na loja (02/dez/2026) — ver server/hotsite-pix.ts.
+        pixAtivo: await pixLojaAtivo(),
         clienteNovo: { ...def, vendedorNome },
         // Trava de valor do consumidor (vale para Hotsite E Instagram).
         minimoConsumidor: await getMinimosConsumidor(),
@@ -301,6 +304,12 @@ export function registerCanaisRoutes(app: Express): void {
         limparCacheCartaoLoja();
         alterado.push('cartaoAtivo');
       }
+      if (b.pixAtivo !== undefined) {
+        const { limparCachePixLoja } = await import('./hotsite-pix');
+        await setSetting('hotsite_pix_ativo', b.pixAtivo === true || String(b.pixAtivo) === 'true' ? 'on' : 'off', by);
+        limparCachePixLoja();
+        alterado.push('pixAtivo');
+      }
       if (typeof b.rota === 'string' && b.rota.trim()) { await setSetting('hotsite_novo_rota', b.rota.trim(), by); alterado.push('rota'); }
       if (typeof b.dia === 'string' && DIAS_VALIDOS.includes(b.dia)) { await setSetting('hotsite_novo_dia', b.dia, by); alterado.push('dia'); }
       if (typeof b.periodicidade === 'string' && PERIODICIDADES.includes(b.periodicidade)) { await setSetting('hotsite_novo_periodicidade', b.periodicidade, by); alterado.push('periodicidade'); }
@@ -318,9 +327,11 @@ export function registerCanaisRoutes(app: Express): void {
       if (ma !== null) { await setSetting('pedido_min_consumidor_atacado', String(ma), by); alterado.push('minimoAtacado'); }
 
       const { cartaoLojaAtivo } = await import('./hotsite-card');
+      const { pixLojaAtivo } = await import('./hotsite-pix');
       res.json({
         ok: true, alterado, por: by,
         cartaoAtivo: await cartaoLojaAtivo(),
+        pixAtivo: await pixLojaAtivo(),
         clienteNovo: await getHotsiteDefaults(),
         minimoConsumidor: await getMinimosConsumidor(),
       });
@@ -337,7 +348,11 @@ export function registerCanaisRoutes(app: Express): void {
       const cfg = cieloConfig();
       const out: any = {
         ok: true,
-        pix: { disponivel: true, observacao: 'PIX pela API do BB' },
+        // Antes dizia "disponivel: true" fixo — e a tela jurava que o PIX estava de pe
+        // mesmo com a chave geral desligada. Agora conta a verdade.
+        pix: (await (await import('./hotsite-pix')).pixLojaAtivo())
+          ? { disponivel: true, observacao: 'PIX pela API do BB' }
+          : { disponivel: false, observacao: 'Desligado na loja — o cliente vê "Indisponível no momento".' },
         boleto: { disponivel: true, observacao: 'Somente pessoa juridica' },
         cartao: {
           ligadoNaLoja: ativo,
