@@ -5,6 +5,7 @@ import * as SelectPrimitive from "@radix-ui/react-select"
 import { Check, ChevronDown, ChevronUp } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos"
 
 const Select = SelectPrimitive.Root
 
@@ -114,7 +115,12 @@ SelectLabel.displayName = SelectPrimitive.Label.displayName
 const SelectItem = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Item>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, ...props }, ref) => {
+  // dez/2026: vendedor INATIVO não aparece em nenhum picklist. Se o valor da opção é
+  // o id (ou código Omie) de um vendedor inativo, a opção some — vale para todas as telas.
+  const { inativoPorId } = useVendedoresStatus()
+  if (props.value && inativoPorId(props.value)) return null
+  return (
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
@@ -131,7 +137,8 @@ const SelectItem = React.forwardRef<
 
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
   </SelectPrimitive.Item>
-))
+  )
+})
 SelectItem.displayName = SelectPrimitive.Item.displayName
 
 const SelectSeparator = React.forwardRef<
