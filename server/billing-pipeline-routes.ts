@@ -2349,14 +2349,28 @@ export function registerBillingPipelineRoutes(app: Express) {
       //  - demais etapas fiscais/logisticas => recusado
       // Pedido comum nao entra na raia 'amorix'.
       let stage: string = String(_stagePedido);
+      // RAIA AMORIX MANEJÁVEL (02/dez/2026, Flavio): admin/administrativo/coordenação (esta rota já é
+      // isAdminOnly) podem INCLUIR qualquer card na raia e RETIRAR cards dela.
+      //  - INCLUIR: pedido ainda antes do faturamento (agendado/pedido/a_faturar) e sem NF → passa a ter as
+      //    regras da raia (amorix_sellout = true, sai a exceção "faturar pela Honest"): PDF, envio à Amorix,
+      //    entregue pela Amorix, sem NF/estoque da Honest.
+      //  - RETIRAR: card que está NA raia e vai para outra etapa (exceto Entregue/Lixeira) volta ao fluxo
+      //    normal da Honest (amorix_sellout = false).
+      let _amorixFlag: { incluir?: boolean; retirar?: boolean } = {};
       {
-        const _sellout = !!(item as any).amorixSellout && !(item as any).faturarHonestPor;
+        let _sellout = !!(item as any).amorixSellout && !(item as any).faturarHonestPor;
+        if (stage === 'amorix' && !_sellout) {
+          const _pre = ['agendado', 'pedido', 'a_faturar'].includes(String(item.stage));
+          if (!_pre || (item.invoiceNumber && String(item.invoiceNumber).trim())) {
+            return res.status(403).json({ code: 'AMORIX_JA_FATURADO', message: 'Só entram na raia Amorix pedidos ainda não faturados (Agendado, Pedido ou A Faturar, sem NF).' });
+          }
+          _amorixFlag.incluir = true; _sellout = true;
+        } else if (_sellout && String(item.stage) === 'amorix' && !['amorix', 'entregue', 'lixeira'].includes(stage)) {
+          _amorixFlag.retirar = true; _sellout = false;
+        }
         if (_sellout && ESTAGIOS_PROIBIDOS_SELLOUT.has(stage)) {
           if (stage === 'a_faturar') { stage = 'amorix'; }
-          else return res.status(403).json({ code: 'SELLOUT_SEM_FATURAMENTO', message: 'Pedido de cliente da Amorix: não é faturado nem entregue pela Honest. Use a raia Amorix (PDF → Enviado → Entregue pela Amorix) ou "Faturar pela Honest" no card.' });
-        }
-        if (!_sellout && stage === 'amorix') {
-          return res.status(403).json({ code: 'NAO_E_SELLOUT', message: 'Só pedidos de clientes da carteira Amorix entram na raia Amorix.' });
+          else return res.status(403).json({ code: 'SELLOUT_SEM_FATURAMENTO', message: 'Pedido da raia Amorix: não é faturado nem entregue pela Honest. Retire o card da raia Amorix (mova para outra etapa) ou use "Faturar pela Honest" no card.' });
         }
       }
 
@@ -2490,6 +2504,14 @@ export function registerBillingPipelineRoutes(app: Express) {
       }
       const updateData: any = { stage: balcaoConcluido ? 'entregue' : stage, stageHistory: history };
       if (invoiceNumber) updateData.invoiceNumber = invoiceNumber;
+      // Raia Amorix: inclusão/retirada manual (ver _amorixFlag acima). Marca no histórico quem fez.
+      if (_amorixFlag.incluir) {
+        updateData.amorixSellout = true; updateData.faturarHonestPor = null;
+        if (history.length) history[history.length - 1] = { ...history[history.length - 1], changedBy: `${user.email} (incluído na raia Amorix)` };
+      } else if (_amorixFlag.retirar) {
+        updateData.amorixSellout = false;
+        if (history.length) history[history.length - 1] = { ...history[history.length - 1], changedBy: `${user.email} (retirado da raia Amorix)` };
+      }
 
       // "Faturar em" (scheduled_billing_date): ao mover o pedido para "Agendado" pela tela,
       // gravamos a data escolhida. Antes o /stage só gravava a etapa e a data ficava NULL
@@ -3130,6 +3152,23 @@ export function registerBillingPipelineRoutes(app: Express) {
       // e pedidos comuns nao entram em 'amorix' (devolvidos em `ignorados`).
       let ids: any = _idsReq;
       let ignorados: string[] = [];
+      // RAIA AMORIX MANEJÁVEL (02/dez/2026): em lote, mover para 'amorix' INCLUI na raia os pedidos ainda
+      // não faturados (agendado/pedido/a_faturar, sem NF); mover para outra etapa (exceto Entregue/Lixeira)
+      // RETIRA da raia os cards que estão nela. Feito antes do filtro abaixo, que então já vê as marcas novas.
+      if (Array.isArray(_idsReq) && _idsReq.length) {
+        try {
+          const _lista = sql.join(_idsReq.map((i: string) => sql`${String(i)}`), sql`, `);
+          if (stage === 'amorix') {
+            await db.execute(sql`UPDATE billing_pipeline SET amorix_sellout = true, faturar_honest_por = NULL, updated_at = now()
+              WHERE id IN (${_lista}) AND stage::text IN ('agendado', 'pedido', 'a_faturar')
+                AND (invoice_number IS NULL OR invoice_number = '')
+                AND (COALESCE(amorix_sellout, false) = false OR faturar_honest_por IS NOT NULL)`);
+          } else if (stage && !['entregue', 'lixeira'].includes(String(stage))) {
+            await db.execute(sql`UPDATE billing_pipeline SET amorix_sellout = false, updated_at = now()
+              WHERE id IN (${_lista}) AND stage::text = 'amorix' AND COALESCE(amorix_sellout, false) = true`);
+          }
+        } catch (e: any) { console.warn('[BILLING-PIPELINE] raia Amorix em lote (segue):', e?.message); }
+      }
       if (Array.isArray(_idsReq) && _idsReq.length && (ESTAGIOS_PROIBIDOS_SELLOUT.has(String(stage)) || stage === 'amorix')) {
         try {
           const r: any = await db.execute(sql`SELECT id, amorix_sellout, faturar_honest_por FROM billing_pipeline WHERE id IN (${sql.join(_idsReq.map((i: string) => sql`${String(i)}`), sql`, `)})`);
@@ -3139,7 +3178,7 @@ export function registerBillingPipelineRoutes(app: Express) {
         } catch {}
       }
       if (!ids || !Array.isArray(ids) || ids.length === 0) {
-        if (ignorados.length) return res.status(403).json({ code: 'SELLOUT_SEM_FATURAMENTO', message: 'Pedidos de clientes da Amorix não passam pelo faturamento/entrega da Honest (use a raia Amorix).', ignorados });
+        if (ignorados.length) return res.status(403).json({ code: 'SELLOUT_SEM_FATURAMENTO', message: 'Pedidos da raia Amorix não passam pelo faturamento/entrega da Honest, e só pedidos ainda não faturados entram na raia Amorix.', ignorados });
         return res.status(400).json({ message: 'ids é obrigatório (array)' });
       }
       if (!stage || !BILLING_STAGES.includes(stage)) {
