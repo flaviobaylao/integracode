@@ -56,8 +56,8 @@ export default function CustomerEditModal({
   const { user } = useAuth();
   const [isInActiveList, setIsInActiveList] = useState(false);
 
-  // 🔒 Dias/Periodicidade de visita: QUALQUER usuário pode INCLUIR (campo vazio);
-  // ALTERAR um valor já preenchido só estes administradores (Cinthia e Flávio).
+  // 🔓 Dias/Periodicidade/Semana de visita: liberados para TODOS os usuários (02/12/2026).
+  // A Data de Início do Fornecimento continua só com estes administradores (Cinthia e Flávio).
   const VISIT_ALTER_ADMINS = ['cinthiamarque90@gmail.com', 'flavio@bebahonest.com.br', 'flaviobaylao@gmail.com'];
   const canAlterVisitFields = VISIT_ALTER_ADMINS.includes(((user as any)?.email || '').toLowerCase().trim());
   const parseWeekdaysVal = (wd: any): string[] => {
@@ -71,8 +71,10 @@ export default function CustomerEditModal({
   };
   const originalWeekdaysEmpty = !customer || parseWeekdaysVal((customer as any)?.weekdays).length === 0;
   const originalPeriodicityEmpty = !customer || !((customer as any)?.visitPeriodicity);
-  const canManageWeekdays = canAlterVisitFields || originalWeekdaysEmpty;
-  const canManagePeriodicity = canAlterVisitFields || originalPeriodicityEmpty;
+  // Liberado para todos — as variáveis de "vazio" ficam só como referência do valor original.
+  void originalWeekdaysEmpty; void originalPeriodicityEmpty;
+  const canManageWeekdays = true;
+  const canManagePeriodicity = true;
   
   // Buscar usuários (vendedores)
   const { data: users = [] } = useQuery({

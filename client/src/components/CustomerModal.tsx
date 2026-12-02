@@ -145,15 +145,15 @@ export default function CustomerModal({ isOpen, onClose, customer, initialData, 
   const [pmEnabled, setPmEnabled] = useState<boolean>(false);
   const [pmWeekday, setPmWeekday] = useState<string>(''); // '' = automático pela região; 'Seg'..'Sex' = fixo
 
-  // 🔒 Dias/Periodicidade de visita: QUALQUER usuário pode INCLUIR (quando o campo está vazio);
-  // ALTERAR um valor já preenchido é permitido só a estes administradores (Cinthia e Flávio).
+  // 🔓 Dias/Periodicidade/Semana de visita: liberados para TODOS os usuários (02/12/2026).
   const VISIT_ALTER_ADMINS = ['cinthiamarque90@gmail.com', 'flavio@bebahonest.com.br', 'flaviobaylao@gmail.com'];
   const canAlterVisitFields = VISIT_ALTER_ADMINS.includes((user?.email || '').toLowerCase().trim());
   const originalWeekdaysEmpty = !customer || normalizeWeekdays((customer as any)?.weekdays || '[]').length === 0;
   const originalPeriodicityEmpty = !customer || !((customer as any)?.visitPeriodicity);
-  // Habilitado se: é o admin permitido, OU o campo estava vazio na abertura (= inclusão liberada a todos)
-  const canManageWeekdays = canAlterVisitFields || originalWeekdaysEmpty;
-  const canManagePeriodicity = canAlterVisitFields || originalPeriodicityEmpty;
+  // Liberado para todos os usuários (a trava antiga era: admin permitido OU campo vazio na abertura).
+  void canAlterVisitFields; void originalWeekdaysEmpty; void originalPeriodicityEmpty;
+  const canManageWeekdays = true;
+  const canManagePeriodicity = true;
 
   const { data: users } = useQuery({
     queryKey: ['/api/users'],
