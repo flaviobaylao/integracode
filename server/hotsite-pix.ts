@@ -39,6 +39,37 @@ async function ensureTable(): Promise<void> {
 
 function onlyDigits(s: any): string { return String(s || '').replace(/\D/g, ''); }
 
+// ============================================================================
+// 🔌 CHAVE GERAL DO PIX NA LOJA (02/dez/2026)
+// ----------------------------------------------------------------------------
+// Nasceu no dia em que o BB passou a recusar o certificado mTLS da nossa
+// aplicacao de PIX (handshake: "certificate unknown", alert 46). Resultado: TODA
+// cobranca PIX falhava, e o cliente que escolhia PIX chegava ate o fim do
+// checkout para levar um erro. Com a chave desligada, a loja mostra a opcao
+// "Indisponivel no momento" e oferece so o que funciona.
+//
+// Espelha a chave do cartao (hotsite_cartao_ativo): mesma tabela, mesmo cache de
+// 30s, mesmo override por env. Default LIGADO — quem nunca configurou nada
+// continua vendendo por PIX. Liga e desliga em Canais > Hotsite, sem deploy.
+// ============================================================================
+export const MSG_PIX_OFF = 'Pagamento por PIX indisponível no momento. Finalize com cartão ou fale com a gente no WhatsApp.';
+let _pixCache: { valor: boolean; at: number } | null = null;
+export async function pixLojaAtivo(): Promise<boolean> {
+  const env = String(process.env.HOTSITE_PIX_ATIVO || '').trim().toLowerCase();
+  if (env === 'off' || env === 'false' || env === '0') return false;
+  if (env === 'on' || env === 'true' || env === '1') return true;
+  if (_pixCache && (Date.now() - _pixCache.at) < 30000) return _pixCache.valor;
+  let valor = true;
+  try {
+    const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'hotsite_pix_ativo' LIMIT 1`);
+    const v = String(((r.rows || r || [])[0] || {}).value ?? '').trim().toLowerCase();
+    if (v) valor = !(v === 'off' || v === 'false' || v === '0');
+  } catch { /* sem a tabela/linha, mantem ligado */ }
+  _pixCache = { valor, at: Date.now() };
+  return valor;
+}
+export function limparCachePixLoja() { _pixCache = null; }
+
 // Recalcula o total no servidor (mesma regra do POST /api/public/orders):
 // preço por tabela + desconto de indicação. Nunca confia no total do cliente.
 // RETORNO (03/ago/2026): passou a devolver tambem o `subtotal` (SEM desconto de indicacao).
@@ -206,10 +237,19 @@ async function sweepPending(): Promise<void> {
 }
 
 export function registerHotsitePix(app: Express): void {
+  // A loja pergunta ANTES de desenhar a forma de pagamento (espelha o /card/config).
+  app.get('/api/public/orders/pix/config', async (_req, res) => {
+    const ativo = await pixLojaAtivo();
+    res.json({ enabled: ativo, disabledReason: ativo ? null : MSG_PIX_OFF });
+  });
+
   // Cria a cobrança PIX e guarda o pedido pendente (NÃO cria o pedido ainda)
   app.post('/api/public/orders/pix/init', async (req, res) => {
     try {
       await ensureTable();
+      // Chave geral desligada: nem tenta falar com o BB. 503 e nao 400 — o pedido
+      // do cliente esta certo; quem esta fora do ar somos nos.
+      if (!(await pixLojaAtivo())) return res.status(503).json({ message: MSG_PIX_OFF, code: 'PIX_DESLIGADO' });
       const body = req.body || {};
       const c = body.customer || {};
       if (!String(c.name || '').trim()) return res.status(400).json({ message: 'Nome é obrigatório' });
