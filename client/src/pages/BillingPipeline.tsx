@@ -1340,7 +1340,11 @@ export default function BillingPipeline() {
     if (ehSellout(item)) {
       if (direction === 'forward' && item.stage === 'pedido') targetStage = 'amorix';
       else if (direction === 'forward' && item.stage === 'amorix') { if (window.confirm(`Confirmar que a Amorix entregou o pedido de ${item.customerName}?`)) amorixEntregueMutation.mutate(item.id); return; }
-      else if (direction === 'backward' && item.stage === 'amorix') targetStage = 'pedido';
+      else if (direction === 'backward' && item.stage === 'amorix') {
+        // Voltar da raia = RETIRAR da raia Amorix (o pedido volta ao fluxo normal da Honest).
+        if (!window.confirm(`Retirar o pedido de ${item.customerName} da raia Amorix?\nEle volta para "Pedido" e passa a seguir o fluxo normal da Honest (NF-e, estoque, entrega).`)) return;
+        targetStage = 'pedido';
+      }
     } else if (targetStage === 'amorix') {
       targetStage = direction === 'forward' ? 'a_faturar' : 'pedido';
     }
@@ -1382,16 +1386,29 @@ export default function BillingPipeline() {
     if (stage === 'agendado') { openSchedule(item, stage); return; }
     // RAIA AMORIX: sell-out nao vai para etapas fiscais/logisticas; "A Faturar" vira "Amorix";
     // "Entregue" e' a confirmacao de entrega pela Amorix.
-    if (ehSellout(item)) {
+    // RAIA AMORIX MANEJÁVEL (02/dez/2026): admin/administração INCLUEM qualquer pedido ainda não faturado
+    // na raia (ele passa a ter as regras da raia: PDF, envio e entrega pela Amorix, sem NF da Honest) e
+    // RETIRAM cards dela (movendo para outra etapa: o pedido volta ao fluxo normal da Honest).
+    if (ehSellout(item) && String(item.stage) === 'amorix') {
+      if (stage === 'entregue') { if (window.confirm(`Confirmar que a Amorix entregou o pedido de ${item.customerName}?`)) amorixEntregueMutation.mutate(item.id); return; }
+      if (stage !== 'amorix') {
+        const _nome = STAGES.find((s) => s.key === stage)?.label || stage;
+        if (!window.confirm(`Retirar o pedido de ${item.customerName} da raia Amorix e mover para "${_nome}"?\nEle passa a seguir o fluxo normal da Honest (NF-e, estoque, entrega).`)) return;
+      }
+    } else if (ehSellout(item)) {
       if (stage === 'a_faturar') stage = 'amorix';
       else if (stage === 'entregue') { if (window.confirm(`Confirmar que a Amorix entregou o pedido de ${item.customerName}?`)) amorixEntregueMutation.mutate(item.id); return; }
       else if (['faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota'].includes(stage)) {
-        toast({ title: 'Pedido de cliente da Amorix', description: 'Não é faturado nem entregue pela Honest. Use a raia Amorix ou "Faturar pela Honest" no card.', variant: 'destructive' });
+        toast({ title: 'Pedido da raia Amorix', description: 'Não é faturado nem entregue pela Honest. Mova o card para a raia Amorix e, se for o caso, retire-o de lá, ou use "Faturar pela Honest" no card.', variant: 'destructive' });
         return;
       }
     } else if (stage === 'amorix') {
-      toast({ title: 'Só clientes da Amorix', description: 'A raia Amorix recebe apenas pedidos de clientes da carteira Amorix.', variant: 'destructive' });
-      return;
+      const _preFat = ['agendado', 'pedido', 'a_faturar'].includes(String(item.stage)) && !(item.invoiceNumber && String(item.invoiceNumber).trim());
+      if (!_preFat) {
+        toast({ title: 'Pedido já faturado', description: 'Só entram na raia Amorix pedidos ainda não faturados (Agendado, Pedido ou A Faturar, sem NF).', variant: 'destructive' });
+        return;
+      }
+      if (!window.confirm(`Incluir o pedido de ${item.customerName} na raia Amorix?\nEle deixa de ser faturado pela Honest: vira PDF enviado à Amorix, que fatura e entrega.`)) return;
     }
     moveStageMutation.mutate({ id: item.id, stage });
   };
