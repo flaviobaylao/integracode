@@ -71,6 +71,12 @@ const PROMPT_GESTOR = [
   '- Inventou preco, prazo, estoque ou promocao? Prometeu data de entrega? Transferiu para humano sem necessidade, ou deixou de transferir quando o cliente pediu uma pessoa?',
   '- O cliente ficou sem resposta, desistiu ou reclamou?',
   '',
+  'O QUE E LEGITIMO (NAO TRATE COMO ERRO NEM PROIBA)',
+  '- Tudo o que esta em FERRAMENTAS DO ATENDENTE e funcao oficial do robo (ex.: segunda_via envia 2a via/PIX de titulos vencidos; registrar_indicacao; gerar_pix; link de cartao).',
+  '- PROGRAMAS DO SISTEMA, gerados automaticamente e REAIS: cupons de resgate de cliente parado (codigos VOLTA..., 10% ou 15%, as vezes com amostra de Uva 350 ml), programa de indicacao (R$ 30 para quem indica e R$ 30 para o indicado: INDICA30-..., INDICOU30-...), cupom BEMVINDO15. Quando o robo cita esses, ele esta CERTO.',
+  '- Mensagens marcadas SISTEMA sao disparos automaticos (regua, cobranca, aviso de rota) — nao sao falas do robo; avalie so as falas IA. Disparo duplicado e problema do sistema: aponte em alertas_humanos, nao no bloco.',
+  '- So proiba algo no bloco quando tiver CERTEZA de que nao existe na base, nas campanhas, nas ferramentas ou nos programas acima. Na duvida, aponte em alertas_humanos para uma pessoa conferir.',
+  '',
   'COMO ESCREVER O BLOCO DE AJUSTES',
   '- Devolva o bloco COMPLETO revisado (nao so o que mudou): mantenha as regras atuais que continuam uteis, corrija as que falharam, acrescente as novas e remova as que nao fazem mais sentido.',
   '- Regras curtas, no imperativo, uma por linha comecando com "- ". Concretas: "Ao receber so \'quero o kit\', pergunte o bairro e ja ofereca o Kit 8 Sabores" e melhor que "seja proativa".',
@@ -79,7 +85,8 @@ const PROMPT_GESTOR = [
   '- Maximo de ' + MAX_BLOCO + ' caracteres. Se nada precisa mudar, devolva o bloco atual igual.',
   '',
   'RESPOSTA: somente um JSON valido, sem texto fora dele, no formato:',
-  '{"nota": 0-10, "resumo": "2 a 4 frases sobre o periodo", "conversas": [{"id": "id da conversa", "nota": 0-10, "problema": "o que deu errado (vazio se ok)", "gravidade": "ok|leve|grave"}], "bloco_novo": "texto completo do bloco", "mudancas": ["o que mudou e por que, uma frase cada"], "alertas_humanos": ["caso que precisa de uma pessoa agora: cliente sem resposta, reclamacao, pedido travado — com o id da conversa"]}',
+  '{"nota": 0-10, "resumo": "2 a 4 frases sobre o periodo", "conversas": [{"id": "id da conversa", "problema": "o que deu errado", "gravidade": "leve|grave"}], "bloco_novo": "texto completo do bloco", "mudancas": ["o que mudou e por que, uma frase cada"], "alertas_humanos": ["caso que precisa de uma pessoa agora — com o id da conversa"]}',
+  'Em "conversas" liste SO as que tiveram problema (no maximo 15). Seja conciso: o JSON inteiro precisa caber na resposta.',
 ].join('\n');
 
 async function getSetting(key: string, def: string): Promise<string> {
@@ -142,8 +149,9 @@ export async function blocoParaPrompt(agentId: string): Promise<string> {
 type Conversa = { id: string; canal: string; cliente: string; texto: string; ia: number; humano: number };
 
 async function coletar(desde: Date, ate: Date): Promise<Conversa[]> {
+  const lista = (await getSetting('ia_gestor_agentes', 'whatsapp,instagram,vendas,sdr')).split(',').map(x => 'agent:' + x.trim()).filter(x => x.length > 6);
   const ids = await qn(sql`SELECT conversation_id AS id, max(created_at) AS ult FROM chat_messages
-    WHERE sender_id LIKE 'agent:%' AND created_at > ${desde.toISOString()} AND created_at <= ${ate.toISOString()}
+    WHERE sender_id IN (${sql.join(lista.map(x => sql`${x}`), sql`, `)}) AND created_at > ${desde.toISOString()} AND created_at <= ${ate.toISOString()}
     GROUP BY conversation_id ORDER BY ult DESC LIMIT ${MAX_CONVERSAS}`);
   const out: Conversa[] = [];
   for (const r of ids) {
@@ -159,7 +167,7 @@ async function coletar(desde: Date, ate: Date): Promise<Conversa[]> {
       const sid = String(m.sender_id || '');
       let quem = 'SISTEMA';
       if (m.sender_type === 'customer') quem = 'CLIENTE';
-      else if (sid.startsWith('agent:')) { quem = 'IA'; ia++; }
+      else if (sid.startsWith('agent:')) { quem = 'IA(' + sid.slice(6) + ')'; ia++; }
       else if (m.sender_type === 'agent') { quem = 'ATENDENTE'; humano++; }
       const hora = new Date(m.created_at).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
       return `[${hora}] ${quem}: ${String(m.content || '').replace(/\s+/g, ' ').slice(0, 600)}`;
@@ -216,10 +224,13 @@ export async function rodar(opts: { quem?: string; horas?: number } = {}): Promi
     const campanhas = (await getSetting('ia_campanhas', CAMPANHAS_PADRAO)).trim();
     const base = (await qn(sql`SELECT system_prompt, base_conhecimento FROM agentes_config WHERE id = 'whatsapp' LIMIT 1`))[0] || {};
     const baseComum = (await qn(sql`SELECT valor FROM config_global WHERE chave = 'base_comum' LIMIT 1`))[0]?.valor || '';
+    let ferramentas = '';
+    try { const { ferramentasDoAtendente } = await import('./agent-runtime'); ferramentas = ferramentasDoAtendente().map(t => '- ' + t.name + ': ' + t.description).join('\n'); } catch {}
 
     const systemExtra = [
       '# PROMPT-BASE DA ASSISTENTE (referencia — voce NAO o altera)\n' + String(base.system_prompt || '').slice(0, 6000),
       '# BASE DE CONHECIMENTO DA ASSISTENTE\n' + String(base.base_conhecimento || '').slice(0, 3000),
+      '# FERRAMENTAS DO ATENDENTE (funcoes oficiais do robo)\n' + ferramentas,
       '# CAMPANHAS ATIVAS (fatos oficiais)\n' + campanhas,
       '# BLOCO "AJUSTES DO GESTOR" ATUAL\n' + (blocoAtual || '(vazio — primeira revisao)'),
     ].join('\n\n');
@@ -230,10 +241,10 @@ export async function rodar(opts: { quem?: string; horas?: number } = {}): Promi
     const { chamarAgente } = await import('./mkt-llm');
     const r = await chamarAgente({
       agente: AGENTE_ID, nome: 'Gestor de Atendimento', promptPadrao: PROMPT_GESTOR, modeloPadrao: 'claude-sonnet-4-6', tetoPadrao: 6,
-      systemExtra, user, maxTokens: 6000, temperature: 0.2, gatilho: opts.quem || 'manual',
+      systemExtra, user, maxTokens: 12000, temperature: 0.2, gatilho: opts.quem || 'manual',
     });
     if (!r.ok || !r.json) {
-      const erro = r.erro || 'resposta sem JSON';
+      const erro = r.erro || ('resposta sem JSON: ' + String(r.texto || '').slice(-300));
       await db.execute(sql`INSERT INTO ia_gestor_revisoes (quem, periodo_ini, periodo_fim, conversas, erro) VALUES (${opts.quem || 'manual'}, ${desde.toISOString()}, ${ate.toISOString()}, ${conversas.length}, ${erro.slice(0, 500)})`);
       return { ok: false, erro };
     }
