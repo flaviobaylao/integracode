@@ -333,6 +333,8 @@ function createCustomIcon(color: string, virtual = false) {
 type PropsPonto = {
   customer: any;
   podeEditar: boolean;
+  /** Dia de rota e periodicidade do CLIENTE: liberados para todos os usuários (02/12/2026). */
+  podeEditarVisita: boolean;
   copiado: boolean;
   salvandoDia: boolean;
   salvandoVendedor: boolean;
@@ -353,7 +355,7 @@ type PropsPonto = {
   /** Abre o Histórico de Ações do LEAD ao clicar no nome de um lead. */
   aoAbrirHistoricoLead: (c: any) => void;
 };
-const PontoDoMapa = memo(function PontoDoMapa({ customer, podeEditar, copiado, salvandoDia, salvandoVendedor, vendedores, aoCopiar, aoEditar, aoMudarDia, aoMudarData, aoMudarVendedor, aoSalvarCliente, aoMudarProximaVisita, aoMudarDiaDeRota, aoAbrirAcoes, aoAbrirHistoricoLead }: PropsPonto) {
+const PontoDoMapa = memo(function PontoDoMapa({ customer, podeEditar, podeEditarVisita, copiado, salvandoDia, salvandoVendedor, vendedores, aoCopiar, aoEditar, aoMudarDia, aoMudarData, aoMudarVendedor, aoSalvarCliente, aoMudarProximaVisita, aoMudarDiaDeRota, aoAbrirAcoes, aoAbrirHistoricoLead }: PropsPonto) {
   const delegMarks = useDelegacaoMarks();
   // Telefone é campo de texto: só grava ao sair do campo (ou Enter), não a cada tecla.
   const [tel, setTel] = useState<string>(customer.phone || '');
@@ -462,7 +464,7 @@ const PontoDoMapa = memo(function PontoDoMapa({ customer, podeEditar, copiado, s
                   </p>
                 )}
               </>
-            ) : !ehLead && podeEditar ? (
+            ) : !ehLead && (podeEditar || podeEditarVisita) ? (
               <p className="font-medium flex items-center gap-2">
                 📅 Dia de rota:
                 <select
@@ -570,7 +572,21 @@ const PontoDoMapa = memo(function PontoDoMapa({ customer, podeEditar, copiado, s
               </>
             ) : (
               <>
-                {customer.visitPeriodicity && (
+                {!ehLead && !ehPonto && podeEditarVisita ? (
+                  <p className="font-medium flex items-center gap-2">
+                    🔁 Periodicidade:
+                    <select
+                      value={String(customer.visitPeriodicity || '').toLowerCase()}
+                      disabled={salvandoVendedor}
+                      onChange={(e) => e.target.value && aoSalvarCliente(customer, { visitPeriodicity: e.target.value })}
+                      className="border rounded px-1 py-0.5 text-sm bg-white dark:bg-gray-800"
+                      data-testid={`select-customer-periodicity-${customer.id}`}
+                    >
+                      <option value="">Sem periodicidade</option>
+                      {PERIODICIDADE_OPTIONS.map((pp) => <option key={pp} value={pp.toLowerCase()}>{pp}</option>)}
+                    </select>
+                  </p>
+                ) : customer.visitPeriodicity && (
                   <p className="font-medium">
                     🔁 Periodicidade: {String(customer.visitPeriodicity).charAt(0).toUpperCase() + String(customer.visitPeriodicity).slice(1)}
                   </p>
@@ -632,6 +648,10 @@ export default function ClientsMap() {
   // administrativo, vendedor e telemarketing apenas VISUALIZAM. Vale para tudo no card:
   // editar cliente, dia de rota, data do lead, telefone, vendedor, periodicidade e tipo.
   const canEditCustomer = user?.role === 'admin';
+  // 🔓 EXCEÇÃO (02/12/2026, Flavio): DIA DE ROTA e PERIODICIDADE do cliente podem ser
+  // alterados pelo card por TODOS os usuários que acessam o mapa (mesma regra do cadastro).
+  // O resto do card (telefone, vendedor, tipo, próxima visita, editar cliente) segue só do admin.
+  const canEditVisita = !!user;
 
   // Uma consulta por situação: só busca a situação marcada (vazio = todas).
   const situacaoOn = (label: string) => situacoes.length === 0 || situacoes.includes(label);
@@ -985,7 +1005,8 @@ export default function ClientsMap() {
       // O dia vai primeiro (isso regenera a agenda) e só então a visita é puxada para a data certa.
       await comRetryDeRede(() => apiRequest('PATCH', `/api/customers/${id}`, { weekdays: [codigo] }));
       // A visita só é remarcada se o cliente já tiver vendedor — sem vendedor não há agenda.
-      if (ponto.sellerId) {
+      // Remarcar a data exata é rota de admin; para os demais, gravar o dia já regenera a agenda.
+      if (ponto.sellerId && canEditCustomer) {
         try {
           await comRetryDeRede(() => apiRequest('PATCH', `/api/customers/${id}/proxima-visita`, { data: proximaDataDoDia(diaLabel) }));
         } catch (e: any) {
@@ -999,7 +1020,7 @@ export default function ClientsMap() {
     } finally {
       setSalvandoVendedorId(null);
     }
-  }, [queryClient]);
+  }, [queryClient, canEditCustomer]);
 
   const handleEditCustomer = useCallback((customer: Customer) => {
     setSelectedCustomer(customer);
@@ -1023,6 +1044,7 @@ export default function ClientsMap() {
       key={`${(customer as any).situacao || 'ativo'}-${customer.id}`}
       customer={customer}
       podeEditar={!!canEditCustomer}
+      podeEditarVisita={!!canEditVisita}
       copiado={copiadoId === String(customer.id)}
       salvandoDia={salvandoDiaId === String(customer.id)}
       salvandoVendedor={salvandoVendedorId === String(customer.id)}
@@ -1038,7 +1060,7 @@ export default function ClientsMap() {
       aoAbrirAcoes={abrirAcoesCliente}
       aoAbrirHistoricoLead={abrirHistoricoLead}
     />
-  )), [activeCustomersWithCoords, canEditCustomer, copiadoId, salvandoDiaId, salvandoVendedorId, vendedoresParaEscolha, copiarNome, handleEditCustomer, mudarDiaDoLead, mudarDataDoLead, mudarVendedor, salvarCliente, mudarProximaVisita, mudarDiaDeRota, abrirAcoesCliente, abrirHistoricoLead]);
+  )), [activeCustomersWithCoords, canEditCustomer, canEditVisita, copiadoId, salvandoDiaId, salvandoVendedorId, vendedoresParaEscolha, copiarNome, handleEditCustomer, mudarDiaDoLead, mudarDataDoLead, mudarVendedor, salvarCliente, mudarProximaVisita, mudarDiaDeRota, abrirAcoesCliente, abrirHistoricoLead]);
 
   const handleCloseEditModal = () => {
     setIsEditModalOpen(false);
