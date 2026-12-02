@@ -80,8 +80,32 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
       .catch(() => { if (vivo) setCardEnabled(false); });
     return () => { vivo = false; };
   }, []);
-  // Se o cartao cair enquanto a tela esta aberta, volta para PIX.
-  useEffect(() => { if (!cardEnabled && paymentMethod === 'card') setPaymentMethod('pix'); }, [cardEnabled, paymentMethod]);
+  // PIX SOB A MESMA CHAVE (02/dez/2026): quando o BB esta recusando o certificado,
+  // toda cobranca PIX falha — e nao adianta deixar o cliente escolher PIX para
+  // levar erro no fim. Desligado em Canais > Hotsite, a opcao aparece marcada como
+  // "Indisponível no momento" e nao da para selecionar. Falha na consulta assume
+  // LIGADO (o contrario tiraria o PIX do ar por um soluco de rede).
+  const [pixEnabled, setPixEnabled] = useState(true);
+  useEffect(() => {
+    let vivo = true;
+    fetch('/api/public/orders/pix/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => { if (vivo && cfg) setPixEnabled(!!cfg.enabled); })
+      .catch(() => { /* mantem ligado */ });
+    return () => { vivo = false; };
+  }, []);
+  // Se o cartao cair enquanto a tela esta aberta, volta para PIX — e vice-versa.
+  useEffect(() => {
+    if (!cardEnabled && paymentMethod === 'card' && pixEnabled) setPaymentMethod('pix');
+  }, [cardEnabled, paymentMethod, pixEnabled]);
+  useEffect(() => {
+    if (pixEnabled || paymentMethod !== 'pix') return;
+    if (customerType === 'pessoa_juridica') setPaymentMethod('boleto');
+    else if (cardEnabled) setPaymentMethod('card');
+  }, [pixEnabled, paymentMethod, cardEnabled, customerType]);
+  // PIX e cartao fora do ar ao mesmo tempo (pessoa fisica): nao existe como pagar.
+  // Melhor travar o botao e dizer isso do que deixar o cliente preencher tudo e falhar.
+  const semMeioDePagamento = customerType === 'pessoa_fisica' && !pixEnabled && !cardEnabled;
   const [errors, setErrors] = useState<Record<string, string>>({});
   
   // Estados para validação de CPF/CNPJ
@@ -1015,21 +1039,33 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
                 <h2 className="font-display text-xl font-bold text-honest-ink mb-4 flex items-center gap-3"><span className="w-8 h-8 rounded-full bg-honest-forest text-white text-sm flex items-center justify-center shrink-0">4</span><span>Forma de pagamento</span></h2>
                 
                 <div className="space-y-3">
-                  <label className={`flex items-center gap-3 p-4 rounded-2xl cursor-pointer transition-colors ${paymentMethod === 'pix' ? 'ring-2 ring-honest-green bg-honest-light/50' : 'ring-1 ring-black/10 hover:ring-honest-green'}`}>
+                  <label
+                    className={`flex items-center gap-3 p-4 rounded-2xl transition-colors ${
+                      !pixEnabled
+                        ? 'ring-1 ring-black/10 bg-gray-50 cursor-not-allowed opacity-70'
+                        : paymentMethod === 'pix'
+                          ? 'ring-2 ring-honest-green bg-honest-light/50 cursor-pointer'
+                          : 'ring-1 ring-black/10 hover:ring-honest-green cursor-pointer'
+                    }`}
+                    data-testid={pixEnabled ? 'payment-pix-label' : 'payment-pix-indisponivel'}
+                  >
                     <input
                       type="radio"
                       name="payment"
                       value="pix"
-                      checked={paymentMethod === 'pix'}
+                      checked={pixEnabled && paymentMethod === 'pix'}
                       onChange={() => setPaymentMethod('pix')}
-                      className="w-5 h-5 accent-[#2C7A3F]"
+                      disabled={!pixEnabled}
+                      className="w-5 h-5 accent-[#2C7A3F] disabled:cursor-not-allowed"
                       data-testid="payment-pix"
                     />
                     <div className="flex-1">
-                      <div className="font-semibold text-honest-ink">Pix</div>
-                      <div className="text-sm text-gray-600">Aprovação na hora</div>
+                      <div className={`font-semibold ${pixEnabled ? 'text-honest-ink' : 'text-gray-500'}`}>Pix</div>
+                      <div className={`text-sm ${pixEnabled ? 'text-gray-600' : 'text-gray-500 font-medium'}`}>
+                        {pixEnabled ? 'Aprovação na hora' : 'Indisponível no momento'}
+                      </div>
                     </div>
-                    <QrCode className="w-6 h-6 text-honest-forest" aria-hidden="true" />
+                    <QrCode className={`w-6 h-6 ${pixEnabled ? 'text-honest-forest' : 'text-gray-400'}`} aria-hidden="true" />
                   </label>
 
                   {customerType === 'pessoa_fisica' && cardEnabled && (
@@ -1103,7 +1139,7 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
 
               <button
                 type="submit"
-                disabled={isProcessing || foraDaArea}
+                disabled={isProcessing || foraDaArea || semMeioDePagamento}
                 className="w-full bg-honest-green text-white py-4 rounded-full font-bold text-lg hover:bg-honest-forest transition-all disabled:bg-gray-400 disabled:cursor-not-allowed"
                 data-testid="btn-submit-order"
               >
@@ -1114,6 +1150,8 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
                   </span>
                 ) : foraDaArea ? (
                   'Endereço fora da área de entrega'
+                ) : semMeioDePagamento ? (
+                  'Pagamento indisponível no momento'
                 ) : (
                   `Confirmar pedido · ${brl(totalComEntrega)}`
                 )}
