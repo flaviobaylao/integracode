@@ -1641,3 +1641,11 @@ export async function maybeRunAgent(opts: { phone: string; conversationId: strin
     console.error('[AGENT-RUNTIME]', e?.message || e);
   }
 }
+
+/** Ferramentas que o atendente realmente tem (usado pelo Gestor de Atendimento para nao
+ *  tratar como "inventado" o que e funcao legitima do robo). */
+export function ferramentasDoAtendente(): Array<{ name: string; description: string }> {
+  return [...TOOL_DEFS, ORDER_TOOL, PIX_TOOL, CARD_LINK_TOOL, WHATSAPP_TOOL]
+    .filter(Boolean)
+    .map((t: any) => ({ name: String(t.name), description: String(t.description || '').slice(0, 400) }));
+}
