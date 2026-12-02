@@ -640,6 +640,8 @@ async function findOriginLeadId(customerId: string): Promise<string | null> {
 
 export function registerChangeRequestsRoutes(app: Express) {
   void ensureTables();
+  // 📝 Lista de alterações de cadastro (12h/18h) — disparo manual do admin. Ver alteracoes-cadastro-digest.ts.
+  void import("./alteracoes-cadastro-digest").then((m) => m.registerAlteracoesCadastroDigest(app, { authenticateUser, requireRole })).catch((e) => console.error("[alteracoes-cadastro]", e?.message));
 
   // --------------------------------------------------------------------------
   // POST /api/change-requests — cria uma solicitação (qualquer usuário logado).
@@ -783,10 +785,12 @@ export function registerChangeRequestsRoutes(app: Express) {
       const diasByKey = new Map<string, string[]>();
       const semanaByKey = new Map<string, string>();
       const virtualSet = new Set<string>();
+      // 🏢 27/nov/2026 — PF/PJ do cliente (filtro do Inbox): CNPJ preenchido = PJ; só CPF = PF.
+      const pessoaByKey = new Map<string, "PF" | "PJ">();
       const repescagemSet = new Set<string>();
       if (custIds.length) {
         const inCust = sql.join((custIds as string[]).map((id) => sql`${id}`), sql`, `);
-        const cr = rowsOf(await db.execute(sql`SELECT id, phone, city, neighborhood, visit_periodicity, weekdays, semana_atendimento, virtual_service FROM customers WHERE id IN (${inCust})`));
+        const cr = rowsOf(await db.execute(sql`SELECT id, phone, city, neighborhood, visit_periodicity, weekdays, semana_atendimento, virtual_service, cnpj, cpf FROM customers WHERE id IN (${inCust})`));
         for (const c of cr) {
           if (c.phone) phoneByKey.set("customer:" + c.id, String(c.phone));
           if (c.city) cityByKey.set("customer:" + c.id, String(c.city));
@@ -799,6 +803,10 @@ export function registerChangeRequestsRoutes(app: Express) {
           if (c.semana_atendimento) semanaByKey.set("customer:" + c.id, String(c.semana_atendimento));
           // 💻 26/out/2026 — cliente de atendimento VIRTUAL ganha a marcação "Virtual" no card.
           if (c.virtual_service === true) virtualSet.add("customer:" + c.id);
+          { const cnpj = String(c.cnpj || "").replace(/\D/g, ""), cpf = String(c.cpf || "").replace(/\D/g, "");
+            if (cnpj.length >= 14) pessoaByKey.set("customer:" + c.id, "PJ");
+            else if (cpf.length === 11) pessoaByKey.set("customer:" + c.id, "PF");
+            else if (cnpj.length === 11) pessoaByKey.set("customer:" + c.id, "PF"); }
         }
         // Repescagem: cliente com atribuição de repescagem PENDENTE.
         // 10/nov/2026: também 'in_route' do sorteio de HOJE (está na rota de alguém agora).
@@ -843,6 +851,7 @@ export function registerChangeRequestsRoutes(app: Express) {
         m.diasRota = diasByKey.get(key) || null;
         m.semanaAtendimento = semanaByKey.get(key) || null;
         if (virtualSet.has(key)) m.virtual = true;
+        m.pessoa = pessoaByKey.get(key) || null;
         // 🏢 Não-visita da presencial do CICLO: selo "Virtual – Ciclo presencial" (gravado no report,
         // vale mesmo que o cliente já tenha sido convertido para presencial pelo job das 22:50).
         if (m.kind === "report" && m.details && (m.details as any).cicloPresencial === true) { m.virtual = true; m.cicloPresencial = true; }
