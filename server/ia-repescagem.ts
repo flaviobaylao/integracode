@@ -181,7 +181,33 @@ async function montarAbertura(customerId: string, nome: string): Promise<{ tipo:
   return { tipo: 'generico', texto: `${abre}\nPassando para ver se precisa repor os sucos esta semana. Temos 8 sabores em 350ml e 900ml. Quer que eu monte um pedido para você? 🍹` };
 }
 
+// Uma rodada por vez: o agendador roda a cada minuto e a rodada leva ~4 s por cliente
+// (150 clientes = 10 min). Trava no processo + trava no banco (duas instancias no deploy).
+let _tickRodando = false;
+async function pegarTrava(): Promise<boolean> {
+  try {
+    await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES ('ia_repescagem_lock', '', 'ia-repescagem') ON CONFLICT (key) DO NOTHING`);
+    const r: any = await db.execute(sql`UPDATE system_settings SET value = ${new Date().toISOString()}, updated_by = 'ia-repescagem'
+      WHERE key = 'ia_repescagem_lock' AND (CASE WHEN COALESCE(value, '') = '' THEN true ELSE value::timestamptz < now() - interval '40 minutes' END)
+      RETURNING key`);
+    return !!r.rows?.length;
+  } catch (e: any) { console.error('[IA-REP] trava', e?.message || e); return true; }
+}
+async function soltarTrava(): Promise<void> {
+  try { await db.execute(sql`UPDATE system_settings SET value = '' WHERE key = 'ia_repescagem_lock'`); } catch {}
+}
+
 export async function iaRepescagemTick(opts: { force?: boolean; dry?: boolean; limit?: number; drawDate?: string } = {}): Promise<any> {
+  if (opts.dry) return iaRepescagemTickInterno(opts);
+  if (_tickRodando) return { ran: false, reason: 'rodada em andamento neste servidor' };
+  _tickRodando = true;
+  try {
+    if (!(await pegarTrava())) return { ran: false, reason: 'rodada em andamento em outra instancia' };
+    try { return await iaRepescagemTickInterno(opts); } finally { await soltarTrava(); }
+  } finally { _tickRodando = false; }
+}
+
+async function iaRepescagemTickInterno(opts: { force?: boolean; dry?: boolean; limit?: number; drawDate?: string } = {}): Promise<any> {
   const hoje = opts.drawDate || hojeBR();
   const on = (await getSetting('ia_repescagem_on', 'on')) === 'on';
   if (!on && !opts.force) return { ran: false, reason: 'off' };
@@ -215,11 +241,20 @@ export async function iaRepescagemTick(opts: { force?: boolean; dry?: boolean; l
       det.tipo = ab.tipo; det.texto = ab.texto;
       if (opts.dry) { detalhes.push(det); continue; }
 
+      // RESERVA ANTES DE ENVIAR (dez/2026): o registro so era gravado DEPOIS do envio, e
+      // duas rodadas simultaneas (tick a cada minuto enquanto a anterior ainda enviava, ou
+      // duas instancias no deploy) mandavam a mesma mensagem 2-3x para o mesmo cliente.
+      // Agora quem grava a reserva primeiro envia; a outra rodada pula.
+      const reserva: any = await db.execute(sql`INSERT INTO ia_repescagem_contatos (assignment_id, customer_id, telefone, conversation_id, draw_date, tipo, texto, enviado_ok, erro)
+        SELECT ${a.assignmentId}, ${a.customerId}, ${a.telefone}, ${conv.id}, ${hoje}, ${ab.tipo}, ${ab.texto}, NULL, 'reservado'
+        WHERE NOT EXISTS (SELECT 1 FROM ia_repescagem_contatos x WHERE x.customer_id = ${a.customerId} AND x.draw_date = ${hoje})
+        RETURNING id`);
+      const reservaId = reserva.rows?.[0]?.id;
+      if (!reservaId) { det.pulo = 'ja contatado nesta data (outra rodada)'; pulados++; detalhes.push(det); continue; }
       let r: any = null;
       try { r = await sendUmblerTalkText(a.telefone, ab.texto, canal); } catch (e: any) { r = { success: false, error: e?.message || String(e) }; }
       const ok = !!(r && r.success);
-      await db.execute(sql`INSERT INTO ia_repescagem_contatos (assignment_id, customer_id, telefone, conversation_id, draw_date, tipo, texto, enviado_ok, erro)
-        VALUES (${a.assignmentId}, ${a.customerId}, ${a.telefone}, ${conv.id}, ${hoje}, ${ab.tipo}, ${ab.texto}, ${ok}, ${ok ? null : String(r?.error || 'falha')})`);
+      await db.execute(sql`UPDATE ia_repescagem_contatos SET enviado_ok = ${ok}, erro = ${ok ? null : String(r?.error || 'falha')} WHERE id = ${reservaId}`);
       if (!ok) { falhas++; det.erro = r?.error; detalhes.push(det); continue; }
 
       // Mensagem na conversa como se fosse a IA (sender agent:%) -> quando o cliente responder,
