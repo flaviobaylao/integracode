@@ -5,6 +5,7 @@
 import { useMemo, useState, Fragment } from "react";
 import { useQuery } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 const brl = (n: any) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(n) || 0);
 const intBR = (n: number) => new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 }).format(Math.round(n));
@@ -79,6 +80,7 @@ export default function DailyHistory() {
   }, [weeks]);
 
   // seller -> iso -> valor  (do mes selecionado)
+  const { inativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora do picklist
   const { sellers, valMap, dayTot, mesTot } = useMemo(() => {
     const valMap = new Map<string, Map<string, number>>();
     const dayTot = new Map<string, number>();
@@ -226,7 +228,7 @@ export default function DailyHistory() {
                 <label className="text-sm text-gray-600 flex items-center gap-2">Vendedor:
                   <select className="border rounded px-2 py-1 text-sm" value={chartSel} onChange={(e) => setChartSeller(e.target.value)}>
                     <option value="__all__">Todos</option>
-                    {sellers.map((sName) => (<option key={sName} value={sName}>{sName}</option>))}
+                    {sellers.filter((sName) => !inativo(sName)).map((sName) => (<option key={sName} value={sName}>{sName}</option>))}
                   </select>
                 </label>
               </div>
