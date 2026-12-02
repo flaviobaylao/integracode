@@ -660,8 +660,11 @@ function HotsiteContent() {
         cartItems={cart}
         total={calculateTotal()}
         onSubmit={handleCheckout}
-        onBack={() => setView('catalog')}
+        onBack={() => { setError(null); setView('catalog'); }}
         isProcessing={isProcessing}
+        // O erro do pedido tem de aparecer NO CHECKOUT (o banner da vitrine nunca
+        // foi visto por quem esta nesta tela — ver nota em CheckoutForm).
+        erro={error}
         code={referralCode}
         onCodeChange={setReferralCode}
         onContato={informarContato}
