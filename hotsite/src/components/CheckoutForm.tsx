@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HonestLogo } from './HonestLogo';
 import { useCustomerType } from '../contexts/CustomerTypeContext';
 import { api } from '../utils/api';
@@ -27,12 +27,17 @@ interface CheckoutFormProps {
   onContato?: (c: { nome?: string; telefone?: string; email?: string }) => void;
   onBack: () => void;
   isProcessing: boolean;
+  // ❗ Erro do servidor (PIX fora do ar, trava de pack, area de entrega...). Ate
+  // 02/dez/2026 ele so era pintado na VITRINE — quem estava no checkout clicava
+  // em "Confirmar pedido", a chamada falhava e a tela nao dizia NADA. O cliente
+  // so via o botao voltar do "Processando...". Agora aparece aqui, do lado do botao.
+  erro?: string | null;
   // VIGIA CUPOM: o codigo mora no App (vai junto no pedido); aqui so entra a UI.
   code: string;
   onCodeChange: (value: string) => void;
 }
 
-export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isProcessing, code, onCodeChange, onContato }: CheckoutFormProps) {
+export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isProcessing, erro, code, onCodeChange, onContato }: CheckoutFormProps) {
   const { category } = useCustomerType();
   
   // Determinar tipo de cliente baseado na categoria selecionada
@@ -506,6 +511,15 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
+
+  // Erro novo do servidor: traz a mensagem para a vista. Em celular o botao fica
+  // no fim de um formulario longo — sem o scroll, o aviso nasce fora da tela.
+  const refErro = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (erro && refErro.current) {
+      refErro.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [erro]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1057,6 +1071,35 @@ export default function CheckoutForm({ cartItems, total, onSubmit, onBack, isPro
                   )}
                 </div>
               </div>
+
+              {/* ❗ O QUE DEU ERRADO, ONDE O CLIENTE ESTA OLHANDO.
+                  Sem isto, falha no PIX/cartao = botao volta ao normal e nada explica. */}
+              {erro && (
+                <div
+                  ref={refErro}
+                  className="bg-red-50 border border-red-300 text-red-800 rounded-2xl px-4 py-3 flex items-start gap-2"
+                  role="alert"
+                  data-testid="erro-checkout"
+                >
+                  <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="text-sm">
+                    <p className="font-semibold">Não foi possível concluir o pedido</p>
+                    <p>{erro}</p>
+                    <p className="mt-1">
+                      Se continuar, fale com a gente no{' '}
+                      <a
+                        className="font-semibold underline"
+                        href={`https://wa.me/${WHATSAPP_HONEST}?text=${encodeURIComponent('Oi! Tentei fechar meu pedido no site e deu erro: ' + erro)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        WhatsApp
+                      </a>{' '}
+                      — a gente fecha o pedido com você.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="submit"
