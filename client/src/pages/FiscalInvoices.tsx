@@ -22,6 +22,7 @@ import {
   Loader2, ChevronLeft, ChevronsUpDown, Check, Printer, RotateCcw, Download, Calendar
 } from 'lucide-react';
 import { generateDanfePdf } from '@/lib/danfe-generator';
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 // ── CSC da NFC-e por certificado ────────────────────────────────────────────
 // O CSC e o segredo que assina o QR Code da NFC-e (modelo 65). Sem ele a venda
@@ -407,6 +408,7 @@ const SEM_VENDEDOR = '__sem__';
 const nomeVendedor = (inv: any) => String(inv?.sellerName || '').trim();
 
 export default function FiscalInvoices() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const [activeTab, setActiveTab] = useState('invoices');
   const [statusFilter, setStatusFilter] = useState('all');
   // Filtro por status de pagamento do titulo (derivado de cobranca; aplicado no cliente).
@@ -1222,7 +1224,7 @@ export default function FiscalInvoices() {
                     <CommandList>
                       <CommandEmpty>Nenhum vendedor encontrado.</CommandEmpty>
                       <CommandGroup>
-                        {vendedorOptions.map(v => (
+                        {vendedorOptions.filter(v => !vendInativo(v)).map(v => (
                           <CommandItem
                             key={v}
                             value={rotuloVendedor(v)}

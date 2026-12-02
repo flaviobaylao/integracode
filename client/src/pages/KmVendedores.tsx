@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Route as RouteIcon, Search, DollarSign, Download, Info } from "lucide-react";
 import { exportToExcel } from "@/lib/tableTools";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 type Region = "GO" | "DF" | "PSN";
 type SellerRow = {
@@ -100,6 +101,7 @@ const ROLE_LABEL: Record<string, string> = { vendedor: "Vendedor", telemarketing
 const REGION_LABEL: Record<Region, string> = { GO: "GO", DF: "DF", PSN: "PSN" };
 
 export default function KmVendedores() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const { role } = usePermissions();
   const isAdmin = role === "admin";
   const { toast } = useToast();
@@ -642,7 +644,7 @@ export default function KmVendedores() {
                 <select value={mesTrechos} onChange={(e) => setMesTrechos(e.target.value)} className="rounded-md border bg-background px-2 py-1.5 text-sm font-semibold" title="Mês do relatório">
                   {months.slice().reverse().map((mo) => <option key={mo} value={mo}>{fmtMes(mo)}</option>)}
                 </select>
-                <MultiFiltro label="Todos os vendedores" options={sellers.map((sl) => [sl.sellerId, sl.sellerName] as [string, string])} value={trechoSeller} onChange={(v) => { setTrechoSeller(v); setTrechoDia([]); }} />
+                <MultiFiltro label="Todos os vendedores" options={sellers.filter((sl) => !vendInativo(sl.sellerId) && !vendInativo(sl.sellerName)).map((sl) => [sl.sellerId, sl.sellerName] as [string, string])} value={trechoSeller} onChange={(v) => { setTrechoSeller(v); setTrechoDia([]); }} />
                 <MultiFiltro label="Todas as datas" options={diasTrechos.map((d) => [d, fmtDiaCurto(d)] as [string, string])} value={trechoDia} onChange={setTrechoDia} width="w-40" />
                 <div className="relative">
                   <Search className="w-4 h-4 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />

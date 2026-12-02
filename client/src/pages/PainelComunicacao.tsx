@@ -24,6 +24,7 @@ import {
   Loader2, RefreshCw, Search, Send, AlertTriangle, CheckCircle2, MessageSquare,
   Clock, X, Users, CircleDollarSign, Pencil, ArrowUpDown,
 } from 'lucide-react';
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 // -----------------------------------------------------------------------------
 // CORES DO PERFIL
@@ -109,6 +110,7 @@ function permitido(t: Tipo, c: Cliente): string | null {
 }
 
 export default function PainelComunicacao() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const [vendedor, setVendedor] = useState('');
   const [tipoCliente, setTipoCliente] = useState('');
   const [atendimento, setAtendimento] = useState('');
@@ -310,7 +312,7 @@ export default function PainelComunicacao() {
         </div>
         <select value={vendedor} onChange={(e) => setVendedor(e.target.value)} className={campo}>
           <option value="">Todos os vendedores</option>
-          {(data?.opcoes.vendedores || []).map((v) => <option key={v.id} value={v.id}>{v.nome} ({v.clientes})</option>)}
+          {(data?.opcoes.vendedores || []).filter((v) => !vendInativo(v.id) && !vendInativo(v.nome)).map((v) => <option key={v.id} value={v.id}>{v.nome} ({v.clientes})</option>)}
         </select>
         <select value={tipoCliente} onChange={(e) => setTipoCliente(e.target.value)} className={campo}>
           <option value="">Revenda e consumo</option>

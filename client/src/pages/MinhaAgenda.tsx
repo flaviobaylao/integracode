@@ -24,6 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { ChevronLeft, ChevronRight, Plus, Search, MapPin, Check, Copy, Pencil, Trash2, X, Mic, Square, Loader2, Paperclip, Download, Lock } from "lucide-react";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 type Ev = {
   id: string; title: string; description: string; start: string; end: string | null;
@@ -63,6 +64,7 @@ const fmtDia = (d: Date) => d.toLocaleDateString("pt-BR", { weekday: "long", day
 const cap = (s: string) => s.replace(/^\w/, (c) => c.toUpperCase());
 
 export default function MinhaAgenda() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const calRef = useRef<FullCalendar>(null);
   const { toast } = useToast();
   const [title, setTitle] = useState("");
@@ -420,7 +422,7 @@ export default function MinhaAgenda() {
                     <button className="text-blue-600 hover:underline" onClick={() => setVendSel([])} data-testid="agenda-vend-todos">Marcar todos</button>
                     <button className="text-blue-600 hover:underline" onClick={() => setVendSel([NENHUM])} data-testid="agenda-vend-nenhum">Desmarcar todos</button>
                   </div>
-                  {vendedores.map((v) => {
+                  {vendedores.filter((v) => !vendInativo(v.id) && !vendInativo(v.nome)).map((v) => {
                     const on = vendSel.length === 0 || vendSel.includes(v.id);
                     const n = clientes.filter((c) => c.sellerId === v.id).length;
                     return (

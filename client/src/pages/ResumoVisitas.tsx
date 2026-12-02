@@ -5,6 +5,7 @@ import BackToDashboardButton from "@/components/BackToDashboardButton";
 import { sortSellerNamesByType } from "@/lib/sellerOrder";
 import { MultiSelect, multiMatch } from "@/lib/tableTools";
 import RepescagemRulesInfo from "@/components/RepescagemRulesInfo";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 // Resumo de Visitas e Atendimentos — paridade com o 1.0 (calendário por cliente).
 // Fonte: GET /api/visit-summary?startDate&endDate
@@ -132,6 +133,7 @@ function parseWeekdays(w: string): string {
 }
 
 export default function ResumoVisitas() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const t0 = todayISO();
   const [startDate, setStartDate] = useState(addDays(t0, -30));
   const [endDate, setEndDate] = useState(addDays(t0, 30));
@@ -376,7 +378,7 @@ export default function ResumoVisitas() {
         <input className="border rounded px-2 py-1 text-sm" placeholder="Nome ou cidade..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 220 }} />
         <input type="date" className="border rounded px-2 py-1 text-sm" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
         <input type="date" className="border rounded px-2 py-1 text-sm" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-        <MultiSelect label="Vendedor" options={sellers} selected={sellerMulti} onChange={setSellerMulti} testId="filter-seller-resumo-visitas" />
+        <MultiSelect label="Vendedor" options={sellers.filter((s) => !vendInativo(s))} selected={sellerMulti} onChange={setSellerMulti} testId="filter-seller-resumo-visitas" />
         <MultiSelect label="Cidade" options={cities} selected={cityMulti} onChange={setCityMulti} testId="filter-city-resumo-visitas" />
         <MultiSelect label="Tipo" options={tipos} selected={tipoMulti} onChange={setTipoMulti} testId="filter-tipo-resumo-visitas" />
         <MultiSelect label="Freq." options={freqs} selected={freqMulti} onChange={setFreqMulti} testId="filter-freq-resumo-visitas" />

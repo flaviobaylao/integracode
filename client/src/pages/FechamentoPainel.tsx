@@ -12,6 +12,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import BackToDashboardButton from "@/components/BackToDashboardButton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { BarChart3, Ban, CheckCircle2, ClipboardList, FileDown, Copy, Check, Info } from "lucide-react";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 const MOTIVO_LABEL: Record<string, string> = {
   sem_tempo: "Não deu tempo / rota grande",
@@ -73,7 +74,8 @@ export default function FechamentoPainel({ embedded = false }: { embedded?: bool
     return okBusca && okMotivo && okVendedor;
   });
   const motivosPresentes = Array.from(new Set(clientesAll.map((c) => c.motivo || ""))).filter(Boolean);
-  const vendedoresPresentes = Array.from(new Set(clientesAll.map((c) => c.vendedor || ""))).filter(Boolean).sort((a, b) => String(a).localeCompare(String(b), "pt-BR"));
+  const { inativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora do picklist
+  const vendedoresPresentes = Array.from(new Set(clientesAll.map((c) => c.vendedor || ""))).filter(Boolean).filter((vd) => !inativo(vd)).sort((a, b) => String(a).localeCompare(String(b), "pt-BR"));
   // Data curta dd/mm p/ o historico de justificativas no card.
   const fmtData = (iso: string) => { const p = String(iso || "").split("-"); return p.length === 3 ? `${p[2]}/${p[1]}` : String(iso || ""); };
   const porVendedor = (data?.porVendedor || []) as any[];
@@ -214,7 +216,7 @@ export default function FechamentoPainel({ embedded = false }: { embedded?: bool
         <div className="flex items-center gap-2 flex-wrap">
           <select className="border rounded-lg px-3 py-2 text-sm font-semibold max-w-[220px]" value={sellerId} onChange={(e) => setSellerId(e.target.value)} title="Filtrar por vendedor">
             <option value="__all__">Todos os vendedores</option>
-            {vendedores.map((v) => (<option key={v.sellerId} value={v.sellerId}>{v.vendedor}</option>))}
+            {vendedores.filter((v) => !inativo(v.sellerId) && !inativo(v.vendedor)).map((v) => (<option key={v.sellerId} value={v.sellerId}>{v.vendedor}</option>))}
           </select>
           <select className="border rounded-lg px-3 py-2 text-sm font-semibold" value={mes} onChange={(e) => setMes(e.target.value)}>
             {monthOptions().map((m) => (<option key={m} value={m}>{mesLabel(m)}</option>))}

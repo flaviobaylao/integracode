@@ -36,6 +36,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { CalendarDays, Info, RefreshCw, Users } from "lucide-react";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 type Semana = { n: number; ini: string; fim: string; rotulo: string; ultima: boolean; atual: boolean };
 /** Por tipo (semanal, quinzenal, mensal, repescagem, leads). */
@@ -93,6 +94,7 @@ const labelMes = (m: string) => {
 const dataBR = (s: string) => (s ? s.slice(8, 10) + "/" + s.slice(5, 7) : "");
 
 export default function AgendaRota() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const mesHoje = useMemo(() => new Date().toISOString().slice(0, 7), []);
   const [mes, setMes] = useState(mesHoje);
   const [vendedorSel, setVendedorSel] = useState("");
@@ -297,7 +299,7 @@ export default function AgendaRota() {
                 data-testid="select-vendedor-agenda-rota"
               >
                 <option value="">Todos os vendedores</option>
-                {vendedores.map((v) => (
+                {vendedores.filter((v) => !vendInativo(v.id) && !vendInativo(v.nome)).map((v) => (
                   <option key={v.id} value={v.id}>{v.nome} ({NUM(v.ativos) || 0} ativos)</option>
                 ))}
               </select>

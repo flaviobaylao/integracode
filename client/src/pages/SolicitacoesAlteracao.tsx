@@ -32,6 +32,7 @@ import { AnexosPicker, prepararAnexos, arquivosDoColar, type AnexoNovo } from "@
 import CampanhaInboxPanel from "@/components/CampanhaInboxPanel";
 import { semanaDoMesDaData, ROTULO_SEMANA, normalizarSemana } from "@shared/visitSchedule";
 import { Inbox, CheckCircle2, XCircle, Loader2, User as UserIcon, Clock, Copy, Check, Reply, CheckSquare, Square, Trash2, MessageCircle, ShoppingCart, CalendarClock, Target, DollarSign, CalendarPlus, ChevronDown, Undo2, Ban } from "lucide-react";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 const TYPE_LABEL: Record<string, string> = {
   periodicidade: "Periodicidade", dia_rota: "Dia de Rota", area_vendas: "Área de vendas",
@@ -1357,6 +1358,7 @@ function CarteiraSugestaoCard({ s }: { s: any }) {
 }
 
 export default function SolicitacoesAlteracao() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const [acaoCliente, setAcaoCliente] = useState<{ id: string; name: string } | null>(null);
@@ -1432,7 +1434,7 @@ export default function SolicitacoesAlteracao() {
   const vendedoresSet = new Set<string>();
   for (const r of [...pending, ...resolved]) { if (r.requestedByName) vendedoresSet.add(r.requestedByName); }
   for (const s of sugestoes) { if (s.from_name) vendedoresSet.add(s.from_name); if (s.to_name) vendedoresSet.add(s.to_name); }
-  const vendedores = Array.from(vendedoresSet).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const vendedores = Array.from(vendedoresSet).filter((v) => !vendInativo(v)).sort((a, b) => a.localeCompare(b, "pt-BR"));
 
   // Dia (AAAA-MM-DD) no fuso de Brasília — mesma data que aparece no card.
   const diaBRT = (iso: any) => {

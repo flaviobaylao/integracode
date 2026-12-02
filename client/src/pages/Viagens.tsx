@@ -17,6 +17,7 @@ import { Plus, Paperclip, Trash2, ArrowLeft, FileText } from "lucide-react";
 import { CIDADES_GO_DF_COORDS as CIDADES_GO_DF } from "@/lib/cidadesGoDfCoords";
 import { PIX_TIPOS, PIX_REGRA } from "@/lib/pix";
 import { useFavoritosPagamento, CampoComSugestao, type FavoritoPagamento } from "@/lib/favoritosPagamento";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 type Viagem = {
   id: string; numero: number; codigo: string; vendedorId: string; vendedorNome: string; cidade: string; uf: string;
@@ -135,6 +136,7 @@ export default function Viagens() {
 
 // ------------------------------- Etapa 1 -------------------------------------
 function NovaViagem({ cfg, onCancel, onOk, erro }: { cfg: Cfg; onCancel: () => void; onOk: (id: string) => void; erro: (e: any) => void }) {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const [vendedorId, setVendedorId] = useState(cfg.me.id);
   const [cidade, setCidade] = useState("");
   const hoje = new Date().toISOString().slice(0, 10);
@@ -220,7 +222,7 @@ function NovaViagem({ cfg, onCancel, onOk, erro }: { cfg: Cfg; onCancel: () => v
               {cfg.admin ? (
                 <select className="rounded-md border bg-background px-2 py-2 text-sm" value={vendedorId} onChange={(e) => { setVendedorId(e.target.value); setFavNome(nomeVend(e.target.value)); if (e.target.value !== cfg.me.id) setFavDoc(""); }}>
                   <option value={cfg.me.id}>{cfg.me.nome} (eu)</option>
-                  {cfg.vendedores.filter((v) => v.id !== cfg.me.id).map((v) => <option key={v.id} value={v.id}>{v.nome}</option>)}
+                  {cfg.vendedores.filter((v) => v.id !== cfg.me.id && !vendInativo(v.id)).map((v) => <option key={v.id} value={v.id}>{v.nome}</option>)}
                 </select>
               ) : <Input value={cfg.me.nome} disabled />}
             </label>

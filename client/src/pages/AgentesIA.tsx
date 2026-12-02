@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import ChatAISettings from "@/pages/ChatAISettings";
 import { useToast } from "@/hooks/use-toast";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 type Agente = {
   id: string;
@@ -556,6 +557,7 @@ function recipientLabel(a: any, users: any[]) {
 }
 
 function NotificacoesManager() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const [list, setList] = useState<any[]>([]);
   const [meta, setMeta] = useState<any>({ mode: "off", testNumber: "", triggers: [], placeholders: [], users: [] });
   const [loading, setLoading] = useState(true);
@@ -707,7 +709,7 @@ function NotificacoesManager() {
                 {edit.toUser && (
                   <select className="border rounded px-2 py-1 text-sm bg-background max-w-[220px]" value={edit.recipient_user_id || ""} onChange={(e) => setEdit((x: any) => ({ ...x, recipient_user_id: e.target.value }))}>
                     <option value="">— escolha —</option>
-                    {(meta.users || []).map((u: any) => (<option key={u.id} value={u.id}>{u.name}{u.phone ? "" : " (sem telefone)"}</option>))}
+                    {(meta.users || []).filter((u: any) => !vendInativo(u.id)).map((u: any) => (<option key={u.id} value={u.id}>{u.name}{u.phone ? "" : " (sem telefone)"}</option>))}
                   </select>
                 )}
               </div>

@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { ClipboardCheck, Lock, BarChart3, Flag, History, Search } from "lucide-react";
 import { getBrazilDateISO } from "@/lib/brazilTimezone";
+import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
 
 type Cfg = {
   travaObrigatoria: boolean;
@@ -234,6 +235,7 @@ function fmtDataBR(iso: string): string {
 }
 
 function HistoricoTab() {
+  const { inativo: vendInativo } = useVendedoresStatus(); // dez/2026: vendedor inativo fora dos picklists
   const [sellerId, setSellerId] = useState<string>("__all__");
   const [busca, setBusca] = useState<string>("");
   const [buscaAtiva, setBuscaAtiva] = useState<string>("");
@@ -293,7 +295,7 @@ function HistoricoTab() {
               <label className="block text-[11px] uppercase tracking-wide text-muted-foreground font-semibold mb-1">Vendedor</label>
               <select value={sellerId} onChange={(e) => setSellerId(e.target.value)} className="w-full rounded-lg border bg-background px-3 py-2 text-sm">
                 <option value="__all__">Todos os vendedores</option>
-                {vendedores.map((v: any) => (<option key={v.sellerId} value={v.sellerId}>{v.vendedor}</option>))}
+                {vendedores.filter((v: any) => !vendInativo(v.sellerId) && !vendInativo(v.vendedor)).map((v: any) => (<option key={v.sellerId} value={v.sellerId}>{v.vendedor}</option>))}
               </select>
             </div>
             <div className="flex-1">
