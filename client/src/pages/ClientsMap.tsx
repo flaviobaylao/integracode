@@ -333,7 +333,7 @@ function createCustomIcon(color: string, virtual = false) {
 type PropsPonto = {
   customer: any;
   podeEditar: boolean;
-  /** Dia de rota e periodicidade do CLIENTE: liberados para todos os usuários (02/12/2026). */
+  /** Dia de rota, periodicidade, telefone e tipo do CLIENTE: liberados para todos os usuários (02/12/2026). */
   podeEditarVisita: boolean;
   copiado: boolean;
   salvandoDia: boolean;
@@ -504,7 +504,7 @@ const PontoDoMapa = memo(function PontoDoMapa({ customer, podeEditar, podeEditar
                 📆 Próxima visita: {dataBR(customer.nextVisitDate) || 'sem visita agendada'}
               </p>
             ))}
-            {!ehLead && !ehPonto && podeEditar ? (
+            {!ehLead && !ehPonto && (podeEditar || podeEditarVisita) ? (
               <p className="flex items-center gap-2">
                 📞
                 <input
@@ -539,7 +539,7 @@ const PontoDoMapa = memo(function PontoDoMapa({ customer, podeEditar, podeEditar
             ) : (
               <p className="font-medium">👤 Vendedor: {vendedorPonto}</p>
             )}
-            {!ehLead && !ehPonto && podeEditar ? (
+            {!ehLead && !ehPonto && (podeEditar || podeEditarVisita) ? (
               <>
                 <p className="font-medium flex items-center gap-2">
                   🔁 Periodicidade:
@@ -572,21 +572,7 @@ const PontoDoMapa = memo(function PontoDoMapa({ customer, podeEditar, podeEditar
               </>
             ) : (
               <>
-                {!ehLead && !ehPonto && podeEditarVisita ? (
-                  <p className="font-medium flex items-center gap-2">
-                    🔁 Periodicidade:
-                    <select
-                      value={String(customer.visitPeriodicity || '').toLowerCase()}
-                      disabled={salvandoVendedor}
-                      onChange={(e) => e.target.value && aoSalvarCliente(customer, { visitPeriodicity: e.target.value })}
-                      className="border rounded px-1 py-0.5 text-sm bg-white dark:bg-gray-800"
-                      data-testid={`select-customer-periodicity-${customer.id}`}
-                    >
-                      <option value="">Sem periodicidade</option>
-                      {PERIODICIDADE_OPTIONS.map((pp) => <option key={pp} value={pp.toLowerCase()}>{pp}</option>)}
-                    </select>
-                  </p>
-                ) : customer.visitPeriodicity && (
+                {customer.visitPeriodicity && (
                   <p className="font-medium">
                     🔁 Periodicidade: {String(customer.visitPeriodicity).charAt(0).toUpperCase() + String(customer.visitPeriodicity).slice(1)}
                   </p>
@@ -648,9 +634,10 @@ export default function ClientsMap() {
   // administrativo, vendedor e telemarketing apenas VISUALIZAM. Vale para tudo no card:
   // editar cliente, dia de rota, data do lead, telefone, vendedor, periodicidade e tipo.
   const canEditCustomer = user?.role === 'admin';
-  // 🔓 EXCEÇÃO (02/12/2026, Flavio): DIA DE ROTA e PERIODICIDADE do cliente podem ser
-  // alterados pelo card por TODOS os usuários que acessam o mapa (mesma regra do cadastro).
-  // O resto do card (telefone, vendedor, tipo, próxima visita, editar cliente) segue só do admin.
+  // 🔓 EXCEÇÃO (02/12/2026, Flavio): no card do cliente, DIA DE ROTA, PERIODICIDADE, TELEFONE
+  // e TIPO (virtual/presencial) podem ser alterados por TODOS os usuários que acessam o mapa.
+  // Seguem só do admin: VENDEDOR e DATA DA PRÓXIMA VISITA (e o botão Editar Cliente, cujo
+  // formulário também troca o vendedor). Lead continua só do admin.
   const canEditVisita = !!user;
 
   // Uma consulta por situação: só busca a situação marcada (vazio = todas).
