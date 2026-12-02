@@ -2832,10 +2832,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // 🔒 Dias/Periodicidade de visita: só estes admins podem ALTERAR um valor já preenchido.
-  // Inclusão (campo vazio) é liberada a todos. Remove do req.body qualquer ALTERAÇÃO não autorizada.
+  // 🔓 Dias/Periodicidade de visita (02/12/2026, Flávio): dia de rota, periodicidade e
+  // semana do mês passaram a ser editáveis por TODOS os usuários no cadastro do cliente.
+  // A trava abaixo (antes só Cinthia e Flávio podiam alterar um valor já preenchido)
+  // fica desligada por VISIT_FIELDS_LIVRES; toda alteração continua no histórico do
+  // cliente (customer_change_history), com quem alterou e quando.
+  const VISIT_FIELDS_LIVRES = true;
   const VISIT_ALTER_ADMINS = ['cinthiamarque90@gmail.com', 'flavio@bebahonest.com.br', 'flaviobaylao@gmail.com'];
   function guardVisitFieldsAlteration(req: any, existingCustomer: any) {
+    if (VISIT_FIELDS_LIVRES) return; // liberado para todos os usuários
     const email = (req.currentUser?.email || '').toLowerCase().trim();
     if (VISIT_ALTER_ADMINS.includes(email)) return; // admin permitido: pode alterar
     // weekdays
