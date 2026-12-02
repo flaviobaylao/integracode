@@ -1,6 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { BookUser, Loader2, Trophy, UserCheck, UserMinus } from "lucide-react";
+import { BookUser, Loader2, MessageSquareText, Trophy, UserCheck, UserMinus } from "lucide-react";
 
 /**
  * DOSSIÊ DO CLIENTE (nov/2026) — aberto pelo botão "Dossiê do Cliente" da caixa
@@ -8,7 +13,17 @@ import { BookUser, Loader2, Trophy, UserCheck, UserMinus } from "lucide-react";
  * Mostra a data de conquista, os dois últimos vendedores (o anterior com a data
  * final e o atual) e um relato curto do cliente dentro do Integra.
  * Dados: GET /api/clientes/:id/dossie (somente leitura).
+ * OBSERVAÇÕES (dez/2026): campo livre para informações pontuais do cliente. Qualquer
+ * usuário escreve; cada uma mostra data, hora e quem fez. Não se edita nem se apaga.
+ * GET/POST /api/clientes/:id/observacoes.
  */
+
+type Observacao = { id: string; texto: string; autor: string; data: string };
+const dataHora = (v: string) => {
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return v;
+  return d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
 
 type Dossie = {
   cliente: { id: string; nome: string; razao: string; documento: string; cidade: string; ativo: boolean };
@@ -47,6 +62,25 @@ export default function ClienteDossieModal({
   });
 
   const nome = data?.cliente?.nome || customerName || "Cliente";
+
+  // ── Observações ──────────────────────────────────────────────────────────
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [novaObs, setNovaObs] = useState("");
+  const { data: observacoes = [], isLoading: carregandoObs } = useQuery<Observacao[]>({
+    queryKey: ["/api/clientes", customerId, "observacoes"],
+    enabled: open && !!customerId,
+    staleTime: 15 * 1000,
+  });
+  const salvarObs = useMutation({
+    mutationFn: async (texto: string) => apiRequest("POST", `/api/clientes/${customerId}/observacoes`, { texto }),
+    onSuccess: () => {
+      setNovaObs("");
+      qc.invalidateQueries({ queryKey: ["/api/clientes", customerId, "observacoes"] });
+      toast({ title: "Observação registrada" });
+    },
+    onError: (e: any) => toast({ variant: "destructive", title: "Não foi possível salvar", description: String(e?.message || "").replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1") }),
+  });
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -159,6 +193,48 @@ export default function ClienteDossieModal({
                   </div>
                 )}
               </details>
+            )}
+          </div>
+        )}
+
+        {/* Observações do cliente — qualquer usuário registra; fica data, hora e autor */}
+        {customerId && (
+          <div className="rounded-lg border p-3 space-y-2" data-testid="dossie-observacoes">
+            <p className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+              <MessageSquareText className="h-3.5 w-3.5" /> Observações
+            </p>
+            <Textarea
+              value={novaObs}
+              onChange={(e) => setNovaObs(e.target.value)}
+              placeholder="Escreva uma informação pontual sobre o cliente…"
+              rows={3}
+              maxLength={4000}
+              data-testid="dossie-obs-texto"
+            />
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                onClick={() => salvarObs.mutate(novaObs.trim())}
+                disabled={salvarObs.isPending || novaObs.trim().length < 2}
+                data-testid="dossie-obs-salvar"
+              >
+                {salvarObs.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                Salvar observação
+              </Button>
+            </div>
+            {carregandoObs ? (
+              <p className="text-xs text-muted-foreground">Carregando observações…</p>
+            ) : observacoes.length === 0 ? (
+              <p className="text-xs text-muted-foreground">Nenhuma observação registrada.</p>
+            ) : (
+              <ul className="space-y-2" data-testid="dossie-obs-lista">
+                {observacoes.map((o) => (
+                  <li key={o.id} className="border-l-2 border-teal-400 pl-2">
+                    <p className="text-[11px] text-muted-foreground">{dataHora(o.data)} · {o.autor}</p>
+                    <p className="text-sm whitespace-pre-wrap break-words">{o.texto}</p>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
         )}
