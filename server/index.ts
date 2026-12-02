@@ -4856,6 +4856,7 @@ function up(){var f=document.getElementById('file').files[0];if(!f){show('Seleci
   // ── INSTAGRAM CONECTADO (OAuth "Instagram API com login do Instagram") + PUBLICADOR ──
   try { const { registerMktIgAuth } = await import('./mkt-ig-auth'); registerMktIgAuth(app, authenticateUser, requireRole); } catch (e: any) { console.warn('[MKT-IG] rotas:', e?.message); }
   // Marketing do Dia (modo simples, nov/2026): tela unica + mensagem das 08:00. Padroes aplicados 1x no boot.
+  try { const g = await import('./ia-gestor'); g.registerIaGestor(app, authenticateUser, requireRole); setTimeout(() => { g.aplicarPadroes().catch((e: any) => console.warn('[IA-GESTOR] padroes:', e?.message)); }, 15000); } catch (e: any) { console.warn('[IA-GESTOR] rotas:', e?.message); }
   try { const d = await import('./mkt-dia'); d.registerMktDia(app, authenticateUser, requireRole); setTimeout(() => { d.aplicarPadroes('boot').catch((e: any) => console.warn('[MKT-DIA] padroes:', e?.message)); }, 20000); } catch (e: any) { console.warn('[MKT-DIA] rotas:', e?.message); }
   app.get("/api/mkt/publicador", authenticateUser, requireRole(['admin']), async (_req: any, res: any) => {
     try { const { panorama } = await import('./mkt-publicador'); res.json(await panorama()); }

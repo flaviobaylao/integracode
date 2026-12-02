@@ -1,0 +1,375 @@
+// ============================================================================
+// GESTOR DE ATENDIMENTO (dez/2026)
+// ----------------------------------------------------------------------------
+// Pedido do Flavio (02/12/2026): o atendimento passa a ser feito pelo robo no
+// WhatsApp 1841; o robo precisa conhecer TODAS as campanhas e ser supervisionado
+// por um agente gestor que acompanha todos os atendimentos e melhora a instrucao
+// do atendente.
+//
+// Como funciona
+//   1) Duas camadas de instrucao entram no prompt dos agentes de atendimento
+//      (whatsapp, instagram, vendas, sdr — lista em ia_gestor_agentes):
+//        • ia_campanhas      → "CAMPANHAS ATIVAS": fatos das campanhas (kits, cupom,
+//                              taxa, area). Mantido por pessoa (tela /gestor-ia).
+//        • ia_gestor_bloco   → "AJUSTES DO GESTOR": regras de conduta que o gestor
+//                              escreve a partir do que viu nas conversas.
+//      O prompt-base do atendente (agentes_config) NAO e tocado pelo gestor: o que
+//      ele muda fica isolado, versionado e reversivel com um comando.
+//   2) O gestor (agente 'ia_gestor', Sonnet) roda 3x ao dia (11:45, 16:45, 21:45):
+//      le todas as conversas em que a IA falou desde a ultima revisao, da nota,
+//      aponta erros por conversa e devolve o bloco de ajustes revisado.
+//   3) Travas: o bloco novo nao pode trazer valor em R$ nem % que nao exista nas
+//      campanhas/base/bloco atual (gestor nao cria preco nem desconto), tem teto de
+//      tamanho, e cada troca vira versao. Modo 'auto' aplica; 'propor' so registra.
+//   4) Relatorio no WhatsApp dos aprovadores (mesma lista do Marketing do Dia).
+//      "GESTOR DESFAZER" volta a versao anterior; "GESTOR STATUS" mostra a ultima.
+// ============================================================================
+import { db } from './db';
+import { sql } from 'drizzle-orm';
+
+const AGENTE_ID = 'ia_gestor';
+const MAX_BLOCO = 4000;
+const MAX_CONVERSAS = 40;
+
+export const CAMPANHAS_PADRAO = [
+  'Campanhas em vigor (dez/2026) — CONSUMIDOR FINAL (pessoa fisica). Use estes fatos; nao invente outros.',
+  '',
+  'ORIGEM DOS CONTATOS',
+  '- Anuncios no Facebook/Instagram com botao de WhatsApp, num raio de 10 km da Honest em Goiania: "Kit 8 Sabores por R$ 89 na 1a compra" (foto da entrega na sacola), "Geladeira cheia de suco bom / Kits de 900 ml com R$ 15 off na 1a compra" e foto de cafe da manha com os sucos.',
+  '- Quem chega por anuncio quase sempre e consumidor final. Confirme de leve ("e para voce/sua casa?") e siga direto para o pedido — sem triagem longa.',
+  '- Loja online com os mesmos kits, cupom e taxa: loja.bebahonest.com.br (ofereca se o cliente preferir montar e pagar sozinho).',
+  '',
+  'AREA E ENTREGA',
+  '- Entregamos SO em Goiania e Aparecida de Goiania. Fora disso, explique com gentileza que ainda nao atendemos a cidade.',
+  '- Taxa de entrega: R$ 10,00 por pedido de consumidor. O sistema soma sozinho ao registrar o pedido; SEMPRE avise a taxa ao passar o total.',
+  '- Entrega gelada na sacola termica Honest.',
+  '',
+  'PRECO E MINIMO (consumidor)',
+  '- Garrafa de 900 ml: R$ 12,00 (Acerola, Maracuja, Morango com Limao, Morango com Maracuja, Limonada, Uva) e R$ 16,00 (Frutas Vermelhas e Pink Lemonade). Para qualquer outro item use consultar_produto.',
+  '- Pedido minimo de consumidor: R$ 80,00 em produtos. A partir de R$ 200,00 vale a tabela de atacado do consumidor.',
+  '',
+  'KITS (so garrafas de 900 ml)',
+  '- Kit 8 Sabores: 1 garrafa de cada um dos 8 sabores = R$ 104,00. Na 1a compra, com o cupom BEMVINDO15, sai por R$ 89,00 + R$ 10,00 de entrega = R$ 99,00.',
+  '- Kit Semana: 7 garrafas (Maracuja, Uva, Acerola, Limonada, Morango com Limao, Morango com Maracuja e Frutas Vermelhas) = R$ 88,00 + R$ 10,00 de entrega. Fica abaixo de R$ 100,00, entao o BEMVINDO15 nao vale.',
+  '- Kit Familia: 12 garrafas, os 6 sabores classicos em dobro (Maracuja, Uva, Acerola, Limonada, Morango com Limao, Morango com Maracuja) = R$ 144,00; na 1a compra com BEMVINDO15 = R$ 129,00 + R$ 10,00 de entrega.',
+  '- O cliente pode trocar sabores dos kits; o preco segue a soma das garrafas.',
+  '- Ao registrar, lance as garrafas do kit como itens (ex.: 1 Acerola 900 ml, 1 Uva 900 ml...).',
+  '',
+  'CUPOM BEMVINDO15',
+  '- R$ 15,00 de desconto na PRIMEIRA compra do cliente, com pedido acima de R$ 100,00 em produtos. Um uso por cliente.',
+  '- Quem veio do anuncio ou pediu o desconto e e cliente novo: passe cupom="BEMVINDO15" no registrar_pedido. O sistema valida; se recusar (ja comprou antes, abaixo de R$ 100,00), avise com simpatia.',
+  '- Nao ofereca nenhum outro cupom ou desconto. Cupons de uso unico (brindes) NUNCA devem ser divulgados.',
+].join('\n');
+
+const PROMPT_GESTOR = [
+  'Voce e o GESTOR DE ATENDIMENTO da Honest (sucos naturais, Goiania). Voce supervisiona a assistente virtual que atende clientes no WhatsApp (numero oficial 1841) e no Instagram.',
+  'Sua funcao: ler as conversas, avaliar a qualidade do atendimento e MELHORAR a instrucao da assistente reescrevendo o bloco "AJUSTES DO GESTOR".',
+  '',
+  'O QUE AVALIAR EM CADA CONVERSA',
+  '- Respondeu o que o cliente perguntou? Foi cordial, curta e humana? Repetiu pergunta ja respondida?',
+  '- Conduziu para a venda (pedido registrado) quando havia interesse? Informou taxa de entrega, cupom BEMVINDO15 e kits corretamente, conforme as CAMPANHAS ATIVAS?',
+  '- Inventou preco, prazo, estoque ou promocao? Prometeu data de entrega? Transferiu para humano sem necessidade, ou deixou de transferir quando o cliente pediu uma pessoa?',
+  '- O cliente ficou sem resposta, desistiu ou reclamou?',
+  '',
+  'COMO ESCREVER O BLOCO DE AJUSTES',
+  '- Devolva o bloco COMPLETO revisado (nao so o que mudou): mantenha as regras atuais que continuam uteis, corrija as que falharam, acrescente as novas e remova as que nao fazem mais sentido.',
+  '- Regras curtas, no imperativo, uma por linha comecando com "- ". Concretas: "Ao receber so \'quero o kit\', pergunte o bairro e ja ofereca o Kit 8 Sabores" e melhor que "seja proativa".',
+  '- Nunca crie preco, desconto, cupom, prazo ou politica comercial: isso so vem das CAMPANHAS ATIVAS e da base. Nao escreva valores em R$ ou % que nao aparecam la.',
+  '- Nao contradiga o prompt-base da assistente (ferramentas, seguranca, transferencia). Ajuste a CONDUTA.',
+  '- Maximo de ' + MAX_BLOCO + ' caracteres. Se nada precisa mudar, devolva o bloco atual igual.',
+  '',
+  'RESPOSTA: somente um JSON valido, sem texto fora dele, no formato:',
+  '{"nota": 0-10, "resumo": "2 a 4 frases sobre o periodo", "conversas": [{"id": "id da conversa", "nota": 0-10, "problema": "o que deu errado (vazio se ok)", "gravidade": "ok|leve|grave"}], "bloco_novo": "texto completo do bloco", "mudancas": ["o que mudou e por que, uma frase cada"], "alertas_humanos": ["caso que precisa de uma pessoa agora: cliente sem resposta, reclamacao, pedido travado — com o id da conversa"]}',
+].join('\n');
+
+async function getSetting(key: string, def: string): Promise<string> {
+  try {
+    const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = ${key} LIMIT 1`);
+    const v = r.rows?.[0]?.value;
+    return v == null ? def : String(v);
+  } catch { return def; }
+}
+async function setSetting(key: string, value: string, por = 'ia-gestor'): Promise<void> {
+  await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${key}, ${value}, ${por})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by`);
+}
+async function qn(query: any): Promise<any[]> { try { const r: any = await db.execute(query); return r.rows || []; } catch { return []; } }
+
+let _schemaOk = false;
+export async function ensureSchema(): Promise<void> {
+  if (_schemaOk) return;
+  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS ia_gestor_versoes (
+    id serial PRIMARY KEY, criado_at timestamp NOT NULL DEFAULT now(), origem text NOT NULL,
+    bloco text NOT NULL, motivo text, revisao_id integer, por text)`));
+  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS ia_gestor_revisoes (
+    id serial PRIMARY KEY, criado_at timestamp NOT NULL DEFAULT now(), quem text,
+    periodo_ini timestamp, periodo_fim timestamp, conversas integer NOT NULL DEFAULT 0,
+    nota numeric(4,1), resumo text, achados jsonb, mudancas jsonb, alertas jsonb,
+    bloco_proposto text, aplicado boolean NOT NULL DEFAULT false, motivo_nao_aplicado text,
+    versao_id integer, erro text)`));
+  _schemaOk = true;
+}
+
+/** Semeia as chaves na primeira vez (nao sobrescreve o que ja existe). */
+export async function aplicarPadroes(): Promise<void> {
+  await ensureSchema();
+  const def: Record<string, string> = {
+    ia_campanhas: CAMPANHAS_PADRAO,
+    ia_gestor_bloco: '',
+    ia_gestor_modo: 'auto',          // auto | propor | off
+    ia_gestor_agentes: 'whatsapp,instagram,vendas,sdr',
+  };
+  for (const [k, v] of Object.entries(def)) {
+    try { await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${k}, ${v}, 'ia-gestor') ON CONFLICT (key) DO NOTHING`); } catch {}
+  }
+}
+
+/** Blocos que entram no system prompt do agente de atendimento (vazio se o agente nao e supervisionado). */
+export async function blocoParaPrompt(agentId: string): Promise<string> {
+  const lista = (await getSetting('ia_gestor_agentes', 'whatsapp,instagram,vendas,sdr')).split(',').map(s => s.trim()).filter(Boolean);
+  if (!lista.includes(String(agentId))) return '';
+  const camp = (await getSetting('ia_campanhas', CAMPANHAS_PADRAO)).trim();
+  const bloco = (await getSetting('ia_gestor_bloco', '')).trim();
+  const partes: string[] = [];
+  if (camp) partes.push('# CAMPANHAS ATIVAS (fatos oficiais — prevalecem sobre qualquer informacao antiga)\n' + camp);
+  if (bloco) partes.push('# AJUSTES DO GESTOR DE ATENDIMENTO (regras aprendidas com atendimentos reais — siga-as)\n' + bloco);
+  return partes.join('\n\n');
+}
+
+// ---------------------------------------------------------------------------
+// Coleta das conversas do periodo
+// ---------------------------------------------------------------------------
+type Conversa = { id: string; canal: string; cliente: string; texto: string; ia: number; humano: number };
+
+async function coletar(desde: Date, ate: Date): Promise<Conversa[]> {
+  const ids = await qn(sql`SELECT conversation_id AS id, max(created_at) AS ult FROM chat_messages
+    WHERE sender_id LIKE 'agent:%' AND created_at > ${desde.toISOString()} AND created_at <= ${ate.toISOString()}
+    GROUP BY conversation_id ORDER BY ult DESC LIMIT ${MAX_CONVERSAS}`);
+  const out: Conversa[] = [];
+  for (const r of ids) {
+    const cid = String(r.id);
+    const meta = (await qn(sql`SELECT c.customer_name, c.customer_phone, c.last_inbound_channel, c.channel_phone
+      FROM chat_conversations c WHERE c.id = ${cid} LIMIT 1`))[0] || {};
+    // Contexto: um pouco antes do periodo para entender o assunto.
+    const msgs = await qn(sql`SELECT sender_type, sender_id, content, created_at FROM chat_messages
+      WHERE conversation_id = ${cid} AND created_at > ${new Date(desde.getTime() - 6 * 3600e3).toISOString()} AND created_at <= ${ate.toISOString()}
+      ORDER BY created_at ASC LIMIT 80`);
+    let ia = 0, humano = 0;
+    const linhas = msgs.map((m: any) => {
+      const sid = String(m.sender_id || '');
+      let quem = 'SISTEMA';
+      if (m.sender_type === 'customer') quem = 'CLIENTE';
+      else if (sid.startsWith('agent:')) { quem = 'IA'; ia++; }
+      else if (m.sender_type === 'agent') { quem = 'ATENDENTE'; humano++; }
+      const hora = new Date(m.created_at).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+      return `[${hora}] ${quem}: ${String(m.content || '').replace(/\s+/g, ' ').slice(0, 600)}`;
+    });
+    const canal = meta.last_inbound_channel === 'oficial_1841' ? '1841' : (String(meta.channel_phone || '').slice(-4) || 'outro');
+    const trilha = await qn(sql`SELECT porta FROM ia_trilha WHERE conversation_id = ${cid} AND criado_at > ${desde.toISOString()} ORDER BY criado_at DESC LIMIT 15`);
+    const portas = Array.from(new Set(trilha.map((t: any) => String(t.porta)))).join(', ');
+    out.push({ id: cid, canal, cliente: String(meta.customer_name || '').slice(0, 60), texto: linhas.join('\n') + (portas ? `\n(eventos do robo: ${portas})` : ''), ia, humano });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Validacao do bloco proposto
+// ---------------------------------------------------------------------------
+function valoresMonetarios(t: string): Set<string> {
+  const s = new Set<string>();
+  for (const m of Array.from(String(t || '').matchAll(/R\$\s*([\d.]+(?:,\d{1,2})?)/gi))) s.add(m[1].replace(/\./g, '').replace(/,00$/, ''));
+  for (const m of Array.from(String(t || '').matchAll(/(\d+(?:[.,]\d+)?)\s*%/g))) s.add(m[1].replace(',', '.') + '%');
+  return s;
+}
+export function validarBloco(novo: string, referencias: string[]): string | null {
+  const t = String(novo || '').trim();
+  if (t.length > MAX_BLOCO) return `bloco com ${t.length} caracteres (maximo ${MAX_BLOCO})`;
+  const permitidos = new Set<string>();
+  for (const r of referencias) valoresMonetarios(r).forEach(v => permitidos.add(v));
+  const novos = Array.from(valoresMonetarios(t)).filter(v => !permitidos.has(v));
+  if (novos.length) return 'bloco cita valores que nao existem nas campanhas/base: ' + novos.join(', ');
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Rodada do gestor
+// ---------------------------------------------------------------------------
+let _rodando = false;
+export async function rodar(opts: { quem?: string; horas?: number } = {}): Promise<any> {
+  await aplicarPadroes();
+  const modo = await getSetting('ia_gestor_modo', 'auto');
+  if (modo === 'off' && opts.quem === 'cron') return { ok: true, pulado: 'modo off' };
+  if (_rodando) return { ok: false, erro: 'ja existe uma revisao em andamento' };
+  _rodando = true;
+  try {
+    const ult = (await qn(sql`SELECT periodo_fim FROM ia_gestor_revisoes WHERE erro IS NULL ORDER BY id DESC LIMIT 1`))[0];
+    const ate = new Date();
+    let desde = opts.horas ? new Date(ate.getTime() - opts.horas * 3600e3) : (ult?.periodo_fim ? new Date(ult.periodo_fim) : new Date(ate.getTime() - 24 * 3600e3));
+    if (ate.getTime() - desde.getTime() > 72 * 3600e3) desde = new Date(ate.getTime() - 72 * 3600e3);
+    const conversas = await coletar(desde, ate);
+    if (!conversas.length) {
+      await db.execute(sql`INSERT INTO ia_gestor_revisoes (quem, periodo_ini, periodo_fim, conversas, resumo) VALUES (${opts.quem || 'manual'}, ${desde.toISOString()}, ${ate.toISOString()}, 0, ${'Nenhuma conversa com a IA no periodo.'})`);
+      return { ok: true, conversas: 0 };
+    }
+
+    const blocoAtual = (await getSetting('ia_gestor_bloco', '')).trim();
+    const campanhas = (await getSetting('ia_campanhas', CAMPANHAS_PADRAO)).trim();
+    const base = (await qn(sql`SELECT system_prompt, base_conhecimento FROM agentes_config WHERE id = 'whatsapp' LIMIT 1`))[0] || {};
+    const baseComum = (await qn(sql`SELECT valor FROM config_global WHERE chave = 'base_comum' LIMIT 1`))[0]?.valor || '';
+
+    const systemExtra = [
+      '# PROMPT-BASE DA ASSISTENTE (referencia — voce NAO o altera)\n' + String(base.system_prompt || '').slice(0, 6000),
+      '# BASE DE CONHECIMENTO DA ASSISTENTE\n' + String(base.base_conhecimento || '').slice(0, 3000),
+      '# CAMPANHAS ATIVAS (fatos oficiais)\n' + campanhas,
+      '# BLOCO "AJUSTES DO GESTOR" ATUAL\n' + (blocoAtual || '(vazio — primeira revisao)'),
+    ].join('\n\n');
+    const user = `Periodo: ${desde.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} a ${ate.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.\n`
+      + `${conversas.length} conversa(s) com a IA.\n\n`
+      + conversas.map(c => `=== CONVERSA ${c.id} · canal ${c.canal} · ${c.cliente || 'sem nome'} · ${c.ia} falas da IA${c.humano ? ' · ' + c.humano + ' do atendente' : ''} ===\n${c.texto}`).join('\n\n').slice(0, 90000);
+
+    const { chamarAgente } = await import('./mkt-llm');
+    const r = await chamarAgente({
+      agente: AGENTE_ID, nome: 'Gestor de Atendimento', promptPadrao: PROMPT_GESTOR, modeloPadrao: 'claude-sonnet-4-6', tetoPadrao: 6,
+      systemExtra, user, maxTokens: 6000, temperature: 0.2, gatilho: opts.quem || 'manual',
+    });
+    if (!r.ok || !r.json) {
+      const erro = r.erro || 'resposta sem JSON';
+      await db.execute(sql`INSERT INTO ia_gestor_revisoes (quem, periodo_ini, periodo_fim, conversas, erro) VALUES (${opts.quem || 'manual'}, ${desde.toISOString()}, ${ate.toISOString()}, ${conversas.length}, ${erro.slice(0, 500)})`);
+      return { ok: false, erro };
+    }
+    const j = r.json;
+    const blocoNovo = String(j.bloco_novo || '').trim();
+    const mudou = !!blocoNovo && blocoNovo !== blocoAtual;
+    let motivoNao: string | null = null;
+    if (!mudou) motivoNao = 'sem mudanca';
+    else {
+      motivoNao = validarBloco(blocoNovo, [campanhas, blocoAtual, String(base.base_conhecimento || ''), String(base.system_prompt || ''), baseComum]);
+      if (!motivoNao && modo !== 'auto') motivoNao = 'modo ' + modo + ' (so propoe)';
+    }
+    const aplicar = mudou && !motivoNao;
+    const rev: any = await db.execute(sql`INSERT INTO ia_gestor_revisoes (quem, periodo_ini, periodo_fim, conversas, nota, resumo, achados, mudancas, alertas, bloco_proposto, aplicado, motivo_nao_aplicado)
+      VALUES (${opts.quem || 'manual'}, ${desde.toISOString()}, ${ate.toISOString()}, ${conversas.length}, ${Number(j.nota) || null}, ${String(j.resumo || '').slice(0, 2000)},
+              ${JSON.stringify(Array.isArray(j.conversas) ? j.conversas : [])}::jsonb, ${JSON.stringify(Array.isArray(j.mudancas) ? j.mudancas : [])}::jsonb,
+              ${JSON.stringify(Array.isArray(j.alertas_humanos) ? j.alertas_humanos : [])}::jsonb, ${mudou ? blocoNovo : null}, ${aplicar}, ${aplicar ? null : motivoNao})
+      RETURNING id`);
+    const revId = Number(rev.rows?.[0]?.id);
+    let versaoId: number | null = null;
+    if (aplicar) {
+      if (!(await qn(sql`SELECT 1 FROM ia_gestor_versoes LIMIT 1`)).length && blocoAtual) {
+        await db.execute(sql`INSERT INTO ia_gestor_versoes (origem, bloco, motivo, por) VALUES ('inicial', ${blocoAtual}, 'bloco antes da 1a revisao', 'ia-gestor')`);
+      }
+      const v: any = await db.execute(sql`INSERT INTO ia_gestor_versoes (origem, bloco, motivo, revisao_id, por) VALUES ('gestor', ${blocoNovo}, ${(Array.isArray(j.mudancas) ? j.mudancas.join(' | ') : '').slice(0, 2000)}, ${revId}, 'ia-gestor') RETURNING id`);
+      versaoId = Number(v.rows?.[0]?.id);
+      await setSetting('ia_gestor_bloco', blocoNovo);
+      await db.execute(sql`UPDATE ia_gestor_revisoes SET versao_id = ${versaoId} WHERE id = ${revId}`);
+    }
+    try { await relatar(revId); } catch (e: any) { console.error('[IA-GESTOR] relatorio:', e?.message || e); }
+    return { ok: true, revisao: revId, conversas: conversas.length, nota: j.nota, aplicado: aplicar, motivo: aplicar ? null : motivoNao, versao: versaoId };
+  } finally { _rodando = false; }
+}
+
+// ---------------------------------------------------------------------------
+// Relatorio no WhatsApp + comandos
+// ---------------------------------------------------------------------------
+function textoRelatorio(r: any): string {
+  const achados: any[] = Array.isArray(r.achados) ? r.achados : [];
+  const graves = achados.filter(a => a.gravidade === 'grave');
+  const leves = achados.filter(a => a.gravidade === 'leve');
+  const mud: string[] = Array.isArray(r.mudancas) ? r.mudancas : [];
+  const alertas: string[] = Array.isArray(r.alertas) ? r.alertas : [];
+  const l: string[] = [];
+  l.push(`🧭 *Gestor de Atendimento* — ${r.conversas} conversa(s) da IA · nota *${r.nota ?? '-'}*`);
+  if (r.resumo) l.push(String(r.resumo));
+  if (graves.length) l.push('\n🔴 *Graves*\n' + graves.slice(0, 5).map(a => `• ${String(a.problema || '').slice(0, 220)}`).join('\n'));
+  if (leves.length) l.push('\n🟡 *Leves* (' + leves.length + ')\n' + leves.slice(0, 3).map(a => `• ${String(a.problema || '').slice(0, 160)}`).join('\n'));
+  if (alertas.length) l.push('\n🙋 *Precisa de uma pessoa*\n' + alertas.slice(0, 5).map(a => `• ${String(a).slice(0, 220)}`).join('\n'));
+  if (r.aplicado) l.push('\n✏️ *Instrucao do robo ajustada*\n' + (mud.length ? mud.slice(0, 6).map(m => `• ${String(m).slice(0, 200)}`).join('\n') : '• bloco revisado') + '\n\nResponda *GESTOR DESFAZER* para voltar a versao anterior.');
+  else if (r.bloco_proposto) l.push('\n📝 Ajuste proposto e NAO aplicado (' + (r.motivo_nao_aplicado || '-') + '). Veja em /gestor-ia.');
+  return l.join('\n');
+}
+
+async function relatar(revId: number): Promise<void> {
+  const r = (await qn(sql`SELECT * FROM ia_gestor_revisoes WHERE id = ${revId} LIMIT 1`))[0];
+  if (!r || !r.conversas) return;
+  const { aprovadores } = await import('./mkt-acoes');
+  const { enviarInterno } = await import('./envio-texto');
+  const texto = textoRelatorio(r);
+  for (const tel of await aprovadores()) { try { await enviarInterno(tel, texto); } catch {} }
+}
+
+export async function reverter(versaoId: number | null, por: string): Promise<{ ok: boolean; motivo?: string; bloco?: string }> {
+  await ensureSchema();
+  let alvo: any = null;
+  if (versaoId) alvo = (await qn(sql`SELECT * FROM ia_gestor_versoes WHERE id = ${versaoId} LIMIT 1`))[0];
+  else {
+    const atual = (await getSetting('ia_gestor_bloco', '')).trim();
+    const vs = await qn(sql`SELECT * FROM ia_gestor_versoes ORDER BY id DESC LIMIT 20`);
+    alvo = vs.find((v: any) => String(v.bloco || '').trim() !== atual) || null;
+    if (!alvo && atual) alvo = { id: null, bloco: '' };
+  }
+  if (!alvo) return { ok: false, motivo: 'nao ha versao anterior' };
+  await setSetting('ia_gestor_bloco', String(alvo.bloco || ''), por);
+  await db.execute(sql`INSERT INTO ia_gestor_versoes (origem, bloco, motivo, por) VALUES ('reverter', ${String(alvo.bloco || '')}, ${'voltou para a versao ' + (alvo.id ?? 'vazia')}, ${por})`);
+  return { ok: true, bloco: String(alvo.bloco || '') };
+}
+
+/** "GESTOR DESFAZER" / "GESTOR STATUS" vindos de um aprovador. null = nao e comigo. */
+export async function responderWhatsApp(telefone: string, texto: string): Promise<string | null> {
+  const t = String(texto || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+  const m = t.match(/^gestor\s+(desfazer|voltar|status|rodar|pausar|ligar)$/);
+  if (!m) return null;
+  const { aprovadores, ehAprovador } = await import('./mkt-acoes');
+  if (!ehAprovador(telefone, await aprovadores())) return null;
+  const quem = 'whatsapp:' + String(telefone).replace(/\D/g, '');
+  if (m[1] === 'desfazer' || m[1] === 'voltar') {
+    const r = await reverter(null, quem);
+    return r.ok ? '↩️ Instrucao do robo voltou para a versao anterior.' : '⚠️ ' + r.motivo;
+  }
+  if (m[1] === 'pausar') { await setSetting('ia_gestor_modo', 'propor', quem); return '⏸️ Gestor so vai PROPOR ajustes (nao aplica). Mande GESTOR LIGAR para voltar ao automatico.'; }
+  if (m[1] === 'ligar') { await setSetting('ia_gestor_modo', 'auto', quem); return '▶️ Gestor volta a aplicar os ajustes automaticamente.'; }
+  if (m[1] === 'rodar') { void rodar({ quem }).catch(() => {}); return '🧭 Revisao iniciada — o relatorio chega em seguida.'; }
+  const r = (await qn(sql`SELECT * FROM ia_gestor_revisoes WHERE erro IS NULL ORDER BY id DESC LIMIT 1`))[0];
+  return r ? textoRelatorio(r) : 'Nenhuma revisao ainda.';
+}
+
+// ---------------------------------------------------------------------------
+// Rotas
+// ---------------------------------------------------------------------------
+export async function estado(): Promise<any> {
+  await aplicarPadroes();
+  return {
+    modo: await getSetting('ia_gestor_modo', 'auto'),
+    agentes: await getSetting('ia_gestor_agentes', 'whatsapp,instagram,vendas,sdr'),
+    campanhas: await getSetting('ia_campanhas', CAMPANHAS_PADRAO),
+    bloco: await getSetting('ia_gestor_bloco', ''),
+    revisoes: await qn(sql`SELECT id, criado_at, quem, periodo_ini, periodo_fim, conversas, nota, resumo, achados, mudancas, alertas, bloco_proposto, aplicado, motivo_nao_aplicado, versao_id, erro FROM ia_gestor_revisoes ORDER BY id DESC LIMIT 30`),
+    versoes: await qn(sql`SELECT id, criado_at, origem, motivo, por, length(bloco) AS tamanho FROM ia_gestor_versoes ORDER BY id DESC LIMIT 30`),
+  };
+}
+
+export function registerIaGestor(app: any, authenticateUser: any, requireRole: any) {
+  const quemDe = (req: any) => String(req.user?.email || req.user?.username || 'admin');
+  const ok = (res: any, p: Promise<any>) => p.then(r => res.json(r)).catch((e: any) => res.status(500).json({ error: e?.message || String(e) }));
+  app.get('/api/admin/ia-gestor', authenticateUser, requireRole(['admin', 'coordinator']), (_req: any, res: any) => ok(res, estado()));
+  app.get('/api/admin/ia-gestor/versao/:id', authenticateUser, requireRole(['admin', 'coordinator']), (req: any, res: any) =>
+    ok(res, qn(sql`SELECT * FROM ia_gestor_versoes WHERE id = ${Number(req.params.id) || 0}`).then(r => r[0] || null)));
+  app.post('/api/admin/ia-gestor/rodar', authenticateUser, requireRole(['admin']), (req: any, res: any) =>
+    ok(res, rodar({ quem: quemDe(req), horas: Number(req.body?.horas) || undefined })));
+  app.post('/api/admin/ia-gestor/reverter', authenticateUser, requireRole(['admin']), (req: any, res: any) =>
+    ok(res, reverter(Number(req.body?.versaoId) || null, quemDe(req))));
+  app.post('/api/admin/ia-gestor/config', authenticateUser, requireRole(['admin']), (req: any, res: any) => ok(res, (async () => {
+    const b = req.body || {}; const por = quemDe(req); const feitos: string[] = [];
+    if (['auto', 'propor', 'off'].includes(b.modo)) { await setSetting('ia_gestor_modo', b.modo, por); feitos.push('modo=' + b.modo); }
+    if (typeof b.campanhas === 'string') { await setSetting('ia_campanhas', b.campanhas.slice(0, 12000), por); feitos.push('campanhas'); }
+    if (typeof b.agentes === 'string') { await setSetting('ia_gestor_agentes', b.agentes.replace(/[^a-zA-Z0-9_,]/g, ''), por); feitos.push('agentes'); }
+    if (typeof b.bloco === 'string') {
+      const novo = b.bloco.trim();
+      if (novo.length > MAX_BLOCO) throw new Error(`bloco com ${novo.length} caracteres (maximo ${MAX_BLOCO})`);
+      await ensureSchema();
+      await setSetting('ia_gestor_bloco', novo, por);
+      await db.execute(sql`INSERT INTO ia_gestor_versoes (origem, bloco, motivo, por) VALUES ('manual', ${novo}, 'editado na tela', ${por})`);
+      feitos.push('bloco');
+    }
+    return { ok: true, feitos };
+  })()));
+}

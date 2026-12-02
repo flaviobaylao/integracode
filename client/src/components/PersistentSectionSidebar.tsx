@@ -36,6 +36,7 @@ const SECTIONS: Section[] = [
   { label: "Comunicação", icon: "fas fa-comments", hex: "#14b8a6", canView: (f) => f.canAccessReports || f.isTelemarketing || f.isVendedor },
   { label: "Agentes IA", icon: "fas fa-robot", hex: "#8b5cf6", canView: (f) => f.canAccessReports },
   { label: "Marketing", icon: "fas fa-bullseye", hex: "#c026d3", href: "/marketing", canView: (f) => f.canAccessReports },
+  { label: "Gestor IA", icon: "fas fa-robot", hex: "#0891b2", href: "/gestor-ia", canView: (f) => f.canAccessReports },
   { label: "Indústria", icon: "fas fa-industry", hex: "#059669", canView: (f) => f.canAccessIndustria },
   { label: "Relatórios", icon: "fas fa-chart-bar", hex: "#06b6d4", canView: (f) => f.canAccessReports },
   { label: "Administração", icon: "fas fa-cog", hex: "#6366f1", canView: (f) => f.canAccessReports || f.isVendedor },

@@ -1425,6 +1425,9 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
         _igwa = (_igwa ? _igwa + '\n\n' : '') + blocoPromptPackPJ();
       } catch (e: any) { console.error('[PACK-PJ] bloco prompt:', e?.message || e); }
     }
+    // GESTOR DE ATENDIMENTO (dez/2026): campanhas ativas + regras aprendidas pelo gestor.
+    let _gestor = '';
+    try { const { blocoParaPrompt } = await import('./ia-gestor'); _gestor = await blocoParaPrompt(String(agent.id || agentId)); } catch (e: any) { console.error('[IA-GESTOR] bloco prompt:', e?.message || e); }
     const systemPrompt = _tempo + '\n\n'
       + (_igwa ? _igwa + '\n\n' : '')
       + (_cal ? _cal + '\n\n' : '')
@@ -1432,7 +1435,8 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       + (_aviso ? _aviso + '\n\n' : '')
       + (base ? base + '\n\n' : '')
       + (kb ? '# BASE DE CONHECIMENTO (fatos da Honest — responda so com o que esta aqui; se faltar, ofereca falar com uma pessoa)\n' + kb + '\n\n' : '')
-      + (agent.system_prompt || '');
+      + (agent.system_prompt || '')
+      + (_gestor ? '\n\n' + _gestor : '');
     // normaliza histórico inicial (texto): começa com user, alterna
     const conv: any[] = [];
     for (const m of messages) {
