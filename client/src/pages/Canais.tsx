@@ -254,15 +254,32 @@ function ConfigHotsite() {
               disabled={salvar.isPending}
             />
           </div>
-          <div className="grid md:grid-cols-2 gap-3 text-sm">
-            <div className="rounded-lg border p-3">
+          {/* PIX com chave geral (02/dez/2026): desligado quando o certificado do BB
+              esta recusado. Desligado, o checkout mostra "Indisponível no momento". */}
+          <div className="flex items-center justify-between rounded-lg border p-3">
+            <div>
               <div className="font-medium">PIX</div>
-              <div className="text-gray-500">{pag?.pix?.observacao || "—"}</div>
+              <div className="text-sm text-gray-500">
+                {cfg.pixAtivo === false
+                  ? 'Desligado: o cliente vê a opção marcada como "Indisponível no momento" e não consegue escolher.'
+                  : (pag?.pix?.observacao || 'PIX pela API do BB')}
+              </div>
+              {cfg.pixAtivo === false && (
+                <div className="mt-2 flex items-start gap-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
+                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                  <span>Religue assim que o certificado mTLS do PIX for renovado no Banco do Brasil.</span>
+                </div>
+              )}
             </div>
-            <div className="rounded-lg border p-3">
-              <div className="font-medium">Boleto</div>
-              <div className="text-gray-500">{pag?.boleto?.observacao || "—"}</div>
-            </div>
+            <Switch
+              checked={cfg.pixAtivo !== false}
+              onCheckedChange={(v) => salvar.mutate({ pixAtivo: v })}
+              disabled={salvar.isPending}
+            />
+          </div>
+          <div className="rounded-lg border p-3 text-sm">
+            <div className="font-medium">Boleto</div>
+            <div className="text-gray-500">{pag?.boleto?.observacao || "—"}</div>
           </div>
         </CardContent>
       </Card>
