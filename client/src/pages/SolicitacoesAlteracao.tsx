@@ -580,6 +580,66 @@ function CardRepescagemCaptura({ r, resolved }: { r: any; resolved?: boolean }) 
   );
 }
 
+// 📝 Lista de ALTERAÇÕES DE CADASTRO (02/dez/2026): gerada às 12h e às 18h pelo sistema, com
+// cliente, campo, de → para, quem alterou e quando — agrupada por cliente.
+function CardAlteracoesCadastro({ r, resolved }: { r: any; resolved?: boolean }) {
+  const { toast } = useToast();
+  const rd = r?.details || {};
+  const itens: any[] = Array.isArray(rd.itens) ? rd.itens : [];
+  const grupos = new Map<string, { cliente: string; itens: any[] }>();
+  for (const i of itens) {
+    const k = String(i.customerId || i.cliente);
+    if (!grupos.has(k)) grupos.set(k, { cliente: String(i.cliente || k), itens: [] });
+    grupos.get(k)!.itens.push(i);
+  }
+  const hora = (iso: any) => { try { return new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
+  const lidoMut = useMutation({
+    mutationFn: async () => apiRequest("POST", `/api/change-requests/${r.id}/resolve`, { status: "lido" }),
+    onSuccess: () => { toast({ title: "Lista marcada como lida" }); queryClient.invalidateQueries({ queryKey: ["/api/change-requests"] }); },
+    onError: (e: any) => toast({ title: "Erro", description: e?.message || "Tente novamente.", variant: "destructive" }),
+  });
+  return (
+    <Card className="p-4 space-y-3 border-sky-200 dark:border-sky-900" data-testid={`cr-alteracoes-cadastro-${r.id}`}>
+      <div>
+        <div className="font-semibold">📝 {r.entityName || "Alterações de cadastro"}</div>
+        <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5 flex-wrap">
+          <Badge variant="outline" className="text-[10px] bg-sky-50 text-sky-700 border-sky-300">Alterações de cadastro</Badge>
+          <Badge variant="outline" className="text-[10px]">Sistema · 12h/18h</Badge>
+          <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {fmtDate(r.createdAt)}</span>
+          {resolved && r.resolvedByName && <span>Lido por {r.resolvedByName}</span>}
+        </div>
+      </div>
+      {rd.texto && <div className="text-sm text-muted-foreground">{rd.texto}</div>}
+      <div className="rounded-md border divide-y max-h-[480px] overflow-y-auto">
+        {Array.from(grupos.values()).map((g, gi) => (
+          <div key={gi} className="p-2.5">
+            <div className="font-semibold text-sm mb-1">{g.cliente}</div>
+            <div className="space-y-1">
+              {g.itens.map((i: any, ii: number) => (
+                <div key={ii} className="text-xs flex flex-wrap items-baseline gap-x-1.5">
+                  <span className="font-medium">{i.campo}:</span>
+                  <span className="line-through text-rose-700/80 dark:text-rose-300/80 break-all">{i.de}</span>
+                  <span>→</span>
+                  <span className="text-emerald-700 dark:text-emerald-300 font-medium break-all">{i.para}</span>
+                  <span className="text-muted-foreground">· {i.por} · {hora(i.quando)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+        {grupos.size === 0 && <div className="p-2.5 text-sm text-muted-foreground">Nenhuma alteração.</div>}
+      </div>
+      {!resolved && (
+        <div className="flex justify-end">
+          <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700" disabled={lidoMut.isPending} onClick={() => lidoMut.mutate()} data-testid={`cr-alteracoes-lido-${r.id}`}>
+            {lidoMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <><CheckCircle2 className="h-4 w-4 mr-1" /> Marcar como lido</>}
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function CardRepescagemNaoAtendida({ r, resolved }: { r: any; resolved?: boolean }) {
   const { toast } = useToast();
   const rd = r?.details || {};
@@ -873,6 +933,7 @@ function PendingCard({ r, selected, onToggleSelect, onAbrirAcoes, onAbrirHistori
   // aparece no Inbox como item pendente; o admin só precisa "Marcar como lido".
   const isReport = r?.kind === "report";
   const rd = r?.details || {};
+  if (isReport && rd.reportKind === "alteracoes_cadastro") return <CardAlteracoesCadastro r={r} />;
   if (isReport && rd.reportKind === "repescagem_nao_atendida") return <CardRepescagemNaoAtendida r={r} />;
   if (isReport && rd.reportKind === "repescagem_atendida") return <CardRepescagemAtendida r={r} />;
   if (isReport && rd.reportKind === "repescagem_captura") return <CardRepescagemCaptura r={r} />;
@@ -1168,6 +1229,7 @@ function ResolvedCard({ r, onAbrirAcoes, onAbrirHistoricoLead }: { r: any; onAbr
     },
     onError: (e: any) => toast({ title: "Não foi possível reabrir", description: String(e?.message || "Tente novamente.").replace(/^\d{3}:\s*/, ""), variant: "destructive" }),
   });
+  if (isReport && rd.reportKind === "alteracoes_cadastro") return <CardAlteracoesCadastro r={r} resolved />;
   if (isReport && rd.reportKind === "repescagem_nao_atendida") return <CardRepescagemNaoAtendida r={r} resolved />;
   if (isReport && rd.reportKind === "repescagem_atendida") return <CardRepescagemAtendida r={r} resolved />;
   if (isReport && rd.reportKind === "repescagem_captura") return <CardRepescagemCaptura r={r} resolved />;
@@ -1333,6 +1395,8 @@ export default function SolicitacoesAlteracao() {
   // Área de vendas…). "report" mostra só os reports; um tipo mostra só as solicitações que o têm.
   // Múltipla escolha (30/out/2026): vale o card que bater com QUALQUER um dos marcados.
   const [filtroTipos, setFiltroTipos] = useState<string[]>([]);
+  // 🏢 27/nov/2026 — Filtro PF/PJ (pelo documento do cadastro do cliente; lead não tem).
+  const [filtroPessoa, setFiltroPessoa] = useState<"" | "PF" | "PJ">("");
   const filtroTipo = filtroTipos.length > 0;
 
   // ✅ Seleção em lote + "Limpar caixa de pendentes": marca solicitações e as resolve
@@ -1395,11 +1459,12 @@ export default function SolicitacoesAlteracao() {
     if (ehReport(r)) return filtroTipos.includes("report");
     return Array.isArray(r?.types) && r.types.some((t: string) => filtroTipos.includes(t));
   };
-  const baseOk = (r: any) => matchNome(r.entityName || r.entityId) && matchVend(r.requestedByName) && dentroDoPeriodo(r.createdAt);
+  const matchPessoa = (r: any) => !filtroPessoa || r?.pessoa === filtroPessoa;
+  const baseOk = (r: any) => matchNome(r.entityName || r.entityId) && matchVend(r.requestedByName) && dentroDoPeriodo(r.createdAt) && matchPessoa(r);
   const pendingF = pending.filter((r) => baseOk(r) && matchTipo(r));
   const resolvedF = resolved.filter((r) => baseOk(r) && matchTipo(r));
   // Sugestões de carteira não têm tipo de solicitação: somem quando há um tipo escolhido.
-  const sugestoesF = filtroTipo ? [] : sugestoes.filter((s) => matchNome(s.customer_name || s.customer_id) && matchVendSug(s) && dentroDoPeriodo(s.created_at || s.createdAt));
+  const sugestoesF = (filtroTipo || filtroPessoa) ? [] : sugestoes.filter((s) => matchNome(s.customer_name || s.customer_id) && matchVendSug(s) && dentroDoPeriodo(s.created_at || s.createdAt));
 
   // Seleção em lote (escopada à lista de pendentes já filtrada).
   const selectedIds = pendingF.filter((r) => selected.has(r.id)).map((r) => r.id);
@@ -1448,6 +1513,17 @@ export default function SolicitacoesAlteracao() {
           className="max-w-sm"
           data-testid="input-busca-cliente"
         />
+        <select
+          value={filtroPessoa}
+          onChange={(e) => setFiltroPessoa(e.target.value as any)}
+          className="border rounded-lg px-3 py-2 text-sm bg-white max-w-[160px]"
+          title="Filtrar por pessoa física (CPF) ou jurídica (CNPJ)"
+          data-testid="select-filtro-pessoa"
+        >
+          <option value="">PF e PJ</option>
+          <option value="PJ">Só PJ (CNPJ)</option>
+          <option value="PF">Só PF (CPF)</option>
+        </select>
         <select
           value={filtroVendedor}
           onChange={(e) => setFiltroVendedor(e.target.value)}
@@ -1516,8 +1592,8 @@ export default function SolicitacoesAlteracao() {
             data-testid="input-data-ate"
           />
         </div>
-        {(filtroVendedor || filtroTipo || dataDe || dataAte) && (
-          <Button variant="ghost" size="sm" className="text-xs text-muted-foreground w-fit" onClick={() => { setFiltroVendedor(""); setFiltroTipos([]); setDataDe(""); setDataAte(""); }}>
+        {(filtroVendedor || filtroTipo || filtroPessoa || dataDe || dataAte) && (
+          <Button variant="ghost" size="sm" className="text-xs text-muted-foreground w-fit" onClick={() => { setFiltroVendedor(""); setFiltroTipos([]); setFiltroPessoa(""); setDataDe(""); setDataAte(""); }}>
             Limpar filtros
           </Button>
         )}
