@@ -60,6 +60,14 @@ const TOOL_DEFS: any[] = [
 TOOL_DEFS.push(TOOL_BUSCAR_CLIENTE, TOOL_VINCULAR_CLIENTE);
 
 // Indicação (Plano 11/10): o cliente indica outro comércio; R$ 30 para os dois. Ver server/ia-indicacao.ts.
+// Material de campanha (dez/2026): card do produto e tabela de precos para CONSUMIDOR FINAL.
+// Imagens estaticas em client/public/campanhas (servidas pelo proprio app).
+const MATERIAIS_CAMPANHA: Record<string, { arquivo: string; legenda: string }> = {
+  card: { arquivo: 'card-consumidor.jpg', legenda: 'Honest: suco de fruta de verdade, sem adicao de conservantes e corantes.' },
+  tabela: { arquivo: 'tabela-consumidor.jpg', legenda: 'Tabela de precos Honest para consumidor final em Goiania.' },
+};
+const _materialEnviado = new Map<string, number>();
+TOOL_DEFS.push({ name: 'enviar_material', description: 'ENVIA uma IMAGEM pronta ao cliente pelo chat. material="card": card do produto (qualidade, 100% suco, garrafa 900 ml, pedido minimo R$ 80, taxa de entrega R$ 10, cupom de 1a compra). material="tabela": tabela de precos do consumidor final (8 sabores, 350 ml e 900 ml). Use para CONSUMIDOR FINAL (pessoa fisica), principalmente quem chegou pelo anuncio: no inicio do atendimento envie o card e a tabela. Envie tambem quando o cliente pedir precos, cardapio, tabela ou catalogo. Nao use para revendedor/comercio (precos de atacado sao outros). Cada material sai no maximo 1 vez por conversa. Depois de enviar, NAO repita o conteudo da imagem por escrito; siga a conversa com uma pergunta curta (ex.: quais sabores prefere).', input_schema: { type: 'object', properties: { material: { type: 'string', enum: ['card', 'tabela'], description: 'qual imagem enviar' } }, required: ['material'] } });
 TOOL_DEFS.push({ name: 'registrar_indicacao', description: 'Registra a INDICAÇÃO de outro comércio feita pelo cliente desta conversa (programa: R$ 30 de desconto para quem indica e R$ 30 para o indicado no primeiro pedido). Use quando o cliente mandar o nome e o WhatsApp de um estabelecimento. O sistema cria o lead para o vendedor, gera o cupom e já manda a primeira mensagem ao indicado — você só confirma ao cliente que a indicação foi registrada e que o desconto dele é liberado quando o indicado fizer o primeiro pedido.', input_schema: { type: 'object', properties: { nome_estabelecimento: { type: 'string', description: 'nome do comércio indicado' }, telefone: { type: 'string', description: 'WhatsApp do indicado, com DDD' }, contato: { type: 'string', description: 'nome da pessoa de contato, se informado' }, cidade: { type: 'string', description: 'cidade do indicado, se informada' } }, required: ['nome_estabelecimento', 'telefone'] } });
 
 // Ferramenta EXTRA (só habilitada no canal Instagram): registra um pedido no pipeline de faturamento.
@@ -456,6 +464,19 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
       if (!row && d) { const r: any = await db.execute(sql`SELECT max(r.customer_name) AS client_name, sum(r.amount - coalesce(r.amount_paid,0)) AS total_amount, max(((now() AT TIME ZONE 'America/Sao_Paulo')::date - (r.due_date)::date)) AS max_days_overdue FROM receivables r WHERE regexp_replace(COALESCE(r.customer_document,''),'[^0-9]','','g')=${d} AND ${whereDebitoVivoSql('r')} HAVING sum(r.amount - coalesce(r.amount_paid,0)) > 0`); row = r.rows?.[0]; }
       if (!row) return 'Nenhum débito vencido encontrado para este cliente.';
       return `Débitos em aberto: total ${brl(row.total_amount)}; atraso máximo ${row.max_days_overdue || 0} dias.`;
+    }
+    if (name === 'enviar_material') {
+      const qual = String(input?.material || '').trim();
+      const m = MATERIAIS_CAMPANHA[qual];
+      if (!m) return 'Material invalido. Use "card" ou "tabela".';
+      const chave = String(ctx?.conversationId || ctx?.phone || '') + ':' + qual;
+      const antes = _materialEnviado.get(chave);
+      if (antes && Date.now() - antes < 7 * 24 * 3600e3) return `O ${qual} ja foi enviado nesta conversa. Nao envie de novo; siga o atendimento.`;
+      if (!ctx?.sendImage) return 'Este canal nao envia imagem. Passe as informacoes por texto, de forma curta.';
+      const r: any = await ctx.sendImage(`${APP_URL}/campanhas/${m.arquivo}`);
+      if (r && r.success === false) return `Nao consegui enviar a imagem (${String(r.error || 'erro').slice(0, 80)}). Passe as informacoes por texto, de forma curta.`;
+      _materialEnviado.set(chave, Date.now());
+      return `OK: a imagem (${qual}) JA FOI ENVIADA ao cliente. Nao descreva a imagem; continue com uma pergunta curta.`;
     }
     if (name === 'consultar_produto') {
       const termo = String(input?.termo || '').trim();

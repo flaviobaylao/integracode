@@ -37,6 +37,7 @@ export const CAMPANHAS_PADRAO = [
   'ORIGEM DOS CONTATOS',
   '- Anuncios no Facebook/Instagram com botao de WhatsApp, num raio de 10 km da Honest em Goiania: "Kit 8 Sabores por R$ 89 na 1a compra" (foto da entrega na sacola), "Geladeira cheia de suco bom / Kits de 900 ml com R$ 15 off na 1a compra" e foto de cafe da manha com os sucos.',
   '- Quem chega por anuncio quase sempre e consumidor final. Confirme de leve ("e para voce/sua casa?") e siga direto para o pedido — sem triagem longa.',
+  '- MATERIAL DO ANUNCIO: logo no inicio do atendimento de consumidor vindo do anuncio, chame enviar_material com material="card" e depois material="tabela" (cada um 1 vez por conversa); depois pergunte quais sabores a pessoa prefere.',
   '- Loja online com os mesmos kits, cupom e taxa: loja.bebahonest.com.br (ofereca se o cliente preferir montar e pagar sozinho).',
   '',
   'AREA E ENTREGA',
