@@ -370,10 +370,10 @@ export async function processIncomingMessage(data: any, originalPhone: string): 
           return true;
         }
       } catch (e: any) { console.error('[MKT-ACOES] decisao por WhatsApp (segue):', e?.message || e); }
-      import('./ia-takeover').then(async ({ shouldRespondNow }) => {
+      import('./ia-takeover').then(async ({ shouldRespondNow, replyImageVia }) => {
         if (!(await shouldRespondNow(conversation.id))) return; // regra de timeout: espera humano; o sweep assume depois
         const { maybeRunAgent } = await import('./agent-runtime');
-        await maybeRunAgent({ phone: normalizedPhone, conversationId: conversation.id, incomingText: finalContent, sendText: replyVia });
+        await maybeRunAgent({ phone: normalizedPhone, conversationId: conversation.id, incomingText: finalContent, sendText: replyVia, sendImage: (url: string) => replyImageVia(conversation.id, normalizedPhone, url) });
       }).catch(() => {});
     }
 

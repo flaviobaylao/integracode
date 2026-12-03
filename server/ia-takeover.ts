@@ -147,7 +147,7 @@ async function atendenteAtuando(conversationId: string): Promise<boolean> {
 
 // Envio de IMAGEM (QR do PIX). O 1841 nao tem endpoint de midia proprio; como ele tambem e um
 // canal do Umbler, a midia sai pelo mesmo numero que o cliente usou (channel_phone da conversa).
-async function replyImageVia(convId: string, toPhone: string, url: string, caption?: string): Promise<any> {
+export async function replyImageVia(convId: string, toPhone: string, url: string, caption?: string): Promise<any> {
   let from: string | undefined;
   try {
     const c: any = await db.execute(sql`SELECT channel_phone FROM chat_conversations WHERE id = ${convId} LIMIT 1`);
