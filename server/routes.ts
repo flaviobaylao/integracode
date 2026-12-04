@@ -2496,6 +2496,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return m;
       };
       const soDigitos = (v: any) => String(v ?? '').replace(/\D/g, '');
+      // 👤 PF x PJ — MESMA régua do "i" do ticket médio na Carteira: quem manda é o DOCUMENTO
+      // (14 dígitos = PJ, 11 = PF); só sem documento o tipo do cadastro decide. Cadastro e documento
+      // divergem bastante na base, e o documento é o que vale na nota.
+      // Devolve null quando não dá para afirmar — no filtro isso vira "Sem identificação",
+      // para esse cliente nunca sumir calado de um recorte.
+      const pessoaDoCliente = (c: any): 'PJ' | 'PF' | null => {
+        const doc = soDigitos(c.cnpj) || soDigitos(c.cpf) || soDigitos(c.document);
+        if (doc.length === 14) return 'PJ';
+        if (doc.length === 11) return 'PF';
+        const t = String(c.customer_type ?? c.customerType ?? '').toLowerCase();
+        if (t.includes('juridica') || t.includes('jurídica')) return 'PJ';
+        if (t.includes('fisica') || t.includes('física')) return 'PF';
+        return null;
+      };
       const ultimoFatDoCliente = (c: any, mapa: Map<string, string>): string | null => {
         const doc = soDigitos(c.cnpj) || soDigitos(c.cpf) || soDigitos(c.document);
         return doc ? (mapa.get(doc) || null) : null;
@@ -2520,6 +2534,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           lastDeliveryDate: ultEntrega ? (ultEntrega.get(String(c.id)) || null) : null,
           // 🏢 Nome da REDE a que o cliente pertence — a busca do mapa casa com ele também.
           redeNome: redes ? (redes.get(String(c.id)) || null) : null,
+          // 👤 PF ou PJ. Só a classificação: CPF/CNPJ não precisam trafegar para o mapa filtrar.
+          pessoa: pessoaDoCliente(c),
           nextVisitDate: proxVisita ? (proxVisita.get(String(c.id)) || null) : null,
         };
       };
@@ -2529,7 +2545,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const proxVisita = await buildProximaVisita();
         const ultEntrega = await buildUltimaEntrega();
         const redes = await buildRedes();
-        const r: any = await db.execute(sql`SELECT id, name, fantasy_name, phone, address, neighborhood, document, cnpj, cpf, latitude, longitude, weekdays, visit_periodicity, seller_id, virtual_service, semana_atendimento FROM customers WHERE is_active = false AND (is_supplier IS NOT TRUE) AND latitude IS NOT NULL AND longitude IS NOT NULL AND latitude::float <> 0 AND longitude::float <> 0 ${andVend('seller_id')}`);
+        const r: any = await db.execute(sql`SELECT id, name, fantasy_name, phone, address, neighborhood, document, cnpj, cpf, latitude, longitude, weekdays, visit_periodicity, seller_id, virtual_service, semana_atendimento, customer_type FROM customers WHERE is_active = false AND (is_supplier IS NOT TRUE) AND latitude IS NOT NULL AND longitude IS NOT NULL AND latitude::float <> 0 AND longitude::float <> 0 ${andVend('seller_id')}`);
         const rows = ((r.rows || r) as any[]).map((c) => rawToMapRow(c, 'inativado', sellerMap, ultimoFat, proxVisita, ultEntrega, redes));
         console.log(`📍 [MAP-DATA] ${rows.length} clientes INATIVADOS mapeados`);
         return res.json(rows);
@@ -2557,7 +2573,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             WHERE doc IS NOT NULL AND length(doc) >= 11
             GROUP BY doc
           )
-          SELECT c.id, c.name, c.fantasy_name, c.phone, c.address, c.neighborhood, c.document, c.cnpj, c.cpf, c.latitude, c.longitude, c.weekdays, c.visit_periodicity, c.seller_id, c.virtual_service, c.semana_atendimento
+          SELECT c.id, c.name, c.fantasy_name, c.phone, c.address, c.neighborhood, c.document, c.cnpj, c.cpf, c.latitude, c.longitude, c.weekdays, c.visit_periodicity, c.seller_id, c.virtual_service, c.semana_atendimento, c.customer_type
           FROM customers c
           JOIN buys b ON b.doc = NULLIF(regexp_replace(COALESCE(NULLIF(c.cnpj,''),NULLIF(c.cpf,''),''),'[^0-9]','','g'),'')
           WHERE c.is_active IS TRUE AND (c.is_supplier IS NOT TRUE)
@@ -2719,6 +2735,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             lastDeliveryDate: ultEntregaAtivos.get(String(c.id)) || null,
             // 🏢 Nome da REDE a que o cliente pertence — a busca do mapa casa com ele também.
             redeNome: redesAtivos.get(String(c.id)) || null,
+            // 👤 PF ou PJ. Só a classificação: CPF/CNPJ não precisam trafegar para o mapa filtrar.
+            pessoa: pessoaDoCliente(c),
             nextVisitDate: proxVisitaAtivos.get(String(c.id)) || null
           };
         });
