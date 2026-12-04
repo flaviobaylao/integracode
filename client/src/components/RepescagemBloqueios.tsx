@@ -11,8 +11,8 @@ import { Ban, ChevronDown, ChevronUp, Loader2, X } from 'lucide-react';
 import { queryClient, apiRequest } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
 
-type Tipo = 'carteira' | 'rede' | 'cliente';
-const ROTULO: Record<Tipo, string> = { carteira: 'Carteira', rede: 'Rede de clientes', cliente: 'Cliente' };
+type Tipo = 'carteira' | 'rede' | 'cliente' | 'municipio';
+const ROTULO: Record<Tipo, string> = { carteira: 'Carteira', rede: 'Rede de clientes', cliente: 'Cliente', municipio: 'Município' };
 
 export default function RepescagemBloqueios({ isAdmin }: { isAdmin: boolean }) {
   const { toast } = useToast();
@@ -26,7 +26,7 @@ export default function RepescagemBloqueios({ isAdmin }: { isAdmin: boolean }) {
     queryKey: ['/api/repescagem/bloqueios'],
     queryFn: () => apiRequest('GET', '/api/repescagem/bloqueios'),
   });
-  const opcoes = useQuery<{ carteiras: any[]; redes: any[] }>({
+  const opcoes = useQuery<{ carteiras: any[]; redes: any[]; municipios: any[] }>({
     queryKey: ['/api/repescagem/bloqueios/opcoes'],
     queryFn: () => apiRequest('GET', '/api/repescagem/bloqueios/opcoes'),
     enabled: aberto && isAdmin,
@@ -76,14 +76,14 @@ export default function RepescagemBloqueios({ isAdmin }: { isAdmin: boolean }) {
       {aberto && (
         <CardContent className="pt-0 space-y-3">
           <p className="text-xs text-gray-500">
-            Carteiras, redes de clientes e clientes daqui <b>nunca entram em repescagem</b> — nem pelo sorteio, nem pelo botão "Repescagem" do Inbox.
-            Rede bloqueada vale também para as unidades que entrarem nela depois. Ao bloquear, o que estava na repescagem de hoje sai na hora.
+            Carteiras, redes de clientes, municípios e clientes daqui <b>nunca entram em repescagem</b> — nem pelo sorteio, nem pelo botão "Repescagem" do Inbox.
+            Rede ou município bloqueado vale também para os clientes que entrarem nele depois. Ao bloquear, o que estava na repescagem de hoje sai na hora.
           </p>
 
           {isAdmin && (
             <div className="rounded-md border p-2.5 space-y-2 bg-white dark:bg-gray-900">
               <div className="flex flex-wrap gap-1.5">
-                {(['rede', 'carteira', 'cliente'] as Tipo[]).map((t) => (
+                {(['rede', 'carteira', 'cliente', 'municipio'] as Tipo[]).map((t) => (
                   <Button key={t} size="sm" variant={tipo === t ? 'default' : 'outline'} className="h-7 text-xs"
                     onClick={() => { setTipo(t); setRefId(''); setBusca(''); setClienteSel(null); }} data-testid={`bloqueio-tipo-${t}`}>
                     {ROTULO[t]}
@@ -104,6 +104,14 @@ export default function RepescagemBloqueios({ isAdmin }: { isAdmin: boolean }) {
                     <option value="">{opcoes.isLoading ? 'Carregando carteiras…' : 'Escolha a carteira…'}</option>
                     {(opcoes.data?.carteiras || []).filter((c: any) => !jaBloqueados.has(`carteira|${c.id}`)).map((c: any) => (
                       <option key={c.id} value={c.id}>{c.nome}{c.ativo ? '' : ' (inativo)'} ({c.clientes} cliente{c.clientes === 1 ? '' : 's'})</option>
+                    ))}
+                  </select>
+                )}
+                {tipo === 'municipio' && (
+                  <select className="h-9 min-w-[260px] border rounded-md px-2 text-sm bg-white dark:bg-transparent" value={refId} onChange={(e) => setRefId(e.target.value)} data-testid="bloqueio-select-municipio">
+                    <option value="">{opcoes.isLoading ? 'Carregando municípios…' : 'Escolha o município…'}</option>
+                    {(opcoes.data?.municipios || []).filter((m: any) => !jaBloqueados.has(`municipio|${m.id}`)).map((m: any) => (
+                      <option key={m.id} value={m.id}>{m.nome} ({m.clientes} cliente{m.clientes === 1 ? '' : 's'})</option>
                     ))}
                   </select>
                 )}
@@ -145,7 +153,7 @@ export default function RepescagemBloqueios({ isAdmin }: { isAdmin: boolean }) {
           {lista.isLoading ? (
             <div className="text-sm text-gray-500"><Loader2 className="inline h-3 w-3 animate-spin mr-1" /> Carregando…</div>
           ) : itens.length === 0 ? (
-            <div className="text-sm text-gray-500">Nenhum bloqueio. Todas as carteiras, redes e clientes seguem as regras normais.</div>
+            <div className="text-sm text-gray-500">Nenhum bloqueio. Todas as carteiras, redes, municípios e clientes seguem as regras normais.</div>
           ) : (
             <div className="flex flex-wrap gap-2">
               {itens.map((i) => (
