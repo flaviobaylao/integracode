@@ -7141,8 +7141,14 @@ export class DatabaseStorage implements IStorage {
             }
             
             // Buscar última atividade (última fatura)
+            // dez/2026 (lentidão no celular): antes trazia TODAS as faturas desses clientes com
+            // TODAS as colunas (inclusive a lista de produtos) só para pegar a data mais recente.
+            // Agora o banco devolve direto a maior data por cliente (mesmo resultado, bem mais leve).
             const lastBillings = await db
-              .select()
+              .select({
+                omieCustomerCode: billings.omieCustomerCode,
+                invoiceDate: sql<any>`MAX(${billings.invoiceDate})`,
+              })
               .from(billings)
               .where(
                 and(
@@ -7152,13 +7158,14 @@ export class DatabaseStorage implements IStorage {
                   sql`${billings.totalValue} > 0`
                 )
               )
-              .orderBy(billings.omieCustomerCode, desc(billings.invoiceDate));
+              .groupBy(billings.omieCustomerCode);
             
-            // Agrupar por omieCustomerCode e pegar a primeira (mais recente)
+            // Uma linha por omieCustomerCode, já com a fatura mais recente
             const omieLastActivityMap = new Map<string, Date>();
             for (const billing of lastBillings) {
               if (billing.omieCustomerCode && billing.invoiceDate && !omieLastActivityMap.has(billing.omieCustomerCode)) {
-                omieLastActivityMap.set(billing.omieCustomerCode, billing.invoiceDate);
+                const _d = billing.invoiceDate instanceof Date ? billing.invoiceDate : new Date(billing.invoiceDate);
+                if (!isNaN(_d.getTime())) omieLastActivityMap.set(billing.omieCustomerCode, _d);
               }
             }
             
