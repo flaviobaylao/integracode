@@ -675,8 +675,11 @@ export default function ActiveCustomers() {
   } = useQuery<ActiveCustomerWithVisits[]>({
     queryKey: ["/api/active-customers"],
     retry: 2,
-    refetchInterval: 30000, // Atualizar a cada 30s para garantir sincronização
-    staleTime: 0, // Dados sempre considerados antigos
+    // dez/2026 (lentidão no celular): era a cada 30s com staleTime 0 — a lista inteira (~2,4 MB)
+    // era baixada e a tela toda redesenhada a cada meio minuto, travando o celular. Agora 2 min;
+    // ao salvar algo (atendimento, cadastro) a lista continua sendo atualizada na hora.
+    refetchInterval: 120000,
+    staleTime: 20000,
   });
 
   // 📲 Status de confirmação de telefone por cliente (destacar em vermelho quem não confirmou em 24h)
@@ -1051,6 +1054,24 @@ export default function ActiveCustomers() {
   // nov/2026: soma de Mês Anterior / Mês Atual dos clientes VISÍVEIS (obedece busca e filtros).
   const somaMesAnterior = filteredCustomers.reduce((t, ac) => t + (Number(ac.previousMonthTotal) || 0), 0);
   const somaMesAtual = filteredCustomers.reduce((t, ac) => t + (Number(ac.currentMonthTotal) || 0), 0);
+  // dez/2026 (lentidão no celular): desenhar as ~950 linhas de uma vez criava ~50 mil elementos
+  // na tela, e cada clique/abertura de janela redesenhava tudo. Agora desenha um lote e vai
+  // carregando mais ao rolar (ou no botão "Mostrar mais"). Busca, filtros, somas, seleção e
+  // exportação continuam valendo para a lista INTEIRA.
+  const LOTE_LINHAS = typeof window !== 'undefined' && window.innerWidth < 768 ? 40 : 120;
+  const [limiteLinhas, setLimiteLinhas] = useState(LOTE_LINHAS);
+  useEffect(() => { setLimiteLinhas(LOTE_LINHAS); }, [filteredCustomers.length, sortColumn, sortDirection]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sentinelaLinhasRef = useRef<HTMLTableRowElement | null>(null);
+  const temMaisLinhas = filteredCustomers.length > limiteLinhas;
+  useEffect(() => {
+    const el = sentinelaLinhasRef.current;
+    if (!el || !temMaisLinhas || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((ents) => {
+      if (ents.some((e) => e.isIntersecting)) setLimiteLinhas((n) => n + LOTE_LINHAS);
+    }, { rootMargin: '600px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [temMaisLinhas, limiteLinhas]); // eslint-disable-line react-hooks/exhaustive-deps
   const fmtSoma = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const selectableIds = filteredCustomers.map((ac: any) => ac.customer?.id).filter(Boolean) as string[];
   const allCustomersSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedCustomerIds.has(id));
@@ -1760,7 +1781,7 @@ export default function ActiveCustomers() {
                           </TableCell>
                         </TableRow>
                       ) : (
-                        filteredCustomers.map((ac) => (
+                        filteredCustomers.slice(0, limiteLinhas).map((ac) => (
                           <Fragment key={ac.id}>
                           <TableRow
                             data-testid={`row-customer-${ac.id}`}
@@ -1798,7 +1819,8 @@ export default function ActiveCustomers() {
                                 <div className={`font-medium ${(ac.customer as any)?.isConsumerClient ? 'bg-green-100 text-green-800 px-2 py-1 rounded-md inline-block' : ''}`}>
                                   <TagDelegacao customerId={((ac.customer as any)?.id ?? ac.customerId) as string} marks={delegMarks} />
                                   {ac.customer?.fantasyName || ac.customer?.name || ac.fantasyNameImported || "-"}
-                                  <QuarentenaTag customerId={ac.customer?.id} date={(ac.customer as any)?.serviceStartDate} />
+                                  {/* dez/2026: sem data de início não há quarentena — e assim a linha não baixa a lista inteira de clientes (/api/customers) só para conferir */}
+                                  {(ac.customer as any)?.serviceStartDate && <QuarentenaTag customerId={ac.customer?.id} date={(ac.customer as any)?.serviceStartDate} />}
                                 </div>
                                 <CopyButton text={ac.customer?.fantasyName || ac.customer?.name || ac.fantasyNameImported || ""} />
                                 {(ac.customer as any)?.isColaborador && (
@@ -1990,6 +2012,15 @@ export default function ActiveCustomers() {
                           )}
                           </Fragment>
                         ))
+                      )}
+                      {temMaisLinhas && (
+                        <TableRow ref={sentinelaLinhasRef} data-testid="row-mostrar-mais">
+                          <TableCell colSpan={17} className="text-center py-3">
+                            <Button variant="outline" size="sm" onClick={() => setLimiteLinhas((n) => n + LOTE_LINHAS)} data-testid="button-mostrar-mais">
+                              Mostrar mais ({Math.min(limiteLinhas, filteredCustomers.length)} de {filteredCustomers.length})
+                            </Button>
+                          </TableCell>
+                        </TableRow>
                       )}
                     </TableBody>
                   </Table>
