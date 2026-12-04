@@ -237,6 +237,52 @@ function dataInicioAtendimento(v: any): string | null {
 }
 // Pular ciclo automatico por venda fora do dia de rota: desligado (ver gatilho abaixo).
 const AUTO_PULAR_CICLO = false;
+// ============================================================================
+// 🛒 PEDIDO NO CICLO (dez/2026, regra do Flavio): cliente que fez PEDIDO de venda dentro do ciclo
+// NÃO cai em repescagem — por nenhum caminho (sorteio, envio do Admin, devolução do report das 18h).
+// Ciclo = janela da visita mais recente até a data (mês do mensal; semana do semanal; quinzena do
+// quinzenal), contando qualquer dia (inclusive sábado/domingo) e a data do pedido em Brasília.
+// Devolve, por cliente com pedido no ciclo, o pedido mais recente.
+// ============================================================================
+export async function pedidosNoCiclo(cids: string[], date: string): Promise<Map<string, { dia: string; valor: number; quem: string | null }>> {
+  const out = new Map<string, { dia: string; valor: number; quem: string | null }>();
+  const ids = Array.from(new Set(cids.filter(Boolean).map(String)));
+  if (!ids.length) return out;
+  try {
+    const cs = await db.select({ id: customers.id, weekdays: customers.weekdays, periodicity: customers.visitPeriodicity, semana: customers.semanaAtendimento })
+      .from(customers).where(inArray(customers.id, ids));
+    const ords: any = await db.execute(sql`
+      SELECT customer_id, (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date::text AS dia,
+             COALESCE(sale_value, 0) AS valor, seller_name
+        FROM billing_pipeline
+       WHERE customer_id = ANY(string_to_array(${ids.join(',')}, ','))
+         AND LOWER(COALESCE(NULLIF(operation_type::text, ''), 'venda')) = 'venda'
+         AND COALESCE(stage::text, '') NOT IN ('cancelado', 'cancelada', 'cancelled')
+         AND created_at > now() - interval '75 days'
+       ORDER BY created_at DESC`);
+    const porCliente = new Map<string, any[]>();
+    for (const o of ((ords.rows || []) as any[])) {
+      const k = String(o.customer_id);
+      if (!porCliente.has(k)) porCliente.set(k, []);
+      porCliente.get(k)!.push(o);
+    }
+    for (const c of cs) {
+      const lista = porCliente.get(String(c.id));
+      if (!lista || !lista.length) continue;
+      const per = String(c.periodicity || 'semanal');
+      const ciclos = computeCycles(parseDowsCycle(c.weekdays as any), per, new Set<string>(), date, 1, (c as any).semana);
+      let inicio = ciclos.length ? ciclos[ciclos.length - 1].start : '';
+      if (!inicio) {
+        const dias = per.toLowerCase().indexOf('mens') >= 0 ? 30 : per.toLowerCase().indexOf('quinz') >= 0 ? 14 : 7;
+        const d0 = new Date(date + 'T12:00:00Z'); d0.setUTCDate(d0.getUTCDate() - dias); inicio = d0.toISOString().slice(0, 10);
+      }
+      const o = lista.find((x: any) => String(x.dia) >= inicio && String(x.dia) <= date);
+      if (o) out.set(String(c.id), { dia: String(o.dia), valor: Number(o.valor || 0), quem: o.seller_name || null });
+    }
+  } catch (e) { console.warn('[repescagem][pedidosNoCiclo]', (e as any)?.message); }
+  return out;
+}
+
 async function computeRedCandidates(opts: { startDate: string; endDate: string }, skipOut?: SkipCiclo[]): Promise<any[]> {
   try {
     const cands = await __computeRedCandidatesRaw(opts, skipOut);
@@ -246,8 +292,11 @@ async function computeRedCandidates(opts: { startDate: string; endDate: string }
     const ciclo = await retiradosNoCiclo();
     // ⛔ Bloqueios do Admin (carteira, rede de clientes ou cliente): nunca entram (nov/2026).
     const bloq = await bloqueiosRepescagem();
-    return cands.filter((c: any) => !fora.has(String(c.customerId)) && !ciclo.has(`${c.customerId}|${c.lastRedDate}`)
+    const base = cands.filter((c: any) => !fora.has(String(c.customerId)) && !ciclo.has(`${c.customerId}|${c.lastRedDate}`)
       && !estaBloqueado(bloq, String(c.customerId), c.sellerId || null));
+    // 🛒 Pedido no ciclo (inclusive no fim de semana): não cai.
+    const comPedido = await pedidosNoCiclo(base.map((c: any) => String(c.customerId)), brTodayStr());
+    return comPedido.size ? base.filter((c: any) => !comPedido.has(String(c.customerId))) : base;
   } catch (e) { console.error('[computeRedCandidates] fallback:', (e as any)?.message); return []; }
 }
 
@@ -1449,10 +1498,13 @@ async function runDailyDraw(opts: { drawDate: string; force?: boolean }): Promis
     const already = new Set(candidates.map((c: any) => c.customerId));
     const retirados = await retiradosHoje(); // retirado hoje pelo Admin também não é injetado
     const bloqF = await bloqueiosRepescagem(); // bloqueado (carteira/rede/cliente) também não
+    // 🛒 Quem já fez pedido no ciclo também não entra, mesmo enviado pelo Admin (dez/2026).
+    const pedF = await pedidosNoCiclo(((forced.rows || forced) as any[]).map((r: any) => String(r.cid || '')), drawDate);
     let injected = 0;
     for (const r of ((forced.rows || forced) as any[])) {
       if (!r.cid || already.has(r.cid) || retirados.has(String(r.cid))) continue;
       if (estaBloqueado(bloqF, String(r.cid), r.sid || null)) continue;
+      if (pedF.has(String(r.cid))) { console.log(`🛒 [REPESCAGEM-FORÇADO] ${r.cid}: pedido no ciclo (${pedF.get(String(r.cid))!.dia}) — não injetado`); continue; }
       already.add(r.cid);
       candidates.push({ customerId: r.cid, lastRedDate: drawDate, daysSince: 0, forcedByAdmin: true });
       injected++;
@@ -1852,12 +1904,16 @@ export async function closeAndExpireRepescagem(date: string): Promise<any> {
       for (const r of ((pr.rows || pr) as any[])) periodicityByCustomer.set(r.id, String(r.visit_periodicity || 'semanal'));
     } catch (e) { console.error('[repescagem][periodicity]', (e as any)?.message); }
 
+    // 🛒 Pedido no ciclo (dez/2026): quem já fez pedido de venda no ciclo sai da repescagem do dia,
+    // mesmo tendo entrado pelo Admin (envio manual ou devolução do report das 18h).
+    const pedCiclo = await pedidosNoCiclo(cids, date);
     for (const a of inRoute) {
-      if (!attendedBy.has(a.customerId)) continue;
+      const porPedidoNoCiclo = pedCiclo.has(a.customerId);
+      if (!attendedBy.has(a.customerId) && !porPedidoNoCiclo) continue;
       // Repescagem imediata: o atendimento que gerou o report (antes do envio) não fecha o card.
       const fAt = forcedAtById.get(String(a.id));
-      if (fAt && !((lastAt.get(a.customerId) || 0) > fAt)) continue;
-      const by = attendedBy.get(a.customerId) || a.assignedUserId; // venda de quem atendeu
+      if (!porPedidoNoCiclo && fAt && !((lastAt.get(a.customerId) || 0) > fAt)) continue;
+      const by = attendedBy.has(a.customerId) ? (attendedBy.get(a.customerId) || a.assignedUserId) : null; // venda de quem atendeu
       // Este fechamento veio de um PEDIDO IMPLANTADO pelo vendedor da alocação?
       const hadOrder = orderBySeller.has(`${a.customerId}|${a.assignedUserId}`);
       await db.update(repescagemAssignments).set({
@@ -2017,6 +2073,11 @@ export function registerRepescagemRoutes(app: Express, opts: {
       if (cust[0].isActive === false) return res.status(400).json({ message: 'Cliente inativo não entra em repescagem' });
       const bloqMotivo = await motivoBloqueioCliente(customerId);
       if (bloqMotivo) return res.status(400).json({ message: `Não enviado: ${bloqMotivo}. Remova o bloqueio na tela de Repescagem para enviar.` });
+      const pedCiclo = (await pedidosNoCiclo([customerId], brTodayStr())).get(customerId);
+      if (pedCiclo) {
+        const brl = pedCiclo.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        return res.status(400).json({ message: `Não enviado: o cliente já fez pedido neste ciclo (${pedCiclo.dia.split('-').reverse().join('/')}, ${brl}${pedCiclo.quem ? ' — ' + pedCiclo.quem : ''}). Cliente com pedido no ciclo não entra em repescagem.` });
+      }
 
       // Dia seguinte (horário de Brasília).
       // Próximo DIA ÚTIL (sem repescagem no sábado/domingo): decidido na sexta, cai na segunda.

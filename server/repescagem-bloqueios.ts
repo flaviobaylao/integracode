@@ -16,7 +16,17 @@ import { db } from "./db";
 import { sql } from "drizzle-orm";
 
 const rowsOf = (r: any): any[] => (r && r.rows ? r.rows : Array.isArray(r) ? r : []);
-const TIPOS = ["carteira", "rede", "cliente"] as const;
+const TIPOS = ["carteira", "rede", "cliente", "municipio"] as const;
+// Município: chave "CIDADE|UF" normalizada (maiúsculas, sem acento, espaços simples), porque o
+// cadastro grava a cidade de jeitos diferentes ("Goiânia", "GOIANIA", "goiania ").
+const ACENTOS = "áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ";
+const SEM_ACENTO = "aaaaaeeeeiiiiooooouuuucnAAAAAEEEEIIIIOOOOOUUUUCN";
+const cidadeNormSql = (col: any) => sql`UPPER(REGEXP_REPLACE(TRIM(TRANSLATE(COALESCE(${col}, ''), ${ACENTOS}, ${SEM_ACENTO})), '\\s+', ' ', 'g'))`;
+const ufNormSql = (col: any) => sql`UPPER(TRIM(COALESCE(${col}, '')))`;
+function chaveMunicipio(cidade: string, uf: string): string {
+  const c = String(cidade || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toUpperCase();
+  return `${c}|${String(uf || "").trim().toUpperCase()}`;
+}
 // Contas de sistema e carteiras de canal: não aparecem para bloquear (já não caem em repescagem).
 const CARTEIRAS_SISTEMA = [
   "58f7ba0b-dcd1-4d0e-abc2-458cdddb2794", // Honest Admin (Honest 1)
@@ -45,17 +55,24 @@ export async function ensureBloqueiosTable(): Promise<void> {
   ensured = true;
 }
 
-export type BloqueiosRep = { carteiras: Set<string>; redes: Set<string>; clientes: Set<string>; clientesDeRede: Set<string> };
+export type BloqueiosRep = { carteiras: Set<string>; redes: Set<string>; clientes: Set<string>; clientesDeRede: Set<string>; municipios: Set<string>; clientesDeMunicipio: Set<string> };
 
 /** Bloqueios atuais. Nunca estoura: em erro devolve tudo vazio. */
 export async function bloqueiosRepescagem(): Promise<BloqueiosRep> {
-  const out: BloqueiosRep = { carteiras: new Set(), redes: new Set(), clientes: new Set(), clientesDeRede: new Set() };
+  const out: BloqueiosRep = { carteiras: new Set(), redes: new Set(), clientes: new Set(), clientesDeRede: new Set(), municipios: new Set(), clientesDeMunicipio: new Set() };
   try {
     await ensureBloqueiosTable();
     for (const r of rowsOf(await db.execute(sql`SELECT tipo, ref_id FROM repescagem_bloqueios`))) {
       if (r.tipo === "carteira") out.carteiras.add(String(r.ref_id));
       else if (r.tipo === "rede") out.redes.add(String(r.ref_id));
       else if (r.tipo === "cliente") out.clientes.add(String(r.ref_id));
+      else if (r.tipo === "municipio") out.municipios.add(String(r.ref_id));
+    }
+    if (out.municipios.size) {
+      const chaves = sql.join(Array.from(out.municipios).map((x) => sql`${x}`), sql`, `);
+      for (const c of rowsOf(await db.execute(sql`SELECT id FROM customers WHERE (${cidadeNormSql(sql`city`)} || '|' || ${ufNormSql(sql`state`)}) IN (${chaves})`))) {
+        if (c.id) out.clientesDeMunicipio.add(String(c.id));
+      }
     }
     if (out.redes.size) {
       const ids = sql.join(Array.from(out.redes).map((x) => sql`${x}`), sql`, `);
@@ -70,7 +87,7 @@ export async function bloqueiosRepescagem(): Promise<BloqueiosRep> {
 /** O cliente está bloqueado? (por carteira do dono, por rede ou individualmente) */
 export function estaBloqueado(b: BloqueiosRep, customerId: string, sellerId?: string | null): boolean {
   const cid = String(customerId || "");
-  return b.clientes.has(cid) || b.clientesDeRede.has(cid) || (!!sellerId && b.carteiras.has(String(sellerId)));
+  return b.clientes.has(cid) || b.clientesDeRede.has(cid) || b.clientesDeMunicipio.has(cid) || (!!sellerId && b.carteiras.has(String(sellerId)));
 }
 
 /** Motivo legível do bloqueio de um cliente, ou null. */
@@ -79,6 +96,7 @@ export async function motivoBloqueioCliente(customerId: string): Promise<string 
   const cid = String(customerId || "");
   if (b.clientes.has(cid)) return "cliente bloqueado para repescagem";
   if (b.clientesDeRede.has(cid)) return "a rede deste cliente está bloqueada para repescagem";
+  if (b.clientesDeMunicipio.has(cid)) return "o município deste cliente está bloqueado para repescagem";
   try {
     const c = rowsOf(await db.execute(sql`SELECT seller_id FROM customers WHERE id = ${cid} LIMIT 1`))[0];
     if (c?.seller_id && b.carteiras.has(String(c.seller_id))) return "a carteira deste cliente está bloqueada para repescagem";
@@ -105,6 +123,7 @@ export function registerRepescagemBloqueios(app: Express, opts: { authenticateUs
         try {
           if (r.tipo === "carteira") clientes = Number(rowsOf(await db.execute(sql`SELECT COUNT(*)::int AS n FROM customers WHERE seller_id = ${r.ref_id} AND is_active IS NOT FALSE`))[0]?.n || 0);
           else if (r.tipo === "rede") clientes = Number(rowsOf(await db.execute(sql`SELECT COUNT(*)::int AS n FROM cliente_rede_membros WHERE rede_id = ${r.ref_id}`))[0]?.n || 0);
+          else if (r.tipo === "municipio") clientes = Number(rowsOf(await db.execute(sql`SELECT COUNT(*)::int AS n FROM customers WHERE is_active IS NOT FALSE AND (${cidadeNormSql(sql`city`)} || '|' || ${ufNormSql(sql`state`)}) = ${r.ref_id}`))[0]?.n || 0);
           else clientes = 1;
         } catch {}
         itens.push({ id: r.id, tipo: r.tipo, refId: r.ref_id, nome: r.nome || r.ref_id, motivo: r.motivo || null, por: r.created_by_name || null, em: r.created_at, clientes });
@@ -135,7 +154,21 @@ export function registerRepescagemBloqueios(app: Express, opts: { authenticateUs
           SELECT r.id, r.nome, (SELECT COUNT(*)::int FROM cliente_rede_membros m WHERE m.rede_id = r.id) AS clientes
             FROM cliente_redes r ORDER BY r.nome`));
       } catch {}
+      // Municípios dos clientes ativos (cidade + UF), com a grafia mais comum como nome.
+      let municipios: any[] = [];
+      try {
+        municipios = rowsOf(await db.execute(sql`
+          SELECT chave, (ARRAY_AGG(nome ORDER BY n DESC))[1] AS nome, SUM(n)::int AS clientes FROM (
+            SELECT (${cidadeNormSql(sql`city`)} || '|' || ${ufNormSql(sql`state`)}) AS chave,
+                   TRIM(city) || CASE WHEN TRIM(COALESCE(state, '')) <> '' THEN '/' || UPPER(TRIM(state)) ELSE '' END AS nome,
+                   COUNT(*) AS n
+              FROM customers
+             WHERE is_active IS NOT FALSE AND TRIM(COALESCE(city, '')) <> ''
+             GROUP BY 1, 2) t
+          GROUP BY chave ORDER BY 2`));
+      } catch {}
       res.json({
+        municipios: municipios.map((m: any) => ({ id: m.chave, nome: m.nome || m.chave, clientes: Number(m.clientes || 0) })),
         carteiras: carteiras.map((c: any) => ({ id: c.id, nome: c.nome || c.id, role: c.role, ativo: c.is_active !== false, clientes: Number(c.clientes || 0) })),
         redes: redes.map((r: any) => ({ id: r.id, nome: r.nome || r.id, clientes: Number(r.clientes || 0) })),
       });
@@ -175,7 +208,7 @@ export function registerRepescagemBloqueios(app: Express, opts: { authenticateUs
       const tipo = String(req.body?.tipo || "") as Tipo;
       const refId = String(req.body?.refId || "").trim();
       const motivo = req.body?.motivo ? String(req.body.motivo).trim().slice(0, 500) : null;
-      if (!TIPOS.includes(tipo)) return res.status(400).json({ message: "Tipo inválido (carteira, rede ou cliente)." });
+      if (!TIPOS.includes(tipo)) return res.status(400).json({ message: "Tipo inválido (carteira, rede, cliente ou município)." });
       if (!refId) return res.status(400).json({ message: "Escolha o que bloquear." });
 
       let nome: string | null = null;
@@ -190,6 +223,17 @@ export function registerRepescagemBloqueios(app: Express, opts: { authenticateUs
         if (!x) return res.status(404).json({ message: "Rede não encontrada." });
         nome = x.nome;
         clientesSql = sql`SELECT customer_id FROM cliente_rede_membros WHERE rede_id = ${refId}`;
+      } else if (tipo === "municipio") {
+        const [cid0, uf0] = refId.split("|");
+        const chave = chaveMunicipio(cid0 || "", uf0 || "");
+        const x = rowsOf(await db.execute(sql`
+          SELECT TRIM(city) AS cidade, UPPER(TRIM(COALESCE(state, ''))) AS uf, COUNT(*)::int AS n FROM customers
+           WHERE (${cidadeNormSql(sql`city`)} || '|' || ${ufNormSql(sql`state`)}) = ${chave}
+           GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 1`))[0];
+        if (!x) return res.status(404).json({ message: "Município sem clientes cadastrados." });
+        nome = x.uf ? `${x.cidade}/${x.uf}` : x.cidade;
+        clientesSql = sql`SELECT id FROM customers WHERE (${cidadeNormSql(sql`city`)} || '|' || ${ufNormSql(sql`state`)}) = ${chave}`;
+        (req as any)._refId = chave;
       } else {
         const x = rowsOf(await db.execute(sql`SELECT COALESCE(NULLIF(TRIM(fantasy_name), ''), name) AS nome FROM customers WHERE id = ${refId} LIMIT 1`))[0];
         if (!x) return res.status(404).json({ message: "Cliente não encontrado." });
@@ -200,7 +244,7 @@ export function registerRepescagemBloqueios(app: Express, opts: { authenticateUs
       const por = nomeUser(u) || u.name || "Admin";
       await db.execute(sql`
         INSERT INTO repescagem_bloqueios (tipo, ref_id, nome, motivo, created_by, created_by_name)
-        VALUES (${tipo}, ${refId}, ${nome}, ${motivo}, ${u.id || null}, ${por})
+        VALUES (${tipo}, ${(req as any)._refId || refId}, ${nome}, ${motivo}, ${u.id || null}, ${por})
         ON CONFLICT (tipo, ref_id) DO UPDATE SET nome = EXCLUDED.nome, motivo = COALESCE(EXCLUDED.motivo, repescagem_bloqueios.motivo)`);
 
       // Efeito imediato: cancela as alocações ativas (pendentes ou na rota de hoje) dos atingidos.
