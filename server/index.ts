@@ -37,6 +37,7 @@ import { registerChangeRequestsRoutes } from "./change-requests-routes";
 import { registerHolidaysRoutes } from "./holidays-routes";
 import { registerHorarioFornecedorRoutes } from "./horario-fornecedor-routes";
 import { registerVirtualFotosRoutes } from "./virtual-fotos-routes";
+import { registerTipoPessoaRoutes } from "./tipo-pessoa-routes";
 import { registerAgendaForcadaRoutes } from "./agenda-forcada-routes";
 import { registerProductDatasheetRoutes } from "./product-datasheet-routes";
 import { registerFichaLogisticaRoutes } from "./ficha-logistica";
@@ -428,6 +429,7 @@ run();
   // Horário de atendimento ao FORNECEDOR (marcado pelo vendedor no card da Rota do Dia).
   try { registerHorarioFornecedorRoutes(app); } catch (e) { console.error('[horario-fornecedor]', e); }
   try { registerVirtualFotosRoutes(app); } catch (e) { console.error('[virtual-fotos]', e); }
+  try { registerTipoPessoaRoutes(app); } catch (e) { console.error('[tipo-pessoa]', e); }
   // Visitas FORÇADAS na agenda (ex.: não positivados do mês na rota da semana).
   try { registerAgendaForcadaRoutes(app); } catch (e) { console.error('[agenda-forcada]', e); }
   try { const { registerPresentialMonthlyJob } = await import('./presential-monthly-job'); registerPresentialMonthlyJob(app); } catch (e) { console.error('[visita-mensal]', e); }
