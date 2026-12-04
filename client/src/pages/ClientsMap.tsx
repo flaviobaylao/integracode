@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapPin, Users, Pencil, AlertCircle, X, RefreshCw, Copy, Check, Search } from "lucide-react";
+import { MapPin, Users, Pencil, AlertCircle, X, RefreshCw, Copy, Check, Search, ChevronDown, ChevronRight } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import CustomerEditModal from "@/components/CustomerEditModal";
 import { QuarentenaTag } from "@/components/QuarentenaTag";
@@ -674,6 +674,19 @@ export default function ClientsMap() {
   // mesmos dados, entao recarregar os pontos ja recarrega os filtros.
   // Refetch direto (nao invalidate) para o botao so voltar ao normal quando o dado ja chegou.
   const [atualizando, setAtualizando] = useState(false);
+  // 📖 LEGENDA RECOLHÍVEL: ela faz parte do bloco congelado, então cada linha dela é mapa a
+  // menos na tela. Recolher devolve ~200px de mapa. A escolha fica no localStorage — quem
+  // recolheu não quer recolher de novo a cada visita (em aba anônima o acesso falha: try/catch).
+  const [legendaAberta, setLegendaAberta] = useState<boolean>(() => {
+    try { return localStorage.getItem('mapa:legenda') !== 'fechada'; } catch { return true; }
+  });
+  const alternarLegenda = useCallback(() => {
+    setLegendaAberta((v) => {
+      const nova = !v;
+      try { localStorage.setItem('mapa:legenda', nova ? 'aberta' : 'fechada'); } catch { /* sem localStorage, só nao lembra */ }
+      return nova;
+    });
+  }, []);
   // 📋 Copiar o nome do cliente direto do card do pin (para colar no WhatsApp, no Omie etc.).
   // navigator.clipboard exige HTTPS/permissao; o textarea + execCommand cobre o resto.
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
@@ -1075,8 +1088,9 @@ export default function ClientsMap() {
   return (
     <div className="space-y-6" data-testid="clients-map-page">
       {/* 🧊 CABECALHO CONGELADO: titulo + contador + filtros ficam fixos enquanto o mapa rola.
-          z acima de 1000 porque os panes do Leaflet usam ate 1000 e passariam por cima. */}
-      <div className="sticky top-0 z-[1100] bg-background pt-2 pb-2 space-y-3 shadow-[0_2px_6px_rgba(0,0,0,0.06)]">
+          z acima de 1000 porque os panes do Leaflet usam ate 1000 e passariam por cima.
+          top-14 (56px) = altura do cabecalho do app: com top-0 o bloco colava POR CIMA dele. */}
+      <div className="sticky top-14 z-[1100] bg-background pt-2 pb-2 space-y-3 shadow-[0_2px_6px_rgba(0,0,0,0.06)]">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">Mapa de Clientes</h2>
@@ -1259,8 +1273,21 @@ export default function ClientsMap() {
       {/* Legenda — compacta, e faz parte do bloco congelado (o mapa rola por baixo dela) */}
       <Card>
         <CardHeader className="py-2 px-4">
-          <CardTitle className="text-sm">Legenda</CardTitle>
+          <CardTitle className="text-sm">
+            <button
+              type="button"
+              onClick={alternarLegenda}
+              className="flex items-center gap-1 hover:underline decoration-dotted"
+              aria-expanded={legendaAberta}
+              title={legendaAberta ? 'Recolher a legenda e ganhar espaço de mapa' : 'Mostrar a legenda'}
+              data-testid="toggle-legenda-map"
+            >
+              {legendaAberta ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              Legenda
+            </button>
+          </CardTitle>
         </CardHeader>
+        {legendaAberta && (
         <CardContent className="space-y-2 py-2 px-4">
           {/* Situações visíveis (uma cor por situação; ativos são coloridos pelo dia) */}
           <div className="flex flex-wrap gap-2 items-center">
@@ -1330,6 +1357,7 @@ export default function ClientsMap() {
             </p>
           )}
         </CardContent>
+        )}
       </Card>
       </div>
 
