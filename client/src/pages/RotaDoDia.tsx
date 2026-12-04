@@ -326,6 +326,8 @@ export default function RotaDoDia() {
   // Busca e filtro das Visitas Presenciais
   const [presentialSearch, setPresentialSearch] = useState('');
   const [presentialFilter, setPresentialFilter] = useState<'todos' | 'atendidos' | 'pendentes'>('todos');
+  // 🧾 Filtro PF / PJ (dez/2026) — vale para presenciais, virtuais e repescagem.
+  const [tipoPessoaFilter, setTipoPessoaFilter] = useState<'todos' | 'PF' | 'PJ'>('todos');
 
   // Expandir/recolher dos cards de visita (padrao: TODOS recolhidos — so o nome).
   // Guardamos o conjunto de cards EXPANDIDOS; quem nao esta no set fica recolhido.
@@ -1445,17 +1447,44 @@ export default function RotaDoDia() {
     });
     return s;
   }, [route?.checkpoints, route?.visits, customerInfo]);
-  // Aplica busca por cliente + filtro Atendidos/Pendentes
+  // 🧾 PF / PJ dos clientes da rota (presenciais, virtuais e repescagem). Documento manda:
+  // CNPJ = PJ, CPF = PF (sem documento, usa o tipo do cadastro). Lead conta como PJ (prospecção
+  // de estabelecimento, sem documento no cadastro do lead).
+  const tipoPessoaIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const v of ((route?.visits || []) as any[])) { if (v.customerId && v.visitType !== 'lead') ids.add(String(v.customerId)); }
+    for (const r of ((Array.isArray(repescagemOverlay) ? repescagemOverlay : []) as any[])) { if (r.customerId) ids.add(String(r.customerId)); }
+    return Array.from(ids).sort();
+  }, [route?.visits, repescagemOverlay]);
+  const { data: tipoPessoaData } = useQuery<{ tipos: Record<string, 'PF' | 'PJ'> }>({
+    queryKey: ['/api/rota/tipo-pessoa', tipoPessoaIds.join(',')],
+    queryFn: async () => {
+      const r = await fetch(`/api/rota/tipo-pessoa?ids=${encodeURIComponent(tipoPessoaIds.join(','))}`, { credentials: 'include' });
+      if (!r.ok) return { tipos: {} };
+      return r.json();
+    },
+    enabled: tipoPessoaIds.length > 0,
+    staleTime: 10 * 60 * 1000,
+  });
+  const tipoPessoaDe = (v: any): 'PF' | 'PJ' | null => {
+    if (v?.visitType === 'lead') return 'PJ';
+    const id = v?.customerId ? String(v.customerId) : '';
+    return (id && tipoPessoaData?.tipos?.[id]) || null;
+  };
+  const passaTipoPessoa = (v: any) => tipoPessoaFilter === 'todos' || tipoPessoaDe(v) === tipoPessoaFilter;
+
+  // Aplica busca por cliente + filtro Atendidos/Pendentes (+ PF/PJ)
   const filteredPresentialVisits = useMemo(() => {
     const q = presentialSearch.trim().toLowerCase();
     return presentialVisits.filter((v: any) => {
       if (q && !((v.customerName || '').toLowerCase().includes(q))) return false;
+      if (!passaTipoPessoa(v)) return false;
       const atendido = checkedOutCustomerIds.has(v.customerId);
       if (presentialFilter === 'atendidos') return atendido;
       if (presentialFilter === 'pendentes') return !atendido;
       return true;
     });
-  }, [presentialVisits, checkedOutCustomerIds, presentialSearch, presentialFilter]);
+  }, [presentialVisits, checkedOutCustomerIds, presentialSearch, presentialFilter, tipoPessoaFilter, tipoPessoaData]);
 
   // Atendimentos virtuais (apenas virtuais)
   // 📷 Contagem de fotos anexadas por cliente virtual no dia (badge no botão de fotos).
@@ -1496,12 +1525,13 @@ export default function RotaDoDia() {
     const q = presentialSearch.trim().toLowerCase();
     return allVirtualVisits.filter((v: any) => {
       if (q && !((v.customerName || '').toLowerCase().includes(q))) return false;
+      if (!passaTipoPessoa(v)) return false;
       const atendido = virtualAttendedIds.has(v.customerId);
       if (presentialFilter === 'atendidos') return atendido;
       if (presentialFilter === 'pendentes') return !atendido;
       return true;
     });
-  }, [allVirtualVisits, virtualAttendedIds, presentialSearch, presentialFilter]);
+  }, [allVirtualVisits, virtualAttendedIds, presentialSearch, presentialFilter, tipoPessoaFilter, tipoPessoaData]);
 
   // A repescagem segue o MESMO comportamento das ações da rota que presencial/virtual:
   // busca por cliente + filtro Atendidos/Pendentes. "Atendido" = atendimento registrado
@@ -1511,12 +1541,13 @@ export default function RotaDoDia() {
     const list = Array.isArray(repescagemOverlay) ? repescagemOverlay : [];
     return list.filter((r: any) => {
       if (q && !((r.customerName || '').toLowerCase().includes(q))) return false;
+      if (!passaTipoPessoa(r)) return false;
       const atendido = attendedCustomerIds.has(r.customerId) || !!(customerInfo?.orders?.[r.customerId]?.length);
       if (presentialFilter === 'atendidos') return atendido;
       if (presentialFilter === 'pendentes') return !atendido;
       return true;
     });
-  }, [repescagemOverlay, presentialSearch, presentialFilter, attendedCustomerIds, customerInfo]);
+  }, [repescagemOverlay, presentialSearch, presentialFilter, attendedCustomerIds, customerInfo, tipoPessoaFilter, tipoPessoaData]);
 
   // 📋 Solicitar Alteração: chaves de todos os cards visíveis → 1 query de estados por página.
   const changeRequestKeys = useMemo(() => {
@@ -1570,7 +1601,7 @@ export default function RotaDoDia() {
   const presentialActiveCount = filteredPresentialVisits.filter((v: any) => !isVisitEfetuada(v)).length;
   // 🔎 Com busca ou filtro (Atendidos/Pendentes) ativo, os cards "Efetuada" NÃO aparecem
   // (só Parciais/Rejeitadas e cards normais). Sem filtro, o card Efetuada aparece colapsado.
-  const rotaFilterAtivo = presentialSearch.trim().length > 0 || presentialFilter !== 'todos';
+  const rotaFilterAtivo = presentialSearch.trim().length > 0 || presentialFilter !== 'todos' || tipoPessoaFilter !== 'todos';
   const visiblePresentialVisits = rotaFilterAtivo ? filteredPresentialVisits.filter((v: any) => !isVisitEfetuada(v)) : filteredPresentialVisits;
   const visibleVirtualVisits = rotaFilterAtivo ? filteredVirtualVisits.filter((v: any) => !crEfetuadaByKey(crKey('customer', String((v as any).customerId)))) : filteredVirtualVisits;
   // Numeração exibida no card: cards Efetuados ficam SEM número; os demais renumeram em sequência (1,2,3…).
@@ -2714,6 +2745,17 @@ export default function RotaDoDia() {
                       <SelectItem value="todos">Todos</SelectItem>
                       <SelectItem value="atendidos">Atendidos</SelectItem>
                       <SelectItem value="pendentes">Pendentes</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {/* 🧾 Filtro PF / PJ */}
+                  <Select value={tipoPessoaFilter} onValueChange={(v) => setTipoPessoaFilter(v as 'todos' | 'PF' | 'PJ')}>
+                    <SelectTrigger className="h-9 w-[130px]" data-testid="select-tipo-pessoa-filter" title="Filtrar por pessoa física (CPF) ou jurídica (CNPJ)">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="todos">PF e PJ</SelectItem>
+                      <SelectItem value="PF">Só PF</SelectItem>
+                      <SelectItem value="PJ">Só PJ</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
