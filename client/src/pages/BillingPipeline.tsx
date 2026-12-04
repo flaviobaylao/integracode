@@ -1396,11 +1396,12 @@ export default function BillingPipeline() {
         if (!window.confirm(`Retirar o pedido de ${item.customerName} da raia Amorix e mover para "${_nome}"?\nEle passa a seguir o fluxo normal da Honest (NF-e, estoque, entrega).`)) return;
       }
     } else if (ehSellout(item)) {
-      if (stage === 'a_faturar') stage = 'amorix';
-      else if (stage === 'entregue') { if (window.confirm(`Confirmar que a Amorix entregou o pedido de ${item.customerName}?`)) amorixEntregueMutation.mutate(item.id); return; }
-      else if (['faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota'].includes(stage)) {
-        toast({ title: 'Pedido da raia Amorix', description: 'Não é faturado nem entregue pela Honest. Mova o card para a raia Amorix e, se for o caso, retire-o de lá, ou use "Faturar pela Honest" no card.', variant: 'destructive' });
-        return;
+      // FATURAR PEDIDO AMORIX (04/dez/2026): pedido de cliente da Amorix pode ser faturado pela Honest.
+      // Etapa fiscal/logística = exceção "Faturar pela Honest" (o servidor grava quem moveu) e segue o fluxo.
+      if (stage === 'entregue') { if (window.confirm(`Confirmar que a Amorix entregou o pedido de ${item.customerName}?`)) amorixEntregueMutation.mutate(item.id); return; }
+      else if (['a_faturar', 'faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota'].includes(stage)) {
+        const _nome = STAGES.find((s) => s.key === stage)?.label || stage;
+        if (!window.confirm(`Faturar pela Honest o pedido de ${item.customerName} (cliente da Amorix) e mover para "${_nome}"?\nEle segue o fluxo normal (NF-e, título, estoque) e fica marcado como "Amorix · faturar pela Honest".`)) return;
       }
     } else if (stage === 'amorix') {
       const _preFat = ['agendado', 'pedido', 'a_faturar'].includes(String(item.stage)) && !(item.invoiceNumber && String(item.invoiceNumber).trim());
