@@ -122,6 +122,13 @@ const PERIODICIDADE_OPTIONS = ['Semanal', 'Quinzenal', 'Mensal'];
 const ATENDIMENTO_OPTIONS = ['Presencial', 'Virtual'];
 const atendimentoDoPonto = (c: any) => (c?.virtualService === true ? 'Virtual' : 'Presencial');
 
+// 👤 PF x PJ: o servidor manda pronto em `pessoa` ('PJ' | 'PF' | null), pela régua do documento
+// (14 dígitos = PJ, 11 = PF; sem documento, o tipo do cadastro). Quem não dá para afirmar entra
+// como "Sem identificação" em vez de sumir calado de um dos dois recortes.
+const SEM_PESSOA = 'Sem identificação';
+const PESSOA_OPTIONS = ['PJ', 'PF', SEM_PESSOA];
+const pessoaDoPonto = (c: any) => (c?.pessoa === 'PJ' || c?.pessoa === 'PF' ? c.pessoa : SEM_PESSOA);
+
 // 📅 SEMANA DO MÊS de atendimento (campo `semana_atendimento` do cadastro). 'toda' = todas as
 // semanas, que é o padrão de quem nunca escolheu — por isso aparece como "Todas as semanas".
 const SEMANA_LABELS: Record<string, string> = {
@@ -616,6 +623,7 @@ export default function ClientsMap() {
   const [bairros, setBairros] = useState<string[]>([]);
   const [atendimentos, setAtendimentos] = useState<string[]>([]);
   const [semanas, setSemanas] = useState<string[]>([]);
+  const [pessoas, setPessoas] = useState<string[]>([]);
   // 📅 Períodos (de/até): entrega do último pedido e próxima visita agendada.
   const [periodoEntrega, setPeriodoEntrega] = useState<Periodo>(PERIODO_VAZIO);
   const [periodoVisita, setPeriodoVisita] = useState<Periodo>(PERIODO_VAZIO);
@@ -758,7 +766,7 @@ export default function ClientsMap() {
   // ⚡ TODO o pipeline de filtro/faceta num useMemo só: sem isso ele rodava (e reconstruía os
   // 1000+ marcadores) a cada mudança de estado da tela — inclusive ao copiar um nome.
   const {
-    activeCustomersWithCoords, opcoesVendedor, opcoesBairro, opcoesDia, opcoesPeriodicidade, opcoesAtendimento, opcoesSemana, customersByDay,
+    activeCustomersWithCoords, opcoesVendedor, opcoesBairro, opcoesDia, opcoesPeriodicidade, opcoesAtendimento, opcoesSemana, opcoesPessoa, customersByDay,
   } = useMemo(() => {
     // Clientes com coordenadas válidas (o backend já devolve o conjunto certo por situação).
     let baseDoMapa = customers.filter(
@@ -805,6 +813,7 @@ export default function ClientsMap() {
       periodicidades.length === 0 || alvoPeriodicidade.includes(String(c?.visitPeriodicity || '').toLowerCase());
     const passaAtendimento = (c: any) => atendimentos.length === 0 || atendimentos.includes(atendimentoDoPonto(c));
     const passaSemana = (c: any) => semanas.length === 0 || semanas.includes(semanaDoPonto(c));
+    const passaPessoa = (c: any) => pessoas.length === 0 || pessoas.includes(pessoaDoPonto(c));
     const passaEntrega = (c: any) => dentroDoPeriodo((c as any)?.lastDeliveryDate, periodoEntrega);
     const passaVisita = (c: any) => dentroDoPeriodo((c as any)?.nextVisitDate, periodoVisita);
 
@@ -812,7 +821,7 @@ export default function ClientsMap() {
     // já com os OUTROS filtros aplicados — nunca de uma lista fixa de cadastro. Assim vendedor que
     // não tem nenhum cliente na situação marcada simplesmente não aparece na lista.
     // O próprio filtro fica de fora do seu cálculo, senão marcar um valor apagaria os demais.
-    const paraOpcoes = (exceto: 'vendedor' | 'bairro' | 'dia' | 'periodicidade' | 'atendimento' | 'semana') =>
+    const paraOpcoes = (exceto: 'vendedor' | 'bairro' | 'dia' | 'periodicidade' | 'atendimento' | 'semana' | 'pessoa') =>
       baseDoMapa.filter(
         (c) =>
           (exceto === 'vendedor' || passaVendedor(c)) &&
@@ -821,6 +830,7 @@ export default function ClientsMap() {
           (exceto === 'periodicidade' || passaPeriodicidade(c)) &&
           (exceto === 'atendimento' || passaAtendimento(c)) &&
           (exceto === 'semana' || passaSemana(c)) &&
+          (exceto === 'pessoa' || passaPessoa(c)) &&
           passaEntrega(c) && passaVisita(c)
       );
 
@@ -863,8 +873,11 @@ export default function ClientsMap() {
     const pontosParaSemana = paraOpcoes('semana');
     const opcoesSemana = SEMANA_OPTIONS.filter((s) => pontosParaSemana.some((c) => semanaDoPonto(c) === s));
 
+    const pontosParaPessoa = paraOpcoes('pessoa');
+    const opcoesPessoa = PESSOA_OPTIONS.filter((x) => pontosParaPessoa.some((c) => pessoaDoPonto(c) === x));
+
     // Legenda: distribuição por dia dos ATIVOS que sobraram dos OUTROS filtros (antes do filtro de dia).
-    const semFiltroDeDia = baseDoMapa.filter((c) => passaVendedor(c) && passaBairro(c) && passaPeriodicidade(c) && passaAtendimento(c) && passaSemana(c) && passaEntrega(c) && passaVisita(c));
+    const semFiltroDeDia = baseDoMapa.filter((c) => passaVendedor(c) && passaBairro(c) && passaPeriodicidade(c) && passaAtendimento(c) && passaSemana(c) && passaPessoa(c) && passaEntrega(c) && passaVisita(c));
     const ativosParaLegenda = semFiltroDeDia.filter((c) => ((c as any).situacao || 'ativo') === 'ativo');
     const customersByDay = {
       Segunda: ativosParaLegenda.filter((c) => getWeekdayName(c.weekdays) === 'Segunda'),
@@ -876,9 +889,9 @@ export default function ClientsMap() {
 
     return {
       activeCustomersWithCoords: semFiltroDeDia.filter(passaDia),
-      opcoesVendedor, opcoesBairro, opcoesDia, opcoesPeriodicidade, opcoesAtendimento, opcoesSemana, customersByDay,
+      opcoesVendedor, opcoesBairro, opcoesDia, opcoesPeriodicidade, opcoesAtendimento, opcoesSemana, opcoesPessoa, customersByDay,
     };
-  }, [customers, isVendedor, user, buscaAplicada, sellers, bairros, dias, periodicidades, atendimentos, semanas, periodoEntrega, periodoVisita, usersForType]);
+  }, [customers, isVendedor, user, buscaAplicada, sellers, bairros, dias, periodicidades, atendimentos, semanas, pessoas, periodoEntrega, periodoVisita, usersForType]);
 
   // Centro do mapa (São Paulo como padrão, ou centro dos clientes)
   const defaultCenter: [number, number] = [-23.55052, -46.633308];
@@ -1228,6 +1241,15 @@ export default function ClientsMap() {
               />
             </div>
             <div className="pt-[21px]">
+              <MultiSelect
+                label="PF/PJ"
+                options={opcoesPessoa}
+                selected={pessoas}
+                onChange={setPessoas}
+                testId="select-pessoa-map"
+              />
+            </div>
+            <div className="pt-[21px]">
               <FiltroPeriodo
                 label="Última entrega"
                 valor={periodoEntrega}
@@ -1243,7 +1265,7 @@ export default function ClientsMap() {
                 testId="filtro-periodo-visita-map"
               />
             </div>
-            {(searchTerm || dias.length > 0 || sellers.length > 0 || periodicidades.length > 0 || bairros.length > 0 || atendimentos.length > 0 || semanas.length > 0 || periodoAtivo(periodoEntrega) || periodoAtivo(periodoVisita) ||
+            {(searchTerm || dias.length > 0 || sellers.length > 0 || periodicidades.length > 0 || bairros.length > 0 || atendimentos.length > 0 || semanas.length > 0 || pessoas.length > 0 || periodoAtivo(periodoEntrega) || periodoAtivo(periodoVisita) ||
               situacoes.length !== 1 || situacoes[0] !== "Ativos") && (
               <Button
                 variant="outline"
@@ -1256,6 +1278,7 @@ export default function ClientsMap() {
                   setBairros([]);
                   setAtendimentos([]);
                   setSemanas([]);
+                  setPessoas([]);
                   setPeriodoEntrega(PERIODO_VAZIO);
                   setPeriodoVisita(PERIODO_VAZIO);
                   setSituacoes(["Ativos"]);
