@@ -471,6 +471,72 @@ export function registerChamados(app: Express) {
 
   // Contadores (badge do menu)
   // Marcar como lidos (ex.: "Marcar todos como lidos" em Arquivados). Só chamados que o usuário vê.
+  // ---------- RELATÓRIO DE CHAMADOS (07/dez/2026) ----------
+  // Uma linha por chamado no período (datas em horário de Brasília), com tempos de resposta e
+  // solução, cobranças, mensagens, anexos e tipo (Chamado / Viagem / Reembolso / Degustação).
+  // Admin vê todos; os demais, os chamados que já enxergam (abertos por eles ou dos seus setores).
+  app.get("/api/chamados/relatorio", authenticateUser, async (req: any, res: Response) => {
+    try {
+      await ensureTables();
+      const u = req.currentUser;
+      const uid = String(u.id);
+      const destinos = await getDestinos();
+      const minhasKeys = destinos.filter((d) => d.userIds.includes(uid)).map((d) => d.key);
+      const keysSql = minhasKeys.length ? sql.join(minhasKeys.map((k) => sql`${k}`), sql`, `) : sql`'__nenhum__'`;
+      const filtro = isAdminUser(u) ? sql`true` : sql`(c.autor_id = ${uid} OR c.destino_key IN (${keysSql})
+        OR EXISTS (SELECT 1 FROM chamado_consultas q WHERE q.chamado_id = c.id AND q.destino_key IN (${keysSql})))`;
+      const ehDia = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+      const de = ehDia(req.query.de) ? String(req.query.de) : "2000-01-01";
+      const ate = ehDia(req.query.ate) ? String(req.query.ate) : "2100-01-01";
+      let temDeg = false;
+      try { temDeg = !!rows(await db.execute(sql`SELECT to_regclass('degustacoes') AS t`))[0]?.t; } catch {}
+      const r = rows(await db.execute(sql`
+        SELECT c.*,
+          (SELECT count(*) FROM chamado_mensagens m WHERE m.chamado_id = c.id AND m.tipo <> 'sistema')::int AS msgs,
+          (SELECT min(m.created_at) FROM chamado_mensagens m WHERE m.chamado_id = c.id AND m.tipo = 'publica' AND m.autor_id IS DISTINCT FROM c.autor_id) AS primeira_resposta,
+          (SELECT max(m.created_at) FROM chamado_mensagens m WHERE m.chamado_id = c.id) AS ultima_atividade,
+          (SELECT count(*) FROM chamado_anexos a WHERE a.chamado_id = c.id)::int AS anexos,
+          (SELECT count(*) FROM chamado_consultas q WHERE q.chamado_id = c.id)::int AS consultas
+          ${temDeg ? sql`, EXISTS (SELECT 1 FROM degustacoes d WHERE d.chamado_id = c.id) AS eh_degustacao` : sql`, false AS eh_degustacao`}
+        FROM chamados c
+        WHERE ${filtro}
+          AND c.created_at >= (${de}::date + interval '3 hours')
+          AND c.created_at < (${ate}::date + interval '1 day' + interval '3 hours')
+        ORDER BY c.numero DESC LIMIT 5000`));
+      const iso = (v: any) => {
+        if (!v) return null;
+        if (v instanceof Date) return v.toISOString();
+        const t = String(v).trim();
+        return /[zZ]$|[+-]\d\d(:?\d\d)?$/.test(t) ? t.replace(" ", "T") : t.replace(" ", "T") + "Z";
+      };
+      const destMap = new Map(destinos.map((d) => [d.key, d]));
+      const tipoDe = (c: any) => {
+        const d = String(c.descricao || "");
+        if (/\/reembolsos\?id=/.test(d)) return "Reembolso";
+        if (/\/viagens\?id=/.test(d)) return "Viagem";
+        if (c.eh_degustacao) return "Degustação";
+        return "Chamado";
+      };
+      res.json({
+        admin: isAdminUser(u), de, ate,
+        destinos: destinos.map((d) => ({ key: d.key, nome: d.nome, setor: d.setor })),
+        linhas: r.map((c) => {
+          const d = destMap.get(c.destino_key);
+          return {
+            id: c.id, numero: c.numero, codigo: numeroFmt(c.numero), tipo: tipoDe(c),
+            assunto: c.assunto, autorId: c.autor_id, autorNome: c.autor_nome || "Sistema",
+            destinoKey: c.destino_key, destinoNome: d?.nome || c.destino_key, setor: d?.setor || "",
+            prioridade: c.prioridade, status: c.status,
+            criadoEm: iso(c.created_at), recebidoEm: iso(c.recebido_em), primeiraRespostaEm: iso(c.primeira_resposta),
+            respondidoEm: iso(c.respondido_em), solucionadoEm: iso(c.solucionado_em), canceladoEm: iso(c.cancelado_em),
+            reabertoEm: iso(c.reaberto_em), ultimaAtividadeEm: iso(c.ultima_atividade),
+            cobrancas: Number(c.cobrancas || 0), mensagens: Number(c.msgs || 0), anexos: Number(c.anexos || 0), consultas: Number(c.consultas || 0),
+          };
+        }),
+      });
+    } catch (e: any) { res.status(500).json({ message: e?.message || String(e) }); }
+  });
+
   app.post("/api/chamados/marcar-lidos", authenticateUser, async (req: any, res: Response) => {
     try {
       const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map((x: any) => String(x)).slice(0, 500) : [];

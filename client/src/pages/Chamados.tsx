@@ -504,6 +504,9 @@ export default function Chamados() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="h-11 px-4" onClick={() => { window.location.href = "/chamados-relatorios"; }} data-testid="button-relatorios-chamados">
+              <i className="fas fa-chart-bar mr-2" />Relatórios
+            </Button>
             <Button variant="outline" className="h-11 px-4 border-green-700 text-green-800" onClick={() => { window.location.href = "/degustacoes?novo=1"; }} data-testid="button-solicitar-degustacao">
               <i className="fas fa-wine-glass mr-2" />Solicitar degustação
             </Button>
