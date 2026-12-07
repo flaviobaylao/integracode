@@ -1,4 +1,5 @@
 import { calculateDeliveryDays } from '@shared/deliveryDaysCalculator';
+import { contatoPadraoPF, garantirContatoPF } from "./contato-pf";
 import {
   users,
   routes,
@@ -1049,6 +1050,8 @@ export class DatabaseStorage implements IStorage {
     // 📞 nov/2026: rede de segurança do padrão de telefone para QUALQUER caminho que crie cliente
     // (telas já recusam com 400 antes; aqui sync/IA/integrações: corrige o formato ou deixa vazio).
     if ((customer as any).phone != null) customer = { ...(customer as any), phone: telefoneNoPadrao((customer as any).phone) };
+    // 👤 dez/2026: pessoa física sem contato nasce com o 1º nome da pessoa como contato.
+    { const _ct = contatoPadraoPF(customer); if (_ct) customer = { ...(customer as any), contact: _ct }; }
     const [newCustomer] = await db.insert(customers).values(customer as any).returning();
     return newCustomer;
   }
@@ -1074,6 +1077,9 @@ export class DatabaseStorage implements IStorage {
       .set({ ...customer, ...extra, updatedAt: agora() })
       .where(eq(customers.id, id))
       .returning();
+
+    // 👤 dez/2026: pessoa física que ficou sem contato recebe o 1º nome da pessoa (vai pro histórico).
+    if (updatedCustomer) { const _ct = await garantirContatoPF(updatedCustomer, 'auto-contato-pf'); if (_ct) (updatedCustomer as any).contact = _ct; }
 
     // 🚫 Marcou como FORNECEDOR/COLABORADOR? Some da rota já — remove as visitas FUTURAS pendentes
     // (não toca em visitas passadas/realizadas). Assim o cadastro fica em Clientes Ativos com a tag,
