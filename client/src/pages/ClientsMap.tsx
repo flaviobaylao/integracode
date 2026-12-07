@@ -1447,10 +1447,13 @@ export default function ClientsMap() {
               <p className="text-muted-foreground">Carregando mapa...</p>
             </div>
           ) : activeCustomersWithCoords.length > 0 ? (
+            // O MapContainer congela as props de estilo na montagem (react-leaflet nao reaplica
+            // `style` depois). Por isso a altura viva fica NESTA div e o mapa so preenche 100%.
+            <div style={{ height: alturaMapa, width: '100%' }}>
             <MapContainer
               center={mapCenter}
               zoom={12}
-              style={{ height: alturaMapa, width: '100%' }}
+              style={{ height: '100%', width: '100%' }}
               data-testid="map-container"
             >
               <TileLayer
@@ -1460,6 +1463,7 @@ export default function ClientsMap() {
               <AjustarTamanhoMapa altura={alturaMapa} />
               {marcadores}
             </MapContainer>
+            </div>
           ) : (
             <div className="flex items-center justify-center" style={{ height: alturaMapa }}>
               <div className="text-center space-y-2">
