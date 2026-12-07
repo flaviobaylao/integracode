@@ -374,7 +374,7 @@ export default function Degustacoes() {
                     <div className="border rounded mt-1 max-h-52 overflow-y-auto divide-y">
                       {clientes.map((c) => (
                         <button key={c.id} type="button" className="w-full text-left p-2 hover:bg-gray-50"
-                          onClick={() => setForm((f) => ({ ...f, customerId: c.id, clienteNome: c.nome, local: f.local || c.endereco || "" }))}>
+                          onClick={() => setForm((f) => ({ ...f, customerId: c.id, clienteNome: c.nome }))}>
                           <div className="text-sm font-medium">{c.nome}</div>
                           <div className="text-xs text-muted-foreground">{[c.documento, c.endereco, c.vendedor && `vend. ${c.vendedor}`].filter(Boolean).join(" · ")}</div>
                         </button>
@@ -390,7 +390,7 @@ export default function Degustacoes() {
               <div><Label>Início *</Label><Input type="time" value={form.horaInicio} onChange={(e) => set("horaInicio", e.target.value)} /></div>
               <div><Label>Término</Label><Input type="time" value={form.horaFim} onChange={(e) => set("horaFim", e.target.value)} /></div>
             </div>
-            <div><Label>Local</Label><Input placeholder="Endereço / ponto dentro da loja" value={form.local} onChange={(e) => set("local", e.target.value)} /></div>
+            <div><Label>Posição da promotora no cliente</Label><Input placeholder="Ex.: próximo ao freezer da Honest, no setor de frios" value={form.local} onChange={(e) => set("local", e.target.value)} /></div>
             <div>
               <div className="flex items-center justify-between gap-2">
                 <Label>Justificativa da Ação / Detalhes do Cliente</Label>
@@ -448,8 +448,10 @@ export default function Degustacoes() {
 
               <div className="grid sm:grid-cols-2 gap-3 text-sm">
                 <div className="rounded border p-3 space-y-1">
-                  <div className="flex items-center gap-1 font-medium"><CalendarClock className="h-4 w-4" />{dBR(d.data)} · {d.horaInicio}{d.horaFim ? ` às ${d.horaFim}` : ""}</div>
-                  <div className="flex items-start gap-1 text-muted-foreground"><MapPin className="h-4 w-4 mt-0.5 shrink-0" />{d.local || d.clienteEndereco || "—"}</div>
+                  <div className="font-semibold">{d.clienteNome}</div>
+                  {d.clienteEndereco ? <div className="text-xs text-muted-foreground">{d.clienteEndereco}</div> : null}
+                  <div className="flex items-center gap-1 font-medium pt-1"><CalendarClock className="h-4 w-4" />{dBR(d.data)} · {d.horaInicio}{d.horaFim ? ` às ${d.horaFim}` : ""}</div>
+                  <div className="flex items-start gap-1 text-muted-foreground"><MapPin className="h-4 w-4 mt-0.5 shrink-0" /><span><span className="font-medium text-foreground">Posição da promotora: </span>{d.local || "não informada"}</span></div>
                   {d.justificativa ? <div className="text-muted-foreground whitespace-pre-wrap"><span className="font-medium text-foreground">Justificativa / detalhes do cliente: </span>{d.justificativa}</div> : null}
                   <div className="text-xs text-muted-foreground pt-1">Na agenda de Flávio, Cinthia, Lanucy e do vendedor.</div>
                 </div>

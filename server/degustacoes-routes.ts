@@ -121,7 +121,8 @@ function linhasDetalhe(d: any): string[] {
   return [
     `Cliente: ${d.cliente_nome || d.customer_id}`,
     `Data: ${dataBR(d.data)} — ${d.hora_inicio}${d.hora_fim ? ` às ${d.hora_fim}` : ""}`,
-    `Local: ${d.local || "(endereço do cliente)"}`,
+    `Endereço: ${[d.cliente_endereco, d.cliente_bairro, d.cliente_cidade].filter(Boolean).join(" — ") || "(cadastro do cliente)"}`,
+    d.local ? `Posição da promotora: ${d.local}` : "",
     d.justificativa ? `Justificativa da ação / detalhes do cliente: ${d.justificativa}` : "",
     `Execução: ${exec}`,
     `Materiais: ${mats.length ? mats.join("; ") : "(nenhum informado)"}`,
@@ -194,7 +195,8 @@ async function sincronizarAgenda(d: any): Promise<string[]> {
   const { inicio, fim } = janela(d);
   const titulo = `🍹 Degustação ${numeroFmt(d.numero)} — ${d.cliente_nome || "cliente"}`.slice(0, 200);
   const descricao = [...linhasDetalhe(d), "", `Acompanhar no Integra: ${APP_URL}/degustacoes?id=${d.id}`].join("\n");
-  const local = (d.local || [d.cliente_endereco, d.cliente_cidade].filter(Boolean).join(" — ") || "").slice(0, 250);
+  const end = [d.cliente_endereco, d.cliente_cidade].filter(Boolean).join(" — ");
+  const local = [end, d.local ? `Promotora: ${d.local}` : ""].filter(Boolean).join(" · ").slice(0, 250);
   const antigos: string[] = Array.isArray(d.agenda_ids) ? d.agenda_ids.map(String) : [];
   // linhas atuais (id + dono) para atualizar no lugar
   const atuais = antigos.length
@@ -451,7 +453,6 @@ export function registerDegustacoes(app: Express) {
       if (!(await veTudo(u)) && !["coordinator", "administrative"].includes(String(u?.role)) && String(cli.seller_id) !== String(u?.id))
         return res.status(403).json({ message: "Você só pode abrir degustação para clientes da sua carteira" });
       const c = lerCorpo(req.body, false);
-      if (!c.local) c.local = [cli.address, cli.neighborhood, cli.city].filter(Boolean).join(" — ") || null;
       const ins = rows(await db.execute(sql`INSERT INTO degustacoes
           (customer_id, seller_id, data, hora_inicio, hora_fim, local, executor_tipo, supplier_id, empresa_nome, empresa_contato, empresa_telefone,
            responsavel_execucao, materiais, materiais_outros, justificativa, observacoes, criado_por, criado_por_nome)
