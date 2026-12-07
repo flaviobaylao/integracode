@@ -29,7 +29,7 @@ type Degustacao = {
   customerId: string; clienteNome: string; clienteRazao?: string; clienteEndereco?: string;
   sellerId?: string; vendedorNome?: string | null;
   data: string; horaInicio: string; horaFim?: string | null; local?: string | null;
-  executorTipo: "honest" | "terceirizada"; empresaNome?: string | null; empresaContato?: string | null; empresaTelefone?: string | null;
+  executorTipo: "honest" | "terceirizada"; supplierId?: string | null; empresaNome?: string | null; empresaContato?: string | null; empresaTelefone?: string | null;
   responsavelExecucao?: string | null; materiais: string[]; materiaisOutros?: string | null; justificativa?: string | null; observacoes?: string | null;
   salesCardId?: string | null; amostra: { codigo: string; label: string }; amostraValor?: number | null; amostraProdutos?: any[];
   chamadoId?: string | null; chamadoCodigo?: string | null; chamadoStatus?: string | null;
@@ -38,12 +38,12 @@ type Degustacao = {
 type Cliente = { id: string; nome: string; razao?: string; documento?: string; endereco?: string; vendedor?: string };
 type Form = {
   customerId: string; clienteNome: string; data: string; horaInicio: string; horaFim: string; local: string;
-  executorTipo: "honest" | "terceirizada"; empresaNome: string; empresaContato: string; empresaTelefone: string; responsavelExecucao: string;
+  executorTipo: "honest" | "terceirizada"; supplierId: string; empresaNome: string; empresaContato: string; empresaTelefone: string; responsavelExecucao: string;
   materiais: string[]; materiaisOutros: string; justificativa: string; observacoes: string;
 };
 
 const FORM_VAZIO: Form = {
-  customerId: "", clienteNome: "", data: "", horaInicio: "", horaFim: "", local: "", executorTipo: "honest",
+  customerId: "", clienteNome: "", data: "", horaInicio: "", horaFim: "", local: "", executorTipo: "honest", supplierId: "",
   empresaNome: "", empresaContato: "", empresaTelefone: "", responsavelExecucao: "", materiais: [], materiaisOutros: "", justificativa: "", observacoes: "",
 };
 const FILTROS = [{ v: "aberta", l: "Em aberto" }, { v: "concluida", l: "Concluídas" }, { v: "cancelada", l: "Canceladas" }, { v: "", l: "Todas" }];
@@ -66,7 +66,7 @@ const brl = (n?: number | null) => (n == null ? "" : n.toLocaleString("pt-BR", {
 function deParaForm(d: Degustacao): Form {
   return {
     customerId: d.customerId, clienteNome: d.clienteNome, data: d.data || "", horaInicio: d.horaInicio || "", horaFim: d.horaFim || "", local: d.local || "",
-    executorTipo: d.executorTipo, empresaNome: d.empresaNome || "", empresaContato: d.empresaContato || "", empresaTelefone: d.empresaTelefone || "",
+    executorTipo: d.executorTipo, supplierId: d.supplierId || "", empresaNome: d.empresaNome || "", empresaContato: d.empresaContato || "", empresaTelefone: d.empresaTelefone || "",
     responsavelExecucao: d.responsavelExecucao || "", materiais: separarMateriais(d.materiais || []), materiaisOutros: d.materiaisOutros || "",
     justificativa: d.justificativa || "", observacoes: d.observacoes || "",
   };
@@ -103,6 +103,10 @@ export default function Degustacoes() {
   const [resumo, setResumo] = useState<{ status: string; n: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [materiaisPadrao, setMateriaisPadrao] = useState<string[]>([]);
+  const [materiaisTerc, setMateriaisTerc] = useState<string[]>(["Mesa", "Balcão", "Tambor"]);
+  const [qForn, setQForn] = useState("");
+  const [fornecedores, setFornecedores] = useState<{ id: string; nome: string; razao: string; documento: string; contato: string; telefone: string }[]>([]);
+  const [buscandoForn, setBuscandoForn] = useState(false);
 
   // formulário (novo/editar)
   const [formAberto, setFormAberto] = useState(false);
@@ -132,7 +136,7 @@ export default function Degustacoes() {
     finally { setLoading(false); }
   }, [filtro, toast]);
   useEffect(() => { carregar(); }, [carregar]);
-  useEffect(() => { apiRequest("GET", "/api/degustacoes/materiais").then((d) => setMateriaisPadrao(d.materiais || [])).catch(() => {}); }, []);
+  useEffect(() => { apiRequest("GET", "/api/degustacoes/materiais").then((d) => { setMateriaisPadrao(d.materiais || []); if (d.materiaisTerceirizada) setMateriaisTerc(d.materiaisTerceirizada); }).catch(() => {}); }, []);
 
   // ?id=... abre o detalhe direto (link do chamado e da agenda)
   useEffect(() => {
@@ -161,6 +165,25 @@ export default function Degustacoes() {
     return () => clearTimeout(t);
   }, [qCli, formAberto, editId]);
 
+  // busca de fornecedor (debounce) — só com empresa terceirizada e sem fornecedor escolhido
+  useEffect(() => {
+    if (!formAberto || form.executorTipo !== "terceirizada" || form.supplierId) return;
+    const t = setTimeout(async () => {
+      setBuscandoForn(true);
+      try { const d = await apiRequest("GET", `/api/degustacoes/fornecedores?q=${encodeURIComponent(qForn.trim())}`); setFornecedores(d.fornecedores || []); }
+      catch { setFornecedores([]); } finally { setBuscandoForn(false); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [qForn, formAberto, form.executorTipo, form.supplierId]);
+
+  const materiaisVisiveis = form.executorTipo === "terceirizada" ? materiaisTerc : materiaisPadrao;
+  const escolherExecutor = (tipo: "honest" | "terceirizada") => setForm((f) => ({
+    ...f, executorTipo: tipo,
+    materiais: tipo === "terceirizada" ? f.materiais.filter((m) => materiaisTerc.includes(m)) : f.materiais,
+    materiaisOutros: tipo === "terceirizada" ? "" : f.materiaisOutros,
+    ...(tipo === "honest" ? { supplierId: "", empresaNome: "", empresaContato: "", empresaTelefone: "" } : {}),
+  }));
+
   const n = (st: string) => (st ? Number(resumo.find((r) => r.status === st)?.n || 0) : resumo.reduce((s, r) => s + Number(r.n || 0), 0));
   const filtrada = useMemo(() => {
     const q = busca.trim().toLowerCase();
@@ -168,7 +191,7 @@ export default function Degustacoes() {
     return lista.filter((d) => [d.codigo, d.clienteNome, d.clienteRazao, d.vendedorNome, d.empresaNome, d.local].some((x) => String(x || "").toLowerCase().includes(q)));
   }, [lista, busca]);
 
-  const novo = () => { setEditId(null); setForm(FORM_VAZIO); setQCli(""); setClientes([]); setFormAberto(true); };
+  const novo = () => { setEditId(null); setForm(FORM_VAZIO); setQCli(""); setClientes([]); setQForn(""); setFornecedores([]); setFormAberto(true); };
   const editar = (d: Degustacao) => { setEditId(d.id); setForm(deParaForm(d)); setFormAberto(true); };
   const set = (k: keyof Form, v: any) => setForm((f) => ({ ...f, [k]: v }));
   const toggleMat = (m: string) => setForm((f) => ({ ...f, materiais: f.materiais.includes(m) ? f.materiais.filter((x) => x !== m) : [...f.materiais, m] }));
@@ -176,7 +199,7 @@ export default function Degustacoes() {
   const salvar = async () => {
     if (!form.customerId) return toast({ title: "Escolha o cliente", variant: "destructive" });
     if (!form.data || !form.horaInicio) return toast({ title: "Informe data e hora de início", variant: "destructive" });
-    if (form.executorTipo === "terceirizada" && !form.empresaNome.trim()) return toast({ title: "Informe a empresa que vai executar", variant: "destructive" });
+    if (form.executorTipo === "terceirizada" && !form.supplierId && !form.empresaNome.trim()) return toast({ title: "Escolha o fornecedor que vai executar", variant: "destructive" });
     setSalvando(true);
     try {
       const body = { ...form };
@@ -296,6 +319,47 @@ export default function Degustacoes() {
 
           <div className="space-y-4">
             <div>
+              <Label>Quem executa a degustação *</Label>
+              <div className="flex gap-2 mt-1">
+                <Button type="button" size="sm" variant={form.executorTipo === "honest" ? "default" : "outline"} onClick={() => escolherExecutor("honest")}><Store className="h-4 w-4 mr-1" />Própria Honest</Button>
+                <Button type="button" size="sm" variant={form.executorTipo === "terceirizada" ? "default" : "outline"} onClick={() => escolherExecutor("terceirizada")}><Building2 className="h-4 w-4 mr-1" />Empresa terceirizada</Button>
+              </div>
+              {form.executorTipo === "terceirizada" ? (
+                <div className="mt-2 space-y-2">
+                  <Label className="text-xs">Fornecedor *</Label>
+                  {form.supplierId || (editId && form.empresaNome) ? (
+                    <div className="flex items-center justify-between rounded border p-2 bg-green-50">
+                      <span className="font-medium text-sm">{form.empresaNome}</span>
+                      <Button size="sm" variant="ghost" onClick={() => setForm((f) => ({ ...f, supplierId: "", empresaNome: "", empresaContato: "", empresaTelefone: "" }))}>Trocar</Button>
+                    </div>
+                  ) : (
+                    <div>
+                      <Input placeholder="Buscar fornecedor cadastrado: nome ou CNPJ…" value={qForn} onChange={(e) => setQForn(e.target.value)} />
+                      {buscandoForn && <div className="text-xs text-muted-foreground mt-1">Buscando…</div>}
+                      {fornecedores.length > 0 ? (
+                        <div className="border rounded mt-1 max-h-52 overflow-y-auto divide-y">
+                          {fornecedores.map((fo) => (
+                            <button key={fo.id} type="button" className="w-full text-left p-2 hover:bg-gray-50"
+                              onClick={() => setForm((f) => ({ ...f, supplierId: fo.id, empresaNome: fo.nome, empresaContato: fo.contato || f.empresaContato, empresaTelefone: fo.telefone || f.empresaTelefone }))}>
+                              <div className="text-sm font-medium">{fo.nome}</div>
+                              <div className="text-xs text-muted-foreground">{[fo.documento, fo.contato, fo.telefone].filter(Boolean).join(" · ")}</div>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (!buscandoForn && <div className="text-xs text-muted-foreground mt-1">Nenhum fornecedor encontrado. Cadastre a empresa em Fornecedores.</div>)}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div><Label className="text-xs">Contato</Label><Input value={form.empresaContato} onChange={(e) => set("empresaContato", e.target.value)} /></div>
+                    <div><Label className="text-xs">Telefone</Label><Input value={form.empresaTelefone} onChange={(e) => set("empresaTelefone", e.target.value)} /></div>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-2"><Label className="text-xs">Responsável Honest pela execução</Label><Input placeholder="Quem vai estar no ponto" value={form.responsavelExecucao} onChange={(e) => set("responsavelExecucao", e.target.value)} /></div>
+              )}
+            </div>
+
+            <div>
               <Label>Cliente *</Label>
               {form.customerId ? (
                 <div className="flex items-center justify-between rounded border p-2 mt-1 bg-green-50">
@@ -333,32 +397,16 @@ export default function Degustacoes() {
             </div>
 
             <div>
-              <Label>Quem executa a degustação *</Label>
-              <div className="flex gap-2 mt-1">
-                <Button type="button" size="sm" variant={form.executorTipo === "honest" ? "default" : "outline"} onClick={() => set("executorTipo", "honest")}><Store className="h-4 w-4 mr-1" />Própria Honest</Button>
-                <Button type="button" size="sm" variant={form.executorTipo === "terceirizada" ? "default" : "outline"} onClick={() => set("executorTipo", "terceirizada")}><Building2 className="h-4 w-4 mr-1" />Empresa terceirizada</Button>
-              </div>
-              {form.executorTipo === "terceirizada" ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
-                  <div><Label className="text-xs">Empresa *</Label><Input value={form.empresaNome} onChange={(e) => set("empresaNome", e.target.value)} /></div>
-                  <div><Label className="text-xs">Contato</Label><Input value={form.empresaContato} onChange={(e) => set("empresaContato", e.target.value)} /></div>
-                  <div><Label className="text-xs">Telefone</Label><Input value={form.empresaTelefone} onChange={(e) => set("empresaTelefone", e.target.value)} /></div>
-                </div>
-              ) : (
-                <div className="mt-2"><Label className="text-xs">Responsável Honest pela execução</Label><Input placeholder="Quem vai estar no ponto" value={form.responsavelExecucao} onChange={(e) => set("responsavelExecucao", e.target.value)} /></div>
-              )}
-            </div>
-
-            <div>
               <Label>Materiais necessários</Label>
+              {form.executorTipo === "terceirizada" && <div className="text-xs text-muted-foreground mt-0.5">A empresa terceirizada leva o próprio material. Marque só o que o ponto precisa oferecer.</div>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-1">
-                {materiaisPadrao.map((m) => (
+                {materiaisVisiveis.map((m) => (
                   <label key={m} className="flex items-center gap-2 text-sm cursor-pointer">
                     <Checkbox checked={form.materiais.includes(m)} onCheckedChange={() => toggleMat(m)} />{m}
                   </label>
                 ))}
               </div>
-              <Input className="mt-2" placeholder="Outros materiais…" value={form.materiaisOutros} onChange={(e) => set("materiaisOutros", e.target.value)} />
+              {form.executorTipo === "honest" && <Input className="mt-2" placeholder="Outros materiais…" value={form.materiaisOutros} onChange={(e) => set("materiaisOutros", e.target.value)} />}
             </div>
 
             <div>

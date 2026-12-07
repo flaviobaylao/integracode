@@ -39,10 +39,12 @@ const COR_AGENDA = "#16a34a";
 const MARCADOR = (n: number) => `[DEGUSTAÇÃO ${numeroFmt(n)}]`;
 
 export const MATERIAIS_PADRAO = [
-  "Mesa", "Balcão", "Toalha de mesa", "Copos descartáveis (50 ml)", "Guardanapos", "Caixa térmica", "Gelo",
+  "Mesa", "Balcão", "Tambor", "Toalha de mesa", "Copos descartáveis (50 ml)", "Guardanapos", "Caixa térmica", "Gelo",
   "Bandeja", "Banner", "Wind banner", "Display de produto", "Folder", "Tabela de preços", "Avental", "Uniforme Honest",
   "Lixeira", "Saco de lixo", "Extensão elétrica",
 ];
+// Com empresa terceirizada ela leva o material; só se pergunta o que o ponto precisa oferecer.
+export const MATERIAIS_TERCEIRIZADA = ["Mesa", "Balcão", "Tambor"];
 
 const rows = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 const numeroFmt = (n: number) => "DG-" + String(n || 0).padStart(4, "0");
@@ -88,6 +90,7 @@ function ensureTable(): Promise<void> {
         updated_at timestamp NOT NULL DEFAULT now()
       )`);
       await db.execute(sql`ALTER TABLE degustacoes ADD COLUMN IF NOT EXISTS justificativa text`);
+      await db.execute(sql`ALTER TABLE degustacoes ADD COLUMN IF NOT EXISTS supplier_id varchar`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS ix_degustacoes_data ON degustacoes (data)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS ix_degustacoes_card ON degustacoes (sales_card_id)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS ix_degustacoes_chamado ON degustacoes (chamado_id)`);
@@ -166,7 +169,7 @@ function saida(d: any) {
     clienteEndereco: [d.cliente_endereco, d.cliente_bairro, d.cliente_cidade].filter(Boolean).join(" — "),
     sellerId: d.seller_id, vendedorNome: d.vendedor_nome || null,
     data: isoDia(d.data), horaInicio: d.hora_inicio, horaFim: d.hora_fim, local: d.local,
-    executorTipo: d.executor_tipo, empresaNome: d.empresa_nome, empresaContato: d.empresa_contato, empresaTelefone: d.empresa_telefone,
+    executorTipo: d.executor_tipo, supplierId: d.supplier_id || null, empresaNome: d.empresa_nome, empresaContato: d.empresa_contato, empresaTelefone: d.empresa_telefone,
     responsavelExecucao: d.responsavel_execucao, materiais: d.materiais || [], materiaisOutros: d.materiais_outros,
     justificativa: d.justificativa, observacoes: d.observacoes,
     salesCardId: d.sales_card_id, amostra: situacaoAmostra(d), amostraValor: d.card_valor ? Number(d.card_valor) : null,
@@ -319,6 +322,12 @@ function lerCorpo(b: any, parcial: boolean) {
     if (!parcial || tem(k)) out[col] = String(b?.[k] ?? "").trim().slice(0, max) || null;
   }
   if (!parcial || tem("materiais")) out.materiais = Array.isArray(b?.materiais) ? b.materiais.map((x: any) => String(x).slice(0, 120)).filter(Boolean).slice(0, 40) : [];
+  if (!parcial || tem("supplierId")) out.supplier_id = String(b?.supplierId || "").trim().slice(0, 100) || null;
+  if (out.executor_tipo === "honest") out.supplier_id = null;
+  if (out.executor_tipo === "terceirizada") {
+    if (Array.isArray(out.materiais)) out.materiais = out.materiais.filter((m: string) => MATERIAIS_TERCEIRIZADA.includes(m));
+    if (tem("materiaisOutros") || !parcial) out.materiais_outros = null;
+  }
   const tipo = out.executor_tipo ?? (parcial ? undefined : "honest");
   if (tipo === "terceirizada" && (!parcial || tem("empresaNome")) && !out.empresa_nome) throw new Error("Informe a empresa que vai executar a degustação");
   return out;
@@ -334,7 +343,29 @@ async function podeVer(u: any, d: any): Promise<boolean> {
 export function registerDegustacoes(app: Express) {
   ensureTable().catch((e) => console.error("[degustacoes] ensureTable:", e?.message || e));
 
-  app.get("/api/degustacoes/materiais", authenticateUser, (_req, res) => res.json({ materiais: MATERIAIS_PADRAO }));
+  app.get("/api/degustacoes/materiais", authenticateUser, (_req, res) => res.json({ materiais: MATERIAIS_PADRAO, materiaisTerceirizada: MATERIAIS_TERCEIRIZADA }));
+
+  // Fornecedores cadastrados no Integra (quem executa a degustação terceirizada)
+  app.get("/api/degustacoes/fornecedores", authenticateUser, async (req: any, res: Response) => {
+    try {
+      if (String(req.currentUser?.role) === "motorista") return res.status(403).json({ message: "Sem acesso" });
+      const q = String(req.query.q || "").trim();
+      const dig = q.replace(/\D/g, "");
+      const like = `%${q}%`;
+      const filtro = q.length >= 2
+        ? sql`AND (name ILIKE ${like} OR company_name ILIKE ${like}${dig.length >= 3 ? sql` OR regexp_replace(coalesce(cnpj, cpf, ''), '[^0-9]', '', 'g') LIKE ${"%" + dig + "%"}` : sql``})`
+        : sql``;
+      let r: any[];
+      try {
+        r = rows(await db.execute(sql`SELECT id, name, company_name, cnpj, cpf, phone, contact_name FROM suppliers
+          WHERE coalesce(is_active, true) = true ${filtro} ORDER BY name LIMIT 40`));
+      } catch {
+        r = rows(await db.execute(sql`SELECT id, name, company_name, cnpj, cpf, phone, NULL AS contact_name FROM suppliers
+          WHERE coalesce(is_active, true) = true ${filtro} ORDER BY name LIMIT 40`));
+      }
+      res.json({ fornecedores: r.map((f) => ({ id: f.id, nome: f.name || f.company_name, razao: f.company_name || "", documento: f.cnpj || f.cpf || "", contato: f.contact_name || "", telefone: f.phone || "" })) });
+    } catch (e: any) { res.status(500).json({ message: e?.message || String(e) }); }
+  });
 
   // Busca de clientes (vendedor/telemarketing: só a própria carteira)
   app.get("/api/degustacoes/clientes", authenticateUser, async (req: any, res: Response) => {
@@ -427,9 +458,9 @@ export function registerDegustacoes(app: Express) {
       const c = lerCorpo(req.body, false);
       if (!c.local) c.local = [cli.address, cli.neighborhood, cli.city].filter(Boolean).join(" — ") || null;
       const ins = rows(await db.execute(sql`INSERT INTO degustacoes
-          (customer_id, seller_id, data, hora_inicio, hora_fim, local, executor_tipo, empresa_nome, empresa_contato, empresa_telefone,
+          (customer_id, seller_id, data, hora_inicio, hora_fim, local, executor_tipo, supplier_id, empresa_nome, empresa_contato, empresa_telefone,
            responsavel_execucao, materiais, materiais_outros, justificativa, observacoes, criado_por, criado_por_nome)
-        VALUES (${customerId}, ${cli.seller_id || null}, ${c.data}::date, ${c.hora_inicio}, ${c.hora_fim}, ${c.local}, ${c.executor_tipo},
+        VALUES (${customerId}, ${cli.seller_id || null}, ${c.data}::date, ${c.hora_inicio}, ${c.hora_fim}, ${c.local}, ${c.executor_tipo}, ${c.supplier_id ?? null},
           ${c.empresa_nome}, ${c.empresa_contato}, ${c.empresa_telefone}, ${c.responsavel_execucao}, ${JSON.stringify(c.materiais)}::jsonb,
           ${c.materiais_outros}, ${c.justificativa}, ${c.observacoes}, ${String(u.id)}, ${nomeDe(u)}) RETURNING id`));
       const id = String(ins[0].id);
