@@ -1,10 +1,10 @@
-import { useState, useMemo, useEffect, useCallback, memo } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef, memo } from "react";
 import { useQuery, useQueryClient } from "@/lib/queryClient";
 import { apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapPin, Users, Pencil, AlertCircle, X, RefreshCw, Copy, Check, Search, ChevronDown, ChevronRight } from "lucide-react";
@@ -118,6 +118,18 @@ const SITUACOES: Array<{ label: string; param: string; sit: string; color: strin
 const SITUACAO_OPTIONS = SITUACOES.map((x) => x.label);
 const DIAS_OPTIONS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta'];
 const PERIODICIDADE_OPTIONS = ['Semanal', 'Quinzenal', 'Mensal'];
+// 🗺️ O Leaflet mede o container UMA vez; se a altura muda depois (recolher filtros/legenda,
+// redimensionar a janela), ele continua desenhando no tamanho antigo e sobra faixa cinza.
+// invalidateSize() a cada mudanca de altura resolve.
+function AjustarTamanhoMapa({ altura }: { altura: string }) {
+  const map = useMap();
+  useEffect(() => {
+    const t = setTimeout(() => map.invalidateSize(), 0);
+    return () => clearTimeout(t);
+  }, [map, altura]);
+  return null;
+}
+
 // Atendimento: vem de customers.virtual_service. LEAD não tem essa marca — conta como Presencial.
 const ATENDIMENTO_OPTIONS = ['Presencial', 'Virtual'];
 const atendimentoDoPonto = (c: any) => (c?.virtualService === true ? 'Virtual' : 'Presencial');
@@ -695,6 +707,38 @@ export default function ClientsMap() {
       return nova;
     });
   }, []);
+  // 🔎 FILTROS RECOLHÍVEIS: mesma ideia da legenda. Quem já escolheu o recorte quer o MAPA,
+  // não a barra de filtros — recolher devolve a barra inteira de volta para o mapa.
+  const [filtrosAbertos, setFiltrosAbertos] = useState<boolean>(() => {
+    try { return localStorage.getItem('mapa:filtros') !== 'fechada'; } catch { return true; }
+  });
+  const alternarFiltros = useCallback(() => {
+    setFiltrosAbertos((v) => {
+      const nova = !v;
+      try { localStorage.setItem('mapa:filtros', nova ? 'aberta' : 'fechada'); } catch { /* sem localStorage, só nao lembra */ }
+      return nova;
+    });
+  }, []);
+  // 🗺️ O MAPA TEM PRIORIDADE: em vez de uma altura fixa (que sobrava da tela e obrigava a rolar
+  // POR BAIXO do bloco congelado — era isso que dava a sensação de filtro em cima do mapa), o
+  // mapa recebe exatamente o que sobra da janela depois do cabeçalho do app e do bloco de
+  // filtros. Medimos o bloco de verdade com ResizeObserver, porque a altura dele muda ao
+  // recolher a legenda/filtros, ao quebrar linha dos filtros e ao redimensionar a janela.
+  const blocoRef = useRef<HTMLDivElement | null>(null);
+  const [alturaBloco, setAlturaBloco] = useState(0);
+  useEffect(() => {
+    const el = blocoRef.current;
+    if (!el) return;
+    const medir = () => setAlturaBloco(el.getBoundingClientRect().height);
+    medir();
+    const ro = new ResizeObserver(medir);
+    ro.observe(el);
+    window.addEventListener('resize', medir);
+    return () => { ro.disconnect(); window.removeEventListener('resize', medir); };
+  }, []);
+  // 56px = cabeçalho do app; 32px = respiros do Layout e do Card do mapa. Piso de 360px para
+  // o mapa nunca virar uma faixa inútil em tela pequena.
+  const alturaMapa = `max(360px, calc(100vh - ${Math.round(alturaBloco) + 88}px))`;
   // 📋 Copiar o nome do cliente direto do card do pin (para colar no WhatsApp, no Omie etc.).
   // navigator.clipboard exige HTTPS/permissao; o textarea + execCommand cobre o resto.
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
@@ -1099,50 +1143,57 @@ export default function ClientsMap() {
   }
 
   return (
-    <div className="space-y-6" data-testid="clients-map-page">
-      {/* 🧊 CABECALHO CONGELADO: titulo + contador + filtros ficam fixos enquanto o mapa rola.
+    <div className="space-y-3" data-testid="clients-map-page">
+      {/* 🧊 CABECALHO CONGELADO: uma linha so (titulo + contador + acoes) e a barra de filtros.
           z acima de 1000 porque os panes do Leaflet usam ate 1000 e passariam por cima.
-          top-14 (56px) = altura do cabecalho do app: com top-0 o bloco colava POR CIMA dele. */}
-      <div className="sticky top-14 z-[1100] bg-background pt-2 pb-2 space-y-3 shadow-[0_2px_6px_rgba(0,0,0,0.06)]">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Mapa de Clientes</h2>
+          top-14 (56px) = altura do cabecalho do app: com top-0 o bloco colava POR CIMA dele.
+          A altura deste bloco e medida (blocoRef) e descontada do mapa — ver alturaMapa. */}
+      <div ref={blocoRef} className="sticky top-14 z-[1100] bg-background pt-2 pb-2 space-y-2 shadow-[0_2px_6px_rgba(0,0,0,0.06)]">
+      {/* Cabecalho em UMA linha: titulo, contador e acoes juntos (antes eram 3 blocos empilhados,
+          ~120px que saiam do mapa sem acrescentar informacao nenhuma). */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-3 min-w-0">
+          <h2 className="text-lg font-bold flex items-center gap-2">
+            <MapPin className="h-5 w-5 text-blue-600" />
+            Mapa de Clientes
+          </h2>
+          <span className="flex items-center gap-1.5 text-sm text-muted-foreground" data-testid="text-map-count">
+            <Users className="h-4 w-4" />
+            {activeCustomersWithCoords.length} pontos mapeados
+            {situacoes.length > 0 ? ` (${situacoes.join(', ')})` : ' (todas as situações)'}
+          </span>
+        </div>
         <div className="flex items-center gap-2">
+          {/* Mostrar/esconder a barra de filtros inteira — o mapa cresce na hora. */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={alternarFiltros}
+            aria-expanded={filtrosAbertos}
+            title={filtrosAbertos ? 'Recolher os filtros e dar a tela ao mapa' : 'Mostrar os filtros'}
+            data-testid="toggle-filtros-map"
+          >
+            {filtrosAbertos ? <ChevronDown className="h-4 w-4 mr-1" /> : <ChevronRight className="h-4 w-4 mr-1" />}
+            Filtros
+          </Button>
+          {/* Recarrega do zero as situacoes visiveis E a lista de vendedores dos cadastros. */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={atualizarTudo}
+            disabled={atualizando}
+            data-testid="button-refresh-map"
+          >
+            <RefreshCw className={`h-4 w-4 mr-2 ${atualizando ? 'animate-spin' : ''}`} />
+            {atualizando ? 'Atualizando...' : 'Atualizar'}
+          </Button>
           <GeocodeAllButton />
           <BackToDashboardButton />
         </div>
       </div>
+      {filtrosAbertos && (
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2">
-              <MapPin className="h-6 w-6 text-blue-600" />
-              Localização dos Clientes
-            </span>
-            {/* Recarrega do zero as situacoes visiveis E a lista de vendedores dos cadastros. */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={atualizarTudo}
-              disabled={atualizando}
-              data-testid="button-refresh-map"
-            >
-              <RefreshCw className={`h-4 w-4 mr-2 ${atualizando ? 'animate-spin' : ''}`} />
-              {atualizando ? 'Atualizando...' : 'Atualizar'}
-            </Button>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center gap-4 text-sm text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4" />
-              <span data-testid="text-map-count">
-                {activeCustomersWithCoords.length} pontos mapeados
-                {situacoes.length > 0 ? ` (${situacoes.join(', ')})` : ' (todas as situações)'}
-              </span>
-            </div>
-          </div>
-          
+        <CardContent className="space-y-3 py-3">
           {/* Filtros */}
           <div className="flex gap-4 flex-wrap items-end">
             <div className="flex-1 min-w-[200px]">
@@ -1292,8 +1343,10 @@ export default function ClientsMap() {
           </div>
         </CardContent>
       </Card>
+      )}
 
-      {/* Legenda — compacta, e faz parte do bloco congelado (o mapa rola por baixo dela) */}
+      {/* Legenda — compacta, e faz parte do bloco congelado */}
+      {filtrosAbertos && (
       <Card>
         <CardHeader className="py-2 px-4">
           <CardTitle className="text-sm">
@@ -1382,30 +1435,33 @@ export default function ClientsMap() {
         </CardContent>
         )}
       </Card>
+      )}
       </div>
 
-      {/* Mapa */}
+      {/* Mapa — ocupa TODO o espaco que sobra da janela (alturaMapa), entao a pagina nao rola e
+          o bloco congelado nunca fica por cima dele. */}
       <Card>
         <CardContent className="p-0">
           {isLoading ? (
-            <div className="h-[calc(100vh-320px)] min-h-[600px] flex items-center justify-center">
+            <div className="flex items-center justify-center" style={{ height: alturaMapa }}>
               <p className="text-muted-foreground">Carregando mapa...</p>
             </div>
           ) : activeCustomersWithCoords.length > 0 ? (
             <MapContainer
               center={mapCenter}
               zoom={12}
-              style={{ height: 'calc(100vh - 320px)', minHeight: '600px', width: '100%' }}
+              style={{ height: alturaMapa, width: '100%' }}
               data-testid="map-container"
             >
               <TileLayer
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
+              <AjustarTamanhoMapa altura={alturaMapa} />
               {marcadores}
             </MapContainer>
           ) : (
-            <div className="h-[calc(100vh-320px)] min-h-[600px] flex items-center justify-center">
+            <div className="flex items-center justify-center" style={{ height: alturaMapa }}>
               <div className="text-center space-y-2">
                 <MapPin className="h-12 w-12 mx-auto text-gray-300" />
                 <p className="text-muted-foreground">
