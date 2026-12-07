@@ -31,6 +31,13 @@ export function primeiroNomeContato(nome: any): string {
   return "";
 }
 
+// Cadastros PF cujo "nome" é na verdade nome de estabelecimento (ex.: "ACQUA BISTRO"): o 1º nome
+// viraria "Acqua", que não é pessoa. Nesses casos o contato fica como está (para o vendedor preencher).
+const EMPRESA = /\b(LTDA|EIRELI|EPP|MEI|COMPANY|CIA|RESTAURANTE|LANCHONETE|PADARIA|PANIFICADORA|MERCEARIA|EMPORIO|BAR|DISTRIBUIDORA|SUPERMERCADO|MERCADO|MINIMERCADO|ACAI|CAFE|COFFEE|CAFETERIA|PIZZARIA|ESPETINHO|MARMITEX|MARMITARIA|CONVENIENCIA|LOJA|COMERCIO|HORTIFRUTI|SACOLAO|SORVETERIA|HAMBURGUERIA|BURGER|CENTER|DOCERIA|CONFEITARIA|BISTRO|ACADEMIA|HOTEL|POUSADA|CLUBE|IGREJA|ESCOLA|COLEGIO|GASTRONOMIA|ALIMENTOS|BEBIDAS|CHURRASCARIA|PASTELARIA|BOUTIQUE|STUDIO|ESTUDIO|SALAO|BARBEARIA|FARMACIA|DROGARIA|POSTO|ATACADO|ATACAREJO|ADEGA|CHOPERIA|CERVEJARIA|EMPREENDIMENTOS|SERVICOS|SOLUCOES|GRUPO|ASSOCIACAO|INSTITUTO)\b/;
+export function nomePareceEmpresa(nome: any): boolean {
+  return EMPRESA.test(semAcento(String(nome ?? "")).toUpperCase());
+}
+
 /** Contato que conta como "não preenchido". */
 export function contatoVazio(v: any): boolean {
   const s = String(v ?? "").trim();
@@ -45,6 +52,7 @@ const nomeBase = (c: any): string => String(c?.name || c?.companyName || c?.comp
 /** Para o INSERT: devolve o contato a usar (ou undefined = não mexe). */
 export function contatoPadraoPF(c: any): string | undefined {
   if (!ehPF(c) || !contatoVazio(c?.contact)) return undefined;
+  if (nomePareceEmpresa(nomeBase(c))) return undefined;
   const p = primeiroNomeContato(nomeBase(c));
   return p || undefined;
 }
@@ -84,11 +92,42 @@ export async function varrerContatoPF(): Promise<{ preenchidos: number; semNome:
   return { preenchidos, semNome };
 }
 
+/**
+ * Desfaz o preenchimento automático feito na 1ª varredura (07/dez/2026) em cadastros PF com nome
+ * de estabelecimento (ex.: "ACQUA BISTRO" → "Acqua"). Só mexe se o contato ainda é exatamente o
+ * que o sistema gravou e se há o registro do sistema no histórico. Volta para vazio e registra.
+ */
+export async function desfazerContatoEmpresaPF(): Promise<number> {
+  const r = rows(await db.execute(sql`
+    SELECT DISTINCT c.id, c.name, c.company_name, c.fantasy_name, c.contact, h.old_value
+      FROM customers c
+      JOIN customer_change_history h ON h.customer_id = c.id AND h.field = 'contact' AND h.source = 'auto-contato-pf'
+     WHERE c.customer_type = 'pessoa_fisica' AND c.contact IS NOT NULL AND c.contact = h.new_value`));
+  let n = 0;
+  for (const c of r) {
+    const base = nomeBase(c);
+    if (!nomePareceEmpresa(base)) continue;
+    if (String(c.contact) !== primeiroNomeContato(base)) continue;
+    const volta = c.old_value == null || String(c.old_value).trim() === "" ? null : String(c.old_value);
+    await db.execute(sql`UPDATE customers SET contact = ${volta} WHERE id = ${String(c.id)}`);
+    try {
+      await logCustomerChanges({ customerId: String(c.id), before: { contact: c.contact }, changes: { contact: volta }, actor: { id: null, name: "Sistema (contato PF = 1º nome)" }, source: "auto-contato-pf-desfeito" });
+    } catch (_e) { /* best-effort */ }
+    n++;
+  }
+  if (n) console.log(`👤 [contato-pf] ${n} contato(s) automático(s) desfeito(s) em cadastro PF com nome de estabelecimento`);
+  return n;
+}
+
 let iniciado = false;
 export function iniciarContatoPF(): void {
   if (iniciado) return;
   iniciado = true;
-  const rodar = () => { varrerContatoPF().catch((e) => console.warn("[contato-pf] varredura:", e?.message)); };
+  const rodar = () => {
+    desfazerContatoEmpresaPF()
+      .catch((e) => console.warn("[contato-pf] desfazer:", e?.message))
+      .finally(() => { varrerContatoPF().catch((e) => console.warn("[contato-pf] varredura:", e?.message)); });
+  };
   setTimeout(rodar, 90 * 1000);
   setInterval(rodar, 60 * 60 * 1000);
 }
