@@ -698,7 +698,13 @@ export default function ClientsMap() {
   // menos na tela. Recolher devolve ~200px de mapa. A escolha fica no localStorage — quem
   // recolheu não quer recolher de novo a cada visita (em aba anônima o acesso falha: try/catch).
   const [legendaAberta, setLegendaAberta] = useState<boolean>(() => {
-    try { return localStorage.getItem('mapa:legenda') !== 'fechada'; } catch { return true; }
+    try {
+      const v = localStorage.getItem('mapa:legenda');
+      if (v === 'fechada') return false;
+      if (v === 'aberta') return true;
+      // Sem preferencia salva: no celular comeca RECOLHIDA — o mapa tem prioridade na tela.
+      return typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+    } catch { return true; }
   });
   const alternarLegenda = useCallback(() => {
     setLegendaAberta((v) => {
@@ -710,7 +716,13 @@ export default function ClientsMap() {
   // 🔎 FILTROS RECOLHÍVEIS: mesma ideia da legenda. Quem já escolheu o recorte quer o MAPA,
   // não a barra de filtros — recolher devolve a barra inteira de volta para o mapa.
   const [filtrosAbertos, setFiltrosAbertos] = useState<boolean>(() => {
-    try { return localStorage.getItem('mapa:filtros') !== 'fechada'; } catch { return true; }
+    try {
+      const v = localStorage.getItem('mapa:filtros');
+      if (v === 'fechada') return false;
+      if (v === 'aberta') return true;
+      // Sem preferencia salva: no celular comeca RECOLHIDO — o mapa tem prioridade na tela.
+      return typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+    } catch { return true; }
   });
   const alternarFiltros = useCallback(() => {
     setFiltrosAbertos((v) => {
