@@ -39,12 +39,10 @@ const COR_AGENDA = "#16a34a";
 const MARCADOR = (n: number) => `[DEGUSTAÇÃO ${numeroFmt(n)}]`;
 
 export const MATERIAIS_PADRAO = [
-  "Mesa", "Balcão", "Tambor", "Toalha de mesa", "Copos descartáveis (50 ml)", "Guardanapos", "Caixa térmica", "Gelo",
+  "Mesa / Balcão / Tambor", "Toalha de mesa", "Copos descartáveis (50 ml)", "Guardanapos", "Caixa térmica", "Gelo",
   "Bandeja", "Banner", "Wind banner", "Display de produto", "Folder", "Tabela de preços", "Avental", "Uniforme Honest",
   "Lixeira", "Saco de lixo", "Extensão elétrica",
 ];
-// Com empresa terceirizada ela leva o material; só se pergunta o que o ponto precisa oferecer.
-export const MATERIAIS_TERCEIRIZADA = ["Mesa", "Balcão", "Tambor"];
 
 const rows = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 const numeroFmt = (n: number) => "DG-" + String(n || 0).padStart(4, "0");
@@ -324,10 +322,7 @@ function lerCorpo(b: any, parcial: boolean) {
   if (!parcial || tem("materiais")) out.materiais = Array.isArray(b?.materiais) ? b.materiais.map((x: any) => String(x).slice(0, 120)).filter(Boolean).slice(0, 40) : [];
   if (!parcial || tem("supplierId")) out.supplier_id = String(b?.supplierId || "").trim().slice(0, 100) || null;
   if (out.executor_tipo === "honest") out.supplier_id = null;
-  if (out.executor_tipo === "terceirizada") {
-    if (Array.isArray(out.materiais)) out.materiais = out.materiais.filter((m: string) => MATERIAIS_TERCEIRIZADA.includes(m));
-    if (tem("materiaisOutros") || !parcial) out.materiais_outros = null;
-  }
+
   const tipo = out.executor_tipo ?? (parcial ? undefined : "honest");
   if (tipo === "terceirizada" && (!parcial || tem("empresaNome")) && !out.empresa_nome) throw new Error("Informe a empresa que vai executar a degustação");
   return out;
@@ -343,7 +338,7 @@ async function podeVer(u: any, d: any): Promise<boolean> {
 export function registerDegustacoes(app: Express) {
   ensureTable().catch((e) => console.error("[degustacoes] ensureTable:", e?.message || e));
 
-  app.get("/api/degustacoes/materiais", authenticateUser, (_req, res) => res.json({ materiais: MATERIAIS_PADRAO, materiaisTerceirizada: MATERIAIS_TERCEIRIZADA }));
+  app.get("/api/degustacoes/materiais", authenticateUser, (_req, res) => res.json({ materiais: MATERIAIS_PADRAO }));
 
   // Fornecedores cadastrados no Integra (quem executa a degustação terceirizada)
   app.get("/api/degustacoes/fornecedores", authenticateUser, async (req: any, res: Response) => {

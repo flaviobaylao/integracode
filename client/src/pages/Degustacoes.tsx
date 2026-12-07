@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import BackToDashboardButton from "@/components/BackToDashboardButton";
 import SaleModal from "@/components/SaleModal";
+import { VoiceDictateButton } from "@/components/VoiceDictateButton";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,7 +58,7 @@ const dtBR = (s?: string | null) => { if (!s) return ""; const d = new Date(s); 
 const erroMsg = (e: any) => { const t = String(e?.message || e || "Erro"); const i = t.indexOf("{"); if (i >= 0) { try { return JSON.parse(t.slice(i)).message || t; } catch { /* texto cru */ } } return t.replace(/^\d{3}:\s*/, ""); };
 // Degustações antigas gravavam itens combinados ("Mesa / balcão"); hoje cada material é um flag.
 const MATERIAIS_LEGADO: Record<string, string[]> = {
-  "Mesa / balcão": ["Mesa", "Balcão"], "Caixa térmica / gelo": ["Caixa térmica", "Gelo"], "Banner / wind banner": ["Banner", "Wind banner"],
+  "Mesa / balcão": ["Mesa / Balcão / Tambor"], "Mesa": ["Mesa / Balcão / Tambor"], "Balcão": ["Mesa / Balcão / Tambor"], "Tambor": ["Mesa / Balcão / Tambor"], "Caixa térmica / gelo": ["Caixa térmica", "Gelo"], "Banner / wind banner": ["Banner", "Wind banner"],
   "Folder / tabela de preços": ["Folder", "Tabela de preços"], "Avental / uniforme Honest": ["Avental", "Uniforme Honest"], "Lixeira / saco de lixo": ["Lixeira", "Saco de lixo"],
 };
 const separarMateriais = (l: string[]) => Array.from(new Set(l.flatMap((m) => MATERIAIS_LEGADO[m] || [m])));
@@ -103,7 +104,6 @@ export default function Degustacoes() {
   const [resumo, setResumo] = useState<{ status: string; n: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [materiaisPadrao, setMateriaisPadrao] = useState<string[]>([]);
-  const [materiaisTerc, setMateriaisTerc] = useState<string[]>(["Mesa", "Balcão", "Tambor"]);
   const [qForn, setQForn] = useState("");
   const [fornecedores, setFornecedores] = useState<{ id: string; nome: string; razao: string; documento: string; contato: string; telefone: string }[]>([]);
   const [buscandoForn, setBuscandoForn] = useState(false);
@@ -136,7 +136,7 @@ export default function Degustacoes() {
     finally { setLoading(false); }
   }, [filtro, toast]);
   useEffect(() => { carregar(); }, [carregar]);
-  useEffect(() => { apiRequest("GET", "/api/degustacoes/materiais").then((d) => { setMateriaisPadrao(d.materiais || []); if (d.materiaisTerceirizada) setMateriaisTerc(d.materiaisTerceirizada); }).catch(() => {}); }, []);
+  useEffect(() => { apiRequest("GET", "/api/degustacoes/materiais").then((d) => { setMateriaisPadrao(d.materiais || []); }).catch(() => {}); }, []);
 
   // ?id=... abre o detalhe direto (link do chamado e da agenda)
   useEffect(() => {
@@ -178,11 +178,9 @@ export default function Degustacoes() {
     return () => clearTimeout(t);
   }, [qForn, formAberto, form.executorTipo, form.supplierId]);
 
-  const materiaisVisiveis = form.executorTipo === "terceirizada" ? materiaisTerc : materiaisPadrao;
+  const materiaisVisiveis = materiaisPadrao;
   const escolherExecutor = (tipo: "honest" | "terceirizada") => setForm((f) => ({
     ...f, executorTipo: tipo,
-    materiais: tipo === "terceirizada" ? f.materiais.filter((m) => materiaisTerc.includes(m)) : f.materiais,
-    materiaisOutros: tipo === "terceirizada" ? "" : f.materiaisOutros,
     ...(tipo === "honest" ? { supplierId: "", empresaNome: "", empresaContato: "", empresaTelefone: "" } : {}),
   }));
 
@@ -394,13 +392,15 @@ export default function Degustacoes() {
             </div>
             <div><Label>Local</Label><Input placeholder="Endereço / ponto dentro da loja" value={form.local} onChange={(e) => set("local", e.target.value)} /></div>
             <div>
-              <Label>Justificativa da Ação / Detalhes do Cliente</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label>Justificativa da Ação / Detalhes do Cliente</Label>
+                <VoiceDictateButton onText={(t) => setForm((f) => ({ ...f, justificativa: (f.justificativa ? f.justificativa.trim() + " " : "") + t }))} className="h-8 shrink-0" testId="button-mic-justificativa" />
+              </div>
               <Textarea rows={3} placeholder="Por que fazer a degustação neste cliente, perfil da loja, público, oportunidade…" value={form.justificativa} onChange={(e) => set("justificativa", e.target.value)} />
             </div>
 
             <div>
               <Label>Materiais necessários</Label>
-              {form.executorTipo === "terceirizada" && <div className="text-xs text-muted-foreground mt-0.5">A empresa terceirizada leva o próprio material. Marque só o que o ponto precisa oferecer.</div>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-1">
                 {materiaisVisiveis.map((m) => (
                   <label key={m} className="flex items-center gap-2 text-sm cursor-pointer">
@@ -408,11 +408,14 @@ export default function Degustacoes() {
                   </label>
                 ))}
               </div>
-              {form.executorTipo === "honest" && <Input className="mt-2" placeholder="Outros materiais…" value={form.materiaisOutros} onChange={(e) => set("materiaisOutros", e.target.value)} />}
+              <Input className="mt-2" placeholder="Outros materiais…" value={form.materiaisOutros} onChange={(e) => set("materiaisOutros", e.target.value)} />
             </div>
 
             <div>
-              <Label>Observações</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label>Observações</Label>
+                <VoiceDictateButton onText={(t) => setForm((f) => ({ ...f, observacoes: (f.observacoes ? f.observacoes.trim() + " " : "") + t }))} className="h-8 shrink-0" testId="button-mic-observacoes" />
+              </div>
               <Textarea rows={4} placeholder="Sabores, abordagem, ação comercial, cuidados… (vão para o chamado e para o bloqueio da amostra)" value={form.observacoes} onChange={(e) => set("observacoes", e.target.value)} />
             </div>
           </div>
