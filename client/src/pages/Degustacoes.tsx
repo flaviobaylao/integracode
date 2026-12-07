@@ -140,7 +140,9 @@ export default function Degustacoes() {
 
   // ?id=... abre o detalhe direto (link do chamado e da agenda)
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("id");
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get("novo") === "1") { novo(); window.history.replaceState(null, "", "/degustacoes"); }
+    const id = qs.get("id");
     if (id) setDetId(id);
   }, []);
 

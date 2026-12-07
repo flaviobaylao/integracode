@@ -503,9 +503,14 @@ export default function Chamados() {
               <p className="text-sm text-gray-500">Solicitações para Administração, Comercial, Indústria e Adm/Logística/Financeiro</p>
             </div>
           </div>
-          <Button className="bg-green-700 hover:bg-green-800 text-white h-11 px-5" onClick={() => setNovoAberto(true)} data-testid="button-novo-chamado">
-            + Abrir chamado
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="h-11 px-4 border-green-700 text-green-800" onClick={() => { window.location.href = "/degustacoes?novo=1"; }} data-testid="button-solicitar-degustacao">
+              <i className="fas fa-wine-glass mr-2" />Solicitar degustação
+            </Button>
+            <Button className="bg-green-700 hover:bg-green-800 text-white h-11 px-5" onClick={() => setNovoAberto(true)} data-testid="button-novo-chamado">
+              + Abrir chamado
+            </Button>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2" role="tablist">

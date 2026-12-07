@@ -308,6 +308,7 @@ export default function Layout({ children, activeView, setActiveView, user }: La
       icon: 'fas fa-ticket-alt',
       items: [
         { id: 'chamados', label: 'Chamados', icon: 'fas fa-ticket-alt', available: true, badge: chamadosBadge > 0 ? chamadosBadge : null },
+        { id: 'degustacoes', label: 'Promoção de Degustações', icon: 'fas fa-wine-glass', available: !isMotorista, badge: null },
         { id: 'viagens', label: 'Programação de Viagens e Outras Despesas', icon: 'fas fa-suitcase-rolling', available: true, badge: null },
         { id: 'reembolsos', label: 'Reembolso de Despesas', icon: 'fas fa-receipt', available: true, badge: null },
       ],
@@ -332,7 +333,6 @@ export default function Layout({ children, activeView, setActiveView, user }: La
         { id: 'tabela-precos', label: 'Tabela de Preços', icon: 'fas fa-tags', available: canAccessReports, badge: null },
         { id: 'precos-grade', label: 'Preços (Grade)', icon: 'fas fa-table', available: canAccessReports, badge: null },
         { id: 'comodatos', label: 'Contratos de Comodato', icon: 'fas fa-snowflake', available: canAccessReports, badge: null },
-        { id: 'degustacoes', label: 'Promoção de Degustações', icon: 'fas fa-wine-glass', available: !isMotorista, badge: null },
       ],
     },
     {
