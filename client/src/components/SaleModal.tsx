@@ -63,6 +63,8 @@ const TROCA_MAX_FOTOS = 3;
 
 export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps) {
   const ehDegustacao = (salesCard as any)?.source === 'degustacao';
+  // Amostra de degustação: dias da semana para ENTREGA (vão no card, não mexem nos dias de visita do cliente)
+  const [entregaDias, setEntregaDias] = useState<string[]>([]);
   const { toast } = useToast();
   const [, navigate] = useLocation();
   
@@ -472,6 +474,8 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       setExclusiveVehicle(card.exclusiveVehicle || false);
       setVehicleTypes(card.vehicleTypes || []);
       
+      setEntregaDias(Array.isArray(card.deliveryWeekdays) ? card.deliveryWeekdays : []);
+
       // Carregar localização
       if (card.customerLatitude && card.customerLongitude) {
         setCustomerLocation({
@@ -610,6 +614,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       operationType,
       boletoDays,
       deliveryTimeSlots: selectedWeekdaySlots,
+      ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
       customerLatitude: customerLocation.latitude ? parseFloat(customerLocation.latitude) : null,
       customerLongitude: customerLocation.longitude ? parseFloat(customerLocation.longitude) : null,
@@ -834,7 +839,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
   const confirmSale = async () => {
     if (!validarComprador()) return;
     // Atualizar weekdays do cliente se admin alterou
-    await updateCustomerWeekdaysIfChanged();
+    if (!ehDegustacao) await updateCustomerWeekdaysIfChanged();
     
     const saleData = {
       items: saleItems,
@@ -842,6 +847,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       operationType,
       boletoDays,
       deliveryTimeSlots: selectedWeekdaySlots,
+      ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
       customerLatitude: customerLocation.latitude ? parseFloat(customerLocation.latitude) : null,
       customerLongitude: customerLocation.longitude ? parseFloat(customerLocation.longitude) : null,
@@ -862,7 +868,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
   // Salvar como rascunho
   const saveDraft = async () => {
     // Atualizar weekdays do cliente se admin alterou
-    await updateCustomerWeekdaysIfChanged();
+    if (!ehDegustacao) await updateCustomerWeekdaysIfChanged();
     
     const saleData = {
       items: saleItems,
@@ -870,6 +876,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       operationType,
       boletoDays,
       deliveryTimeSlots: selectedWeekdaySlots,
+      ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
       customerLatitude: customerLocation.latitude ? parseFloat(customerLocation.latitude) : null,
       customerLongitude: customerLocation.longitude ? parseFloat(customerLocation.longitude) : null,
@@ -888,7 +895,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
   const handleCheckout = async () => {
     if (!validarComprador()) return;
     // Atualizar weekdays do cliente se admin alterou
-    await updateCustomerWeekdaysIfChanged();
+    if (!ehDegustacao) await updateCustomerWeekdaysIfChanged();
     
     const saleData = {
       items: saleItems,
@@ -896,6 +903,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       operationType,
       boletoDays,
       deliveryTimeSlots: selectedWeekdaySlots,
+      ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
       customerLatitude: customerLocation.latitude ? parseFloat(customerLocation.latitude) : null,
       customerLongitude: customerLocation.longitude ? parseFloat(customerLocation.longitude) : null,
@@ -1521,9 +1529,8 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                   </div>
                 )}
 
-                {ehDegustacao && (<p className="text-xs text-muted-foreground">Amostra de degustação: localização e logística de entrega vêm do cadastro do cliente.</p>)}
-                {!ehDegustacao && (<>
-                {/* Localização do Cliente */}
+                {/* Localização do Cliente (amostra de degustação usa a do cadastro) */}
+                {!ehDegustacao && (
                 <div className="space-y-2">
                   <Label className="text-sm flex items-center gap-2">
                     <MapPin className="h-4 w-4" />
@@ -1553,8 +1560,30 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                     {isCapturingLocation ? 'Capturando...' : 'Capturar GPS'}
                   </Button>
                 </div>
+                )}
+
+                {/* Amostra de degustação: dias da semana para ENTREGA */}
+                {ehDegustacao && (
+                <div className="space-y-3 border-t border-gray-200 pt-4 bg-blue-50 p-3 rounded-lg">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="h-4 w-4 text-blue-600" />
+                    <Label className="text-sm font-medium text-blue-900">Dias da Semana para Entrega</Label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    {[['Seg','Seg'],['Ter','Ter'],['Qua','Qua'],['Qui','Qui'],['Sex','Sex'],['Sab','Sáb'],['Dom','Dom']].map(([v, l]) => (
+                      <div key={v} className="flex items-center space-x-2">
+                        <Checkbox id={`entrega-dia-${v}`} checked={entregaDias.includes(v)}
+                          onCheckedChange={(c) => setEntregaDias((p) => c ? Array.from(new Set([...p, v])) : p.filter((d) => d !== v))}
+                          data-testid={`checkbox-entrega-dia-${v}`} />
+                        <Label htmlFor={`entrega-dia-${v}`} className="text-sm cursor-pointer">{l}</Label>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                )}
 
                 {/* Dias da Semana de Visita */}
+                {!ehDegustacao && (
                 <div className="space-y-3 border-t border-gray-200 pt-4 bg-blue-50 p-3 rounded-lg">
                   <div className="flex items-center gap-2 justify-between">
                     <div className="flex items-center gap-2">
@@ -1612,9 +1641,10 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                     </div>
                   )}
                 </div>
+                )}
 
-                {/* Veículo Exclusivo - Somente Admin */}
-                {isAdministrative && (
+                {/* Veículo Exclusivo - Somente Admin (fora da amostra de degustação) */}
+                {isAdministrative && !ehDegustacao && (
                   <div className="space-y-3 border-t border-gray-200 pt-4 bg-orange-50 p-3 rounded-lg">
                     <div className="flex items-center gap-2">
                       <Truck className="h-4 w-4 text-orange-600" />
@@ -1720,7 +1750,6 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                     )}
                   </div>
                 </div>
-                </>)}
 
                 {/* Alerta de Bloqueio */}
                 {hasOverdueDebt && (

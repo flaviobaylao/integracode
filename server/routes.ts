@@ -16878,6 +16878,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         saveForReuse,
         exclusiveVehicle,
         vehicleTypes,
+        deliveryWeekdays,
         deliveryPointId
       } = req.body;
       
@@ -17011,6 +17012,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           customerLongitude: customerLongitude,
           exclusiveVehicle: exclusiveVehicle || false,
           vehicleTypes: vehicleTypes || [],
+          ...(Array.isArray(deliveryWeekdays) ? { deliveryWeekdays } : {}),
           deliveryPointId: deliveryPointId || null,
           notes: (salesCard.notes || '') + `\n\nPedido bloqueado: ${blockDetails}`
         };
@@ -17061,6 +17063,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         customerLongitude: customerLongitude,
         exclusiveVehicle: exclusiveVehicle || false,
         vehicleTypes: vehicleTypes || [],
+        // Amostra de degustação escolhe os dias da semana para entrega (vai só no card)
+        ...(Array.isArray(deliveryWeekdays) ? { deliveryWeekdays } : {}),
         // PONTO DE ENTREGA sem CNPJ (rede de clientes): o pedido e' do CNPJ do
         // cliente, mas a mercadoria desce neste endereco. Pedido comum manda null.
         deliveryPointId: deliveryPointId || null
@@ -17175,6 +17179,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         boletoDays,
         exclusiveVehicle,
         vehicleTypes,
+        deliveryWeekdays,
         deliveryPointId
       } = req.body;
       
@@ -17197,6 +17202,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         customerLongitude: customerLongitude,
         exclusiveVehicle: exclusiveVehicle || false,
         vehicleTypes: vehicleTypes || [],
+        ...(Array.isArray(deliveryWeekdays) ? { deliveryWeekdays } : {}),
         deliveryPointId: deliveryPointId || null
       };
 
