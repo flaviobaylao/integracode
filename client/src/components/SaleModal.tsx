@@ -1130,7 +1130,9 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className={`grid ${ehDegustacao ? 'grid-cols-1' : 'grid-cols-2'} gap-3`}>
+                {/* Amostra de degustação: sem checkout — só Voltar, Salvar rascunho e Confirmar */}
+                {!ehDegustacao && (
                 <Button 
                   onClick={handleCheckout}
                   disabled={finalizeSaleMutation.isPending}
@@ -1146,6 +1148,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                     </>
                   )}
                 </Button>
+                )}
                 
                 <Button 
                   onClick={confirmSale}
