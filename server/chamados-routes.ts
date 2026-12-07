@@ -497,7 +497,7 @@ export function registerChamados(app: Express) {
           (SELECT max(m.created_at) FROM chamado_mensagens m WHERE m.chamado_id = c.id) AS ultima_atividade,
           (SELECT count(*) FROM chamado_anexos a WHERE a.chamado_id = c.id)::int AS anexos,
           (SELECT count(*) FROM chamado_consultas q WHERE q.chamado_id = c.id)::int AS consultas
-          ${temDeg ? sql`, EXISTS (SELECT 1 FROM degustacoes d WHERE d.chamado_id = c.id) AS eh_degustacao` : sql`, false AS eh_degustacao`}
+          ${temDeg ? sql`, (SELECT d.id FROM degustacoes d WHERE d.chamado_id = c.id LIMIT 1) AS degustacao_id` : sql`, NULL AS degustacao_id`}
         FROM chamados c
         WHERE ${filtro}
           AND c.created_at >= (${de}::date + interval '3 hours')
@@ -510,20 +510,60 @@ export function registerChamados(app: Express) {
         return /[zZ]$|[+-]\d\d(:?\d\d)?$/.test(t) ? t.replace(" ", "T") : t.replace(" ", "T") + "Z";
       };
       const destMap = new Map(destinos.map((d) => [d.key, d]));
-      const tipoDe = (c: any) => {
+      // Pedido vinculado (Viagem / Reembolso pelo link da descrição; Degustação pelo chamado_id)
+      const vinculo = (c: any): { tipo: string; id: string | null } => {
         const d = String(c.descricao || "");
-        if (/\/reembolsos\?id=/.test(d)) return "Reembolso";
-        if (/\/viagens\?id=/.test(d)) return "Viagem";
-        if (c.eh_degustacao) return "Degustação";
-        return "Chamado";
+        const m = d.match(/\/(reembolsos|viagens)\?id=([0-9a-zA-Z-]{8,})/);
+        if (m) return { tipo: m[1] === "reembolsos" ? "Reembolso" : "Viagem", id: m[2] };
+        if (c.degustacao_id) return { tipo: "Degustação", id: String(c.degustacao_id) };
+        return { tipo: "Chamado", id: null };
       };
+      // Valores de cada pedido: solicitado, aprovado, pago e custo total (uma vez por pedido)
+      const vincs = r.map(vinculo);
+      const idsDe = (t: string) => Array.from(new Set(vincs.filter((v) => v.tipo === t && v.id).map((v) => v.id as string)));
+      const lista = (ids: string[]) => sql.join(ids.map((i) => sql`${i}`), sql`, `);
+      const fin = new Map<string, any>();
+      const n = (v: any) => (v == null || v === "" ? null : Number(v));
+      try {
+        const ids = idsDe("Viagem");
+        if (ids.length) for (const v of rows(await db.execute(sql`SELECT id, numero, status, vendedor_nome, cidade, uf, valor_sugerido, valor_aprovado, pago_em, valor_real, saldo, favorecido_nome FROM viagens WHERE id IN (${lista(ids)})`))) {
+          const pago = v.pago_em ? n(v.valor_aprovado) : null;
+          const custo = ["prestado", "encerrado"].includes(v.status) && v.valor_real != null ? n(v.valor_real) : pago;
+          fin.set("Viagem:" + v.id, { pedido: "VG-" + String(v.numero).padStart(4, "0"), cliente: `${v.favorecido_nome || v.vendedor_nome} · ${v.cidade}-${v.uf}`,
+            solicitado: n(v.valor_sugerido), aprovado: n(v.valor_aprovado), pago, custo, pagoEm: iso(v.pago_em), situacao: v.status });
+        }
+      } catch (e: any) { console.warn("[relatorio] viagens:", e?.message || e); }
+      try {
+        const ids = idsDe("Reembolso");
+        if (ids.length) for (const v of rows(await db.execute(sql`SELECT id, numero, status, solicitante_nome, favorecido_nome, valor, valor_aprovado, pago_em FROM reembolsos WHERE id IN (${lista(ids)})`))) {
+          const pago = v.status === "pago" ? n(v.valor_aprovado ?? v.valor) : null;
+          fin.set("Reembolso:" + v.id, { pedido: "RB-" + String(v.numero).padStart(4, "0"), cliente: v.favorecido_nome || v.solicitante_nome,
+            solicitado: n(v.valor), aprovado: n(v.valor_aprovado), pago, custo: pago, pagoEm: iso(v.pago_em), situacao: v.status });
+        }
+      } catch (e: any) { console.warn("[relatorio] reembolsos:", e?.message || e); }
+      try {
+        const ids = idsDe("Degustação");
+        if (ids.length) for (const v of rows(await db.execute(sql`SELECT d.id, d.numero, d.status, d.executor_tipo, d.empresa_nome,
+              coalesce(nullif(cu.fantasy_name,''), cu.name) AS cliente_nome, sc.sale_value AS amostras
+            FROM degustacoes d LEFT JOIN customers cu ON cu.id = d.customer_id LEFT JOIN sales_cards sc ON sc.id = d.sales_card_id
+            WHERE d.id IN (${lista(ids)})`))) {
+          fin.set("Degustação:" + v.id, { pedido: "DG-" + String(v.numero).padStart(4, "0"), cliente: v.cliente_nome || "",
+            solicitado: null, aprovado: null, pago: null, custo: n(v.amostras), pagoEm: null,
+            situacao: `${v.status}${v.executor_tipo === "terceirizada" && v.empresa_nome ? ` · ${v.empresa_nome}` : ""}` });
+        }
+      } catch (e: any) { console.warn("[relatorio] degustacoes:", e?.message || e); }
       res.json({
         admin: isAdminUser(u), de, ate,
         destinos: destinos.map((d) => ({ key: d.key, nome: d.nome, setor: d.setor })),
-        linhas: r.map((c) => {
+        linhas: r.map((c, i) => {
           const d = destMap.get(c.destino_key);
+          const vk = vincs[i];
+          const f = vk.id ? fin.get(vk.tipo + ":" + vk.id) : null;
           return {
-            id: c.id, numero: c.numero, codigo: numeroFmt(c.numero), tipo: tipoDe(c),
+            id: c.id, numero: c.numero, codigo: numeroFmt(c.numero), tipo: vk.tipo,
+            pedidoKey: vk.id ? vk.tipo + ":" + vk.id : null, pedido: f?.pedido || null, cliente: f?.cliente || "",
+            valorSolicitado: f?.solicitado ?? null, valorAprovado: f?.aprovado ?? null, valorPago: f?.pago ?? null,
+            custoTotal: f?.custo ?? null, pagoEm: f?.pagoEm ?? null, situacaoPedido: f?.situacao || null,
             assunto: c.assunto, autorId: c.autor_id, autorNome: c.autor_nome || "Sistema",
             destinoKey: c.destino_key, destinoNome: d?.nome || c.destino_key, setor: d?.setor || "",
             prioridade: c.prioridade, status: c.status,

@@ -17,6 +17,10 @@ type Linha = {
   criadoEm: string; recebidoEm: string | null; primeiraRespostaEm: string | null; respondidoEm: string | null;
   solucionadoEm: string | null; canceladoEm: string | null; reabertoEm: string | null; ultimaAtividadeEm: string | null;
   cobrancas: number; mensagens: number; anexos: number; consultas: number;
+  // valores do pedido vinculado (Viagem / Reembolso / Degustação) — repetidos em cada etapa do mesmo pedido
+  pedidoKey: string | null; pedido: string | null; cliente: string;
+  valorSolicitado: number | null; valorAprovado: number | null; valorPago: number | null; custoTotal: number | null;
+  pagoEm: string | null; situacaoPedido: string | null;
 };
 type Resp = { admin: boolean; linhas: Linha[]; destinos: { key: string; nome: string; setor: string }[] };
 
@@ -53,6 +57,14 @@ const horasEntre = (a: string | null, b: string | null) => { const x = ms(a), y 
 const tResposta = (l: Linha) => horasEntre(l.criadoEm, l.primeiraRespostaEm || l.respondidoEm);
 const tSolucao = (l: Linha) => (l.status === "solucionado" ? horasEntre(l.criadoEm, l.solucionadoEm) : null);
 const idade = (l: Linha) => (ABERTOS.includes(l.status) ? horasEntre(l.criadoEm, new Date().toISOString()) : null);
+const BRL = (v: number | null | undefined) => (v == null ? "" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
+const num2 = (v: number | null | undefined) => (v == null ? "" : v.toFixed(2).replace(".", ","));
+// Soma de valores contando cada pedido UMA vez (um pedido tem várias etapas/chamados)
+function somaPedidos(ls: Linha[], campo: "valorPago" | "custoTotal" | "valorAprovado" | "valorSolicitado"): number {
+  const vistos = new Set<string>(); let t = 0;
+  for (const l of ls) { if (!l.pedidoKey || vistos.has(l.pedidoKey)) continue; vistos.add(l.pedidoKey); t += Number(l[campo] || 0); }
+  return t;
+}
 const media = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x != null && isFinite(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 
 const PERIODOS: [string, string, () => [string, string]][] = [
@@ -66,14 +78,14 @@ const PERIODOS: [string, string, () => [string, string]][] = [
   ["tudo", "Tudo", () => ["2000-01-01", hoje()]],
 ];
 
-type Agrup = "nenhum" | "destino" | "setor" | "status" | "tipo" | "autor" | "prioridade" | "mes" | "dia" | "semana";
+type Agrup = "nenhum" | "destino" | "setor" | "status" | "tipo" | "autor" | "cliente" | "pedido" | "prioridade" | "mes" | "dia" | "semana";
 const AGRUPS: [Agrup, string][] = [
   ["nenhum", "Sem agrupamento"], ["destino", "Destino (responsável)"], ["setor", "Setor"], ["status", "Status"], ["tipo", "Tipo"],
-  ["autor", "Quem abriu"], ["prioridade", "Prioridade"], ["mes", "Mês"], ["dia", "Dia"], ["semana", "Dia da semana"],
+  ["autor", "Quem abriu"], ["cliente", "Cliente / Favorecido"], ["pedido", "Pedido (VG/RB/DG)"], ["prioridade", "Prioridade"], ["mes", "Mês"], ["dia", "Dia"], ["semana", "Dia da semana"],
 ];
 const chaveGrupo = (l: Linha, g: Agrup) =>
   g === "destino" ? l.destinoNome : g === "setor" ? (l.setor || "—") : g === "status" ? (STATUS[l.status] || l.status) : g === "tipo" ? l.tipo
-    : g === "autor" ? l.autorNome : g === "prioridade" ? l.prioridade : g === "mes" ? mesBR(l.criadoEm) : g === "dia" ? diaBR(l.criadoEm) : g === "semana" ? diaSemana(l.criadoEm) : "";
+    : g === "autor" ? l.autorNome : g === "cliente" ? (l.cliente || "— (chamado comum)") : g === "pedido" ? (l.pedido || "— (chamado comum)") : g === "prioridade" ? l.prioridade : g === "mes" ? mesBR(l.criadoEm) : g === "dia" ? diaBR(l.criadoEm) : g === "semana" ? diaSemana(l.criadoEm) : "";
 
 type Col = { k: string; label: string; v: (l: Linha) => string | number; num?: boolean; sort?: (l: Linha) => number | string };
 const COLS: Col[] = [
@@ -84,6 +96,12 @@ const COLS: Col[] = [
   { k: "autor", label: "Aberto por", v: (l) => l.autorNome },
   { k: "destino", label: "Destino", v: (l) => l.destinoNome },
   { k: "setor", label: "Setor", v: (l) => l.setor },
+  { k: "pedido", label: "Pedido", v: (l) => l.pedido || "" },
+  { k: "cliente", label: "Cliente / Favorecido", v: (l) => l.cliente },
+  { k: "solicitado", label: "Solicitado", v: (l) => BRL(l.valorSolicitado), num: true, sort: (l) => l.valorSolicitado ?? -1 },
+  { k: "aprovado", label: "Aprovado", v: (l) => BRL(l.valorAprovado), num: true, sort: (l) => l.valorAprovado ?? -1 },
+  { k: "pago", label: "Pago", v: (l) => BRL(l.valorPago), num: true, sort: (l) => l.valorPago ?? -1 },
+  { k: "custo", label: "Custo total", v: (l) => BRL(l.custoTotal), num: true, sort: (l) => l.custoTotal ?? -1 },
   { k: "prioridade", label: "Prioridade", v: (l) => l.prioridade },
   { k: "status", label: "Status", v: (l) => STATUS[l.status] || l.status },
   { k: "resposta", label: "1ª resposta em", v: (l) => dur(tResposta(l)), num: true, sort: (l) => tResposta(l) ?? Infinity },
@@ -172,7 +190,7 @@ export default function ChamadosRelatorios() {
     (!autores.length || autores.includes(l.autorId)) &&
     (!soAbertos || ABERTOS.includes(l.status)) &&
     (!soCobrados || l.cobrancas > 0) &&
-    (!qb || `${l.codigo} ${l.assunto} ${l.autorNome} ${l.destinoNome} ${l.setor}`.toLowerCase().includes(qb))
+    (!qb || `${l.codigo} ${l.assunto} ${l.autorNome} ${l.destinoNome} ${l.setor} ${l.pedido || ""} ${l.cliente}`.toLowerCase().includes(qb))
   ), [todas, tipos, setores, destinosSel, statusSel, prios, autores, soAbertos, soCobrados, qb]);
 
   const ordenadas = useMemo(() => {
@@ -190,6 +208,8 @@ export default function ChamadosRelatorios() {
     solucao: media(linhas.map(tSolucao)),
     cobrados: linhas.filter((l) => l.cobrancas > 0).length,
     semResposta: linhas.filter((l) => ABERTOS.includes(l.status) && !l.primeiraRespostaEm && !l.respondidoEm).length,
+    pago: somaPedidos(linhas, "valorPago"), custo: somaPedidos(linhas, "custoTotal"), aprovado: somaPedidos(linhas, "valorAprovado"),
+    pedidos: new Set(linhas.map((l) => l.pedidoKey).filter(Boolean)).size,
   }), [linhas]);
 
   const resumo = useMemo(() => {
@@ -204,6 +224,7 @@ export default function ChamadosRelatorios() {
       cancelados: ls.filter((l) => l.status === "cancelado").length,
       resposta: media(ls.map(tResposta)), solucao: media(ls.map(tSolucao)),
       cobrancas: ls.reduce((a, l) => a + l.cobrancas, 0),
+      pago: somaPedidos(ls, "valorPago"), custo: somaPedidos(ls, "custoTotal"),
     })).sort((a, b) => agrup === "mes" || agrup === "dia" ? a.grupo.localeCompare(b.grupo) : agrup === "semana" ? ordemDia(a.grupo) - ordemDia(b.grupo) : b.total - a.total);
   }, [linhas, agrup]);
 
@@ -211,14 +232,14 @@ export default function ChamadosRelatorios() {
   const limpar = () => { setTipos([]); setSetores([]); setDestinosSel([]); setStatusSel([]); setPrios([]); setAutores([]); setSoAbertos(false); setSoCobrados(false); setBusca(""); };
   const sufixo = `${de}_a_${ate}`;
   const exportarTabela = () => baixarCsv(`chamados_${sufixo}.csv`,
-    ["Nº", "Aberto em", "Tipo", "Assunto", "Aberto por", "Destino", "Setor", "Prioridade", "Status", "Recebido em", "1ª resposta em", "Tempo 1ª resposta (h)", "Solucionado em", "Tempo de solução (h)", "Cancelado em", "Cobranças", "Mensagens", "Anexos", "Consultas", "Última atividade"],
-    ordenadas.map((l) => [l.codigo, dataHora(l.criadoEm), l.tipo, l.assunto, l.autorNome, l.destinoNome, l.setor, l.prioridade, STATUS[l.status] || l.status,
+    ["Nº", "Aberto em", "Tipo", "Pedido", "Cliente / Favorecido", "Valor solicitado", "Valor aprovado", "Valor pago", "Custo total", "Pago em", "Situação do pedido", "Assunto", "Aberto por", "Destino", "Setor", "Prioridade", "Status", "Recebido em", "1ª resposta em", "Tempo 1ª resposta (h)", "Solucionado em", "Tempo de solução (h)", "Cancelado em", "Cobranças", "Mensagens", "Anexos", "Consultas", "Última atividade"],
+    ordenadas.map((l) => [l.codigo, dataHora(l.criadoEm), l.tipo, l.pedido || "", l.cliente, num2(l.valorSolicitado), num2(l.valorAprovado), num2(l.valorPago), num2(l.custoTotal), dataHora(l.pagoEm), l.situacaoPedido || "", l.assunto, l.autorNome, l.destinoNome, l.setor, l.prioridade, STATUS[l.status] || l.status,
       dataHora(l.recebidoEm), dataHora(l.primeiraRespostaEm || l.respondidoEm), tResposta(l)?.toFixed(1).replace(".", ",") ?? "",
       dataHora(l.solucionadoEm), tSolucao(l)?.toFixed(1).replace(".", ",") ?? "", dataHora(l.canceladoEm),
       l.cobrancas, l.mensagens, l.anexos, l.consultas, dataHora(l.ultimaAtividadeEm)]));
   const exportarResumo = () => baixarCsv(`chamados_resumo_${agrup}_${sufixo}.csv`,
-    [AGRUPS.find((a) => a[0] === agrup)?.[1] || "Grupo", "Total", "Em aberto", "Solucionados", "Cancelados", "1ª resposta média (h)", "Solução média (h)", "Cobranças"],
-    resumo.map((r) => [r.grupo, r.total, r.abertos, r.solucionados, r.cancelados, r.resposta?.toFixed(1).replace(".", ",") ?? "", r.solucao?.toFixed(1).replace(".", ",") ?? "", r.cobrancas]));
+    [AGRUPS.find((a) => a[0] === agrup)?.[1] || "Grupo", "Total", "Em aberto", "Solucionados", "Cancelados", "1ª resposta média (h)", "Solução média (h)", "Cobranças", "Valor pago", "Custo total"],
+    resumo.map((r) => [r.grupo, r.total, r.abertos, r.solucionados, r.cancelados, r.resposta?.toFixed(1).replace(".", ",") ?? "", r.solucao?.toFixed(1).replace(".", ",") ?? "", r.cobrancas, num2(r.pago), num2(r.custo)]));
 
   const Kpi = ({ t, v, s, cls = "" }: { t: string; v: string | number; s?: string; cls?: string }) => (
     <div className={`bg-white border rounded-xl px-4 py-3 ${cls}`}>
@@ -290,6 +311,11 @@ export default function ChamadosRelatorios() {
             <Kpi t="Cobrados" v={kpi.cobrados} cls={kpi.cobrados ? "border-red-300" : ""} />
             <Kpi t="Período" v={`${de.split("-").reverse().slice(0, 2).join("/")}–${ate.split("-").reverse().slice(0, 2).join("/")}`} />
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <Kpi t="Valor pago" v={BRL(kpi.pago)} s={`${kpi.pedidos} pedido${kpi.pedidos === 1 ? "" : "s"} (viagens, reembolsos, degustações) · cada pedido contado uma vez`} cls="border-green-300" />
+            <Kpi t="Custo total" v={BRL(kpi.custo)} s="viagens pelo custo real após a prestação de contas · degustações pelas amostras" />
+            <Kpi t="Aprovado" v={BRL(kpi.aprovado)} s="aprovado em viagens e reembolsos (pago ou não)" />
+          </div>
 
           {/* Resumo agrupado */}
           <div className="bg-white border rounded-xl">
@@ -305,7 +331,7 @@ export default function ChamadosRelatorios() {
                   <thead><tr className="text-[11px] uppercase tracking-wide text-gray-500 border-b bg-gray-50">
                     <th className="text-left p-2.5">{AGRUPS.find((a) => a[0] === agrup)?.[1]}</th><th className="text-right p-2.5">Total</th><th className="text-right p-2.5">Em aberto</th>
                     <th className="text-right p-2.5">Solucionados</th><th className="text-right p-2.5">Cancelados</th><th className="text-right p-2.5">1ª resposta média</th>
-                    <th className="text-right p-2.5">Solução média</th><th className="text-right p-2.5">Cobranças</th>
+                    <th className="text-right p-2.5">Solução média</th><th className="text-right p-2.5">Cobranças</th><th className="text-right p-2.5">Valor pago</th><th className="text-right p-2.5">Custo total</th>
                   </tr></thead>
                   <tbody>
                     {resumo.map((r) => (
@@ -315,9 +341,11 @@ export default function ChamadosRelatorios() {
                         <td className="p-2.5 text-right tabular-nums">{r.solucionados}</td><td className="p-2.5 text-right tabular-nums">{r.cancelados}</td>
                         <td className="p-2.5 text-right tabular-nums">{dur(r.resposta) || "—"}</td><td className="p-2.5 text-right tabular-nums">{dur(r.solucao) || "—"}</td>
                         <td className={`p-2.5 text-right tabular-nums ${r.cobrancas ? "text-red-700 font-semibold" : ""}`}>{r.cobrancas || ""}</td>
+                        <td className="p-2.5 text-right tabular-nums font-semibold">{r.pago ? BRL(r.pago) : ""}</td>
+                        <td className="p-2.5 text-right tabular-nums">{r.custo ? BRL(r.custo) : ""}</td>
                       </tr>
                     ))}
-                    {!resumo.length && <tr><td colSpan={8} className="p-4 text-center text-gray-500">Nenhum chamado com esses filtros.</td></tr>}
+                    {!resumo.length && <tr><td colSpan={10} className="p-4 text-center text-gray-500">Nenhum chamado com esses filtros.</td></tr>}
                   </tbody>
                 </table>
               </div>
