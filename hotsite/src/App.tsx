@@ -810,14 +810,15 @@ function HotsiteContent() {
         <div className="max-w-6xl mx-auto px-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-10 mb-10">
             <div>
-              <img src="/shop/honest-logo-white.png" alt="Honest Sucos" className="h-20 w-auto mb-4" />
+              <img src="/shop/honest-logo-white.png" alt="Honest Sucos e Bebidas Naturais" className="h-20 w-auto mb-4" />
               <p className="text-sm text-white/80 max-w-xs">
                 Suco natural, sem adição de açúcares, direto da fábrica para você.
               </p>
             </div>
             <div>
               <h3 className="font-display font-bold text-lg mb-3">Contato</h3>
-              <p className="text-sm text-white/80 mb-2">Bela Vista de Goiás, GO</p>
+              <p className="text-sm text-white/80 mb-2">Av. T-63, 4466 - Anhanguera, Goiânia - GO</p>
+              <p className="text-sm text-white/80 mb-2">WhatsApp <a href="https://wa.me/5562994981841" className="underline underline-offset-2">(62) 9498-1841</a></p>
               <p className="text-sm text-white/80 mb-2">WhatsApp <a href="https://wa.me/5562995782812" className="underline underline-offset-2">(62) 99578-2812</a></p>
               <p className="text-sm text-white/80">Entregamos em Goiânia e região</p>
             </div>
@@ -828,7 +829,8 @@ function HotsiteContent() {
             </div>
           </div>
           <div className="border-t border-white/15 pt-6 text-sm text-white/60">
-            <p>&copy; {new Date().getFullYear()} Honest Sucos. Todos os direitos reservados.</p>
+            <p className="mb-1">Honest Sucos e Bebidas Naturais é uma marca da PURO INDÚSTRIA E COMÉRCIO DE PRODUTOS NATURAIS LTDA — CNPJ 28.295.493/0001-53</p>
+            <p>&copy; {new Date().getFullYear()} Honest Sucos e Bebidas Naturais. Todos os direitos reservados.</p>
           </div>
         </div>
       </footer>
