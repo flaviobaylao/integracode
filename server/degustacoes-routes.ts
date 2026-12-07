@@ -548,7 +548,7 @@ export function registerDegustacoes(app: Express) {
       const card = await storage.createSalesCard({
         customerLatitude: cad.latitude ?? null, customerLongitude: cad.longitude ?? null,
         exclusiveVehicle: !!cad.exclusive_vehicle, vehicleTypes: cad.vehicle_types || [],
-        deliveryWeekdays: cad.delivery_weekdays || [], deliveryTimeSlots: cad.delivery_time_slots || [],
+        deliveryWeekdays: [], deliveryTimeSlots: cad.delivery_time_slots || [],
         deliverySaturdayTimeSlots: cad.delivery_saturday_time_slots || [],
         customerId: d.customer_id, sellerId, status: "draft", scheduledDate: hoje,
         routeDay: dias[hoje.getDay()], recurrenceType: "semanal", isRecurring: false, isPermanent: false,

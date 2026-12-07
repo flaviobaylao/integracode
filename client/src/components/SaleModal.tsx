@@ -1,6 +1,6 @@
 import PeriodosRecebimento from "@/components/PeriodosRecebimento";
 import { prepararFotoSegura } from "@/lib/fotoSegura";
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import ContactPickerButton from "@/components/ContactPickerButton";
 import { analisarTelefoneBR } from "@shared/telefone";
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -474,7 +474,8 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       setExclusiveVehicle(card.exclusiveVehicle || false);
       setVehicleTypes(card.vehicleTypes || []);
       
-      setEntregaDias(Array.isArray(card.deliveryWeekdays) ? card.deliveryWeekdays : []);
+      // Amostra de degustação: entrega de segunda a sábado por padrão (editável)
+      setEntregaDias(Array.isArray(card.deliveryWeekdays) && card.deliveryWeekdays.length ? card.deliveryWeekdays : ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab']);
 
       // Carregar localização
       if (card.customerLatitude && card.customerLongitude) {
@@ -514,6 +515,25 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       }
     }
   }, [salesCard, isOpen]);
+
+  // Amostra de degustação nova (sem produtos ainda): já vem com todos os 900 ml
+  // marcados — 2 unidades cada, Limonada com 1. Tudo editável depois.
+  const degustacaoPreenchida = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOpen) { degustacaoPreenchida.current = null; return; }
+    if (!ehDegustacao || !salesCard || !Array.isArray(products)) return;
+    const card = salesCard as any;
+    if (degustacaoPreenchida.current === card.id) return;
+    degustacaoPreenchida.current = card.id;
+    if (Array.isArray(card.products) && card.products.length > 0) return;
+    const sel: { [key: string]: number } = {};
+    for (const p of products as any[]) {
+      const nome = String(p?.name || '').toLowerCase();
+      if (!p?.isActive || p?.availableForSale === false || !nome.includes('900')) continue;
+      sel[p.id] = nome.includes('limonada') ? 1 : 2;
+    }
+    if (Object.keys(sel).length) setSelectedProducts(sel);
+  }, [isOpen, ehDegustacao, salesCard, products]);
 
   // Controlar seleção de produtos
   // DISPONIBILIDADE (set/2026): produto sem disponibilidade CONTINUA na lista — o
