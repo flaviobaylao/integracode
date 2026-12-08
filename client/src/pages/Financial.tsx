@@ -1444,7 +1444,7 @@ function ReceivablesTab({ readOnly = false, canBoleto = false }: { readOnly?: bo
             })()}
             <div><Label>Data do Pagamento</Label><Input type="date" value={paymentForm.paymentDate} onChange={e => setPaymentForm({ ...paymentForm, paymentDate: e.target.value })} /></div>
             <div><Label>Referência</Label><Input value={paymentForm.reference} onChange={e => setPaymentForm({ ...paymentForm, reference: e.target.value })} /></div>
-            <div><Label>Observações</Label><Textarea value={paymentForm.notes} onChange={e => setPaymentForm({ ...paymentForm, notes: e.target.value })} /></div>
+            <div><Label>Observações</Label><Textarea voice value={paymentForm.notes} onChange={e => setPaymentForm({ ...paymentForm, notes: e.target.value })} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPayment(false)}>Cancelar</Button>
@@ -2302,7 +2302,7 @@ function PayablesTab() {
             })()}
             <div><Label>Data do Pagamento</Label><Input type="date" value={paymentForm.paymentDate} onChange={e => setPaymentForm({ ...paymentForm, paymentDate: e.target.value })} /></div>
             <div><Label>Referência</Label><Input value={paymentForm.reference} onChange={e => setPaymentForm({ ...paymentForm, reference: e.target.value })} /></div>
-            <div><Label>Observações</Label><Textarea value={paymentForm.notes} onChange={e => setPaymentForm({ ...paymentForm, notes: e.target.value })} /></div>
+            <div><Label>Observações</Label><Textarea voice value={paymentForm.notes} onChange={e => setPaymentForm({ ...paymentForm, notes: e.target.value })} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPayment(false)}>Cancelar</Button>
