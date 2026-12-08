@@ -530,7 +530,7 @@ export default function FiscalScenariosTab() {
             </TaxSection>
 
             <FormField label="Observações">
-              <Textarea value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} placeholder="Observações sobre este cenário fiscal..." rows={3} />
+              <Textarea voice value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} placeholder="Observações sobre este cenário fiscal..." rows={3} />
             </FormField>
 
             <div className="flex justify-end gap-2 pt-2">
