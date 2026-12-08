@@ -1641,7 +1641,7 @@ export default function ActiveCustomers() {
                           <span className="inline-flex items-center gap-1">Tipo
                             <InfoColuna titulo="Tipo">
                               <LinhaInfo marca={<Badge variant="outline" className="text-[10px]">Presencial</Badge>}>O vendedor visita o cliente na rota.</LinhaInfo>
-                              <LinhaInfo marca={<Badge variant="secondary" className="text-[10px]">Virtual</Badge>}>Atendido pelo atendimento virtual (WhatsApp/telefone), com <b className="text-foreground">visita presencial do ciclo</b>: semanal — 1 a cada 4 visitas; quinzenal — a 4ª visita; mensal — um mês sim, um mês não. Essa visita aparece na Rota do Dia e no reporte de não visita com o selo "Virtual – Ciclo presencial".</LinhaInfo>
+                              <LinhaInfo marca={<Badge variant="secondary" className="text-[10px]">Virtual</Badge>}>Atendido pelo atendimento virtual (WhatsApp/telefone), com <b className="text-foreground">visita presencial do ciclo</b>: semanal — 1 vez por mês; quinzenal — 1 vez a cada 2 meses; mensal — 1 mês virtual, o seguinte presencial. Essa visita aparece na Rota do Dia e no reporte de não visita com o selo "Virtual – Ciclo presencial".</LinhaInfo>
                             </InfoColuna>
                           </span>
                         </TableHead>
