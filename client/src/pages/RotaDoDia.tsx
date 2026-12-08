@@ -50,6 +50,7 @@ import type { SalesCardWithRelations } from "@shared/schema";
 import EditablePhoneField from "@/components/EditablePhoneField";
 import { safeParseWeekdays } from "@/lib/weekdayParser";
 import { semanaDoMesDaData, ROTULO_SEMANA, normalizarSemana } from "@shared/visitSchedule";
+import { VoiceWrap } from "@/components/VoiceDictateButton";
 
 // Vendedores/canais ocultados do seletor de Vendedor da Rota do Dia (por id).
 // (HOTSITE, INSTAGRAM, Fabio H. e Lorenna Pina.)
@@ -4248,13 +4249,13 @@ export default function RotaDoDia() {
               {/* Observações */}
               <div>
                 <label className="block text-sm font-medium mb-2">📝 Observações</label>
-                <textarea
+                <VoiceWrap><textarea
                   placeholder="Relatar o ocorrido na visita (opcional)"
                   value={leadCheckInNotes}
                   onChange={(e) => setLeadCheckInNotes(e.target.value)}
-                  className="w-full h-20 p-2 border rounded-lg dark:bg-gray-900 dark:border-gray-700 text-sm"
+                  className="pr-10 w-full h-20 p-2 border rounded-lg dark:bg-gray-900 dark:border-gray-700 text-sm"
                   data-testid="textarea-lead-notes"
-                />
+                /></VoiceWrap>
               </div>
 
               {/* Localização e foto são AMBAS obrigatórias — enquanto faltar alguma, o
