@@ -119,12 +119,47 @@ export async function desfazerContatoEmpresaPF(): Promise<number> {
   return n;
 }
 
+/**
+ * Troca pedida pelo Flavio em 08/dez/2026: clientes PF com NOME DE PESSOA cujo contato estava com
+ * outro texto passam a ter o 1º nome da pessoa. Lista fechada (id → contato que estava); só troca se
+ * o contato ainda é o que estava (se alguém já mexeu, respeita). Fica no histórico do cadastro.
+ * Os PF com nome de estabelecimento (ex.: "PALOOZA ACAI LTDA → Edna") ficaram como estão: lá o
+ * contato já é o nome da pessoa.
+ */
+const TROCA_08DEZ: Array<[string, string]> = [
+  ["14620d2c-a161-4275-9deb-61dd39f1b021", "CHRISTINE"],
+  ["omie-client-4486655836", "@coordhonest"],
+  ["omie-client-4254744595", "PEDRO PINA"],
+  ["omie-client-3972764061", "DUZUITA"],
+  ["omie-client-4508526520", "adm"],
+  ["omie-client-3885431581", "Eu"],
+];
+export async function trocarContatoPF08Dez(): Promise<number> {
+  let n = 0;
+  for (const [id, antes] of TROCA_08DEZ) {
+    const c = rows(await db.execute(sql`SELECT id, name, company_name, fantasy_name, contact, customer_type FROM customers WHERE id = ${id} LIMIT 1`))[0];
+    if (!c || String(c.customer_type) !== "pessoa_fisica") continue;
+    if (String(c.contact ?? "").trim() !== antes) continue; // já trocado ou alguém mexeu
+    const novo = primeiroNomeContato(nomeBase(c));
+    if (!novo) continue;
+    await db.execute(sql`UPDATE customers SET contact = ${novo} WHERE id = ${id}`);
+    try {
+      await logCustomerChanges({ customerId: id, before: { contact: c.contact }, changes: { contact: novo }, actor: { id: null, name: "Sistema (contato PF = 1º nome, pedido do Flavio)" }, source: "contato-pf-troca" });
+    } catch (_e) { /* best-effort */ }
+    n++;
+  }
+  if (n) console.log(`👤 [contato-pf] ${n} contato(s) PF trocado(s) pelo 1º nome (lista de 08/dez)`);
+  return n;
+}
+
 let iniciado = false;
 export function iniciarContatoPF(): void {
   if (iniciado) return;
   iniciado = true;
   const rodar = () => {
-    desfazerContatoEmpresaPF()
+    trocarContatoPF08Dez()
+      .catch((e) => console.warn("[contato-pf] troca 08/dez:", e?.message))
+      .then(() => desfazerContatoEmpresaPF())
       .catch((e) => console.warn("[contato-pf] desfazer:", e?.message))
       .finally(() => { varrerContatoPF().catch((e) => console.warn("[contato-pf] varredura:", e?.message)); });
   };
