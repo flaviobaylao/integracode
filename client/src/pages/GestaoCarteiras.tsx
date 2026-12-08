@@ -247,7 +247,7 @@ function RelogioAnotacoes(props: { chave: string; nome: string; balde: string; n
           )}
         </div>
         <div className="border-t p-2 space-y-2">
-          <Textarea
+          <Textarea voice
             value={texto}
             onChange={(e) => setTexto(e.target.value.slice(0, 4000))}
             placeholder="Novo registro…"
