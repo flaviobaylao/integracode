@@ -3,6 +3,7 @@ import { useCieloEdi, CieloBotoes, CieloLista, CieloPainel, CieloChip } from "@/
 import { hojeBR, diaMaisBR } from '@shared/tempo';
 import BackToDashboardButton from "@/components/BackToDashboardButton";
 import RelatorioConciliacao from "@/pages/RelatorioConciliacao";
+import { VoiceWrap } from "@/components/VoiceDictateButton";
 
 // ---------------------------------------------------------------------------
 // Conciliação Bancária — paridade com o 1.0: extratos + lançamentos (paginação/
@@ -1415,15 +1416,15 @@ export default function ConciliacaoBancaria() {
 
             <div className="px-5 pt-3 border-t">
               <label className="block text-xs text-gray-600 mb-1">📝 Observações da conciliação <span className="text-gray-400">(opcional — fica gravada no lançamento e sai no relatório)</span></label>
-              <textarea
+              <VoiceWrap><textarea
                 value={obsConc}
                 onChange={(e) => setObsConc(e.target.value.slice(0, 2000))}
                 rows={2}
                 maxLength={2000}
                 placeholder="Ex.: cliente pagou 2 NFs num PIX só; diferença de R$ 0,90 combinada com o vendedor…"
-                className="w-full border rounded px-3 py-1.5 text-sm resize-y"
+                className="pr-10 w-full border rounded px-3 py-1.5 text-sm resize-y"
                 data-testid="obs-conciliacao"
-              />
+              /></VoiceWrap>
             </div>
 
             <div className="px-5 py-3 flex items-center justify-between">
