@@ -354,7 +354,7 @@ export default function NfEntradaProdutor({ onCompraCriada, onAbrirCompras }: { 
 
           <div>
             <Label>Observações (vão nas informações complementares, depois do texto padrão)</Label>
-            <Textarea className="mt-1" rows={2} value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: Pesagem na entrada da fábrica, romaneio 123." />
+            <Textarea voice className="mt-1" rows={2} value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: Pesagem na entrada da fábrica, romaneio 123." />
             {ctx?.observacao && <p className="text-xs text-muted-foreground mt-1">Texto padrão: {ctx.observacao}</p>}
           </div>
 
