@@ -827,7 +827,7 @@ export default function SalesCards() {
               </div>
               <div>
                 <Label htmlFor="notes">Observações</Label>
-                <Textarea
+                <Textarea voice
                   id="notes"
                   name="notes"
                   placeholder="Observações sobre a venda..."
@@ -883,7 +883,7 @@ export default function SalesCards() {
               </div>
               <div>
                 <Label htmlFor="notes">Observações</Label>
-                <Textarea
+                <Textarea voice
                   id="notes"
                   name="notes"
                   placeholder="Detalhes sobre o motivo..."
