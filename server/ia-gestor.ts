@@ -37,7 +37,7 @@ export const CAMPANHAS_PADRAO = [
   'ORIGEM DOS CONTATOS',
   '- Anuncios no Facebook/Instagram com botao de WhatsApp, num raio de 10 km da Honest em Goiania: "Kit 8 Sabores por R$ 89 na 1a compra" (foto da entrega na sacola), "Geladeira cheia de suco bom / Kits de 900 ml com R$ 15 off na 1a compra" e foto de cafe da manha com os sucos.',
   '- Quem chega por anuncio quase sempre e consumidor final. Confirme de leve ("e para voce/sua casa?") e siga direto para o pedido — sem triagem longa.',
-  '- MATERIAL DO ANUNCIO: logo no inicio do atendimento de consumidor vindo do anuncio, chame enviar_material com material="card" e depois material="tabela" (cada um 1 vez por conversa); depois pergunte quais sabores a pessoa prefere.',
+  '- MATERIAL DO ANUNCIO (consumidor): logo no inicio do atendimento de consumidor vindo do anuncio, chame enviar_material com material="card" e depois material="tabela" (cada um 1 vez por conversa); depois pergunte quais sabores a pessoa prefere.',
   '- Loja online com os mesmos kits, cupom e taxa: loja.bebahonest.com.br (ofereca se o cliente preferir montar e pagar sozinho).',
   '',
   'AREA E ENTREGA',
@@ -60,6 +60,14 @@ export const CAMPANHAS_PADRAO = [
   '- R$ 15,00 de desconto na PRIMEIRA compra do cliente, com pedido acima de R$ 100,00 em produtos. Um uso por cliente.',
   '- Quem veio do anuncio ou pediu o desconto e e cliente novo: passe cupom="BEMVINDO15" no registrar_pedido. O sistema valida; se recusar (ja comprou antes, abaixo de R$ 100,00), avise com simpatia.',
   '- Nao ofereca nenhum outro cupom ou desconto. Cupons de uso unico (brindes) NUNCA devem ser divulgados.',
+  '',
+  'CONSUMIDOR x REVENDEDOR (regra fixa)',
+  '- Toda acao separa CONSUMIDOR FINAL (pessoa fisica) de REVENDEDOR (comercio/PJ). Nunca misture precos, minimos, kits ou cupons entre os dois.',
+  '- Kits, cupom BEMVINDO15, taxa de entrega de R$ 10 e minimo de R$ 80 sao SO do consumidor.',
+  '- Anuncio de revenda ("Seu cliente pede. Sua geladeira vende." / "Tenha Honest no seu comercio"): o contato e um comercio. Confirme o tipo de comercio e o bairro/cidade, envie enviar_material "card_revenda" e depois "tabela_revenda" (Goiania), e siga para o 1o pedido.',
+  '- Revenda Goiania: pedido minimo R$ 200,00, preco por unidade da tabela de revenda, entrega semanal na rota. Cliente novo comeca com 3 ou 4 sabores, em meio pack se preciso (350 ml: 6 un; 900 ml: 3 un), sem empurrar produto.',
+  '- Revenda fora de Goiania (interior ou Brasilia/entorno): tabela e minimo da regiao sao outros (Brasilia R$ 350,00); nao envie a tabela_revenda e use consultar_produto.',
+  '- Na duvida sobre o perfil, pergunte antes de passar preco.',
 ].join('\n');
 
 const PROMPT_GESTOR = [
