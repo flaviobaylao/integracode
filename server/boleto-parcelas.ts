@@ -85,3 +85,52 @@ export async function copiarParcelasBoleto(deCardId: string | null | undefined, 
   const v = await lerParcelasBoleto(deCardId);
   if (v) await gravarParcelasBoleto(paraCardId, v);
 }
+
+// ---------------------------------------------------------------------------
+// PRAZO DO BOLETO DO PEDIDO (08/dez/2026, pedido do Flavio)
+// 1) Bloqueio: boleto com prazo acima de 7 dias vai para Bloqueados (aprovacao manual),
+//    EXCETO quando e' exatamente a condicao ja cadastrada no cliente (forma boleto + mesmo
+//    prazo, ou o mesmo cronograma de parcelas) — essa condicao ja foi negociada/aprovada.
+// 2) Vencimento: o prazo escolhido no pedido passa a valer no faturamento (antes o titulo
+//    saia pelo cadastro ou em 7 dias, ignorando a escolha do vendedor). Prazo 7 (o padrao da
+//    tela) mantem o cadastro. Vale para pedidos que entram no funil a partir do corte abaixo,
+//    para nao mudar o vencimento de pedidos que ja estavam no funil.
+// ---------------------------------------------------------------------------
+export const PRAZO_DO_PEDIDO_DESDE = new Date('2026-12-08T16:30:00Z');
+
+export function prazoCadastroDoCliente(customer: any): number[] {
+  if (!customer || String(customer.paymentMethod || '') !== 'boleto') return [];
+  const sched = diasDasParcelas(customer.installmentSchedule ?? customer.installment_schedule);
+  if (sched.length) return sched;
+  const bd = Number(customer.boletoDays ?? customer.boleto_days);
+  return Number.isFinite(bd) && bd > 0 ? [bd] : [];
+}
+
+/**
+ * Motivo do bloqueio por prazo do boleto, ou null. `parcelas` ja normalizado ("28/35") ou null.
+ */
+export function motivoBloqueioPrazoBoleto(
+  pedido: { paymentMethod?: any; boletoDays?: any; parcelas?: string | null },
+  customer: any,
+): string | null {
+  if (String(pedido.paymentMethod || '') !== 'boleto') return null;
+  const dias = pedido.parcelas ? diasDasParcelas(pedido.parcelas) : [Number(pedido.boletoDays) || 7];
+  if (!dias.length || Math.max(...dias) <= 7) return null;
+  const cad = prazoCadastroDoCliente(customer);
+  if (cad.length === dias.length && cad.every((d, i) => d === dias[i])) return null;
+  const txt = dias.join('/');
+  const cadTxt = cad.length ? ` (cadastro do cliente: ${cad.join('/')} dias)` : '';
+  return `Boleto com prazo de ${txt} dias${dias.length > 1 ? ' (2 boletos)' : ''} — acima de 7 dias, requer aprovação manual${cadTxt}`;
+}
+
+/** Prazo do boleto gravado no card do pedido: dias unicos e parcelas. */
+export async function lerPrazoBoletoDoCard(salesCardId: string | null | undefined): Promise<{ boletoDays: number | null; parcelas: string | null }> {
+  if (!salesCardId) return { boletoDays: null, parcelas: null };
+  await garantirColunaBoletoParcelas();
+  try {
+    const r: any = await db.execute(sql`SELECT boleto_days, boleto_parcelas FROM sales_cards WHERE id = ${String(salesCardId)} LIMIT 1`);
+    const row = (r?.rows ?? r ?? [])[0];
+    if (!row) return { boletoDays: null, parcelas: null };
+    return { boletoDays: row.boleto_days != null ? Number(row.boleto_days) : null, parcelas: normalizarParcelas(row.boleto_parcelas) };
+  } catch { return { boletoDays: null, parcelas: null }; }
+}

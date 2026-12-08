@@ -229,7 +229,9 @@ export async function pipelineTick(force = false): Promise<{ ran: boolean; motiv
       } else if (motivo === 'payment_terms' || motivo === 'boleto_days_exceeded') {
         const campaign = 'card:' + r.sales_card_id + ':analise';
         if (await jaAvisado(campaign)) continue;
-        const cond = r.boleto_days ? `boleto ${r.boleto_days} dias`
+        let _parc: string | null = null;
+        try { const { lerParcelasBoleto } = await import('./boleto-parcelas'); _parc = await lerParcelasBoleto(r.sales_card_id); } catch {}
+        const cond = _parc ? `boleto ${_parc} dias` : r.boleto_days ? `boleto ${r.boleto_days} dias`
           : (r.payment_method ? String(r.payment_method).replace(/_/g, ' ') : 'a combinar');
         const p3 = [nomeDe(r), limpo(numeroDe(r)), brl(r.total_amount), limpo(cond)];
         const c3 = await paramsBatem('pedido_confirmado_analise', p3);

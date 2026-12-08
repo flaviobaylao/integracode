@@ -16972,12 +16972,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
           : 'Pedido de amostra requer aprovação manual';
       }
 
-      // ✅ Block if boleto with terms > 7 days
-      if (!shouldBlockOrder && paymentMethod === 'boleto' && boletoDays && Number(boletoDays) > 7) {
-        shouldBlockOrder = true;
-        blockReason = 'boleto_days_exceeded';
-        blockDetails = `Boleto com prazo de ${_prazoTxt} dias excede o máximo permitido de 7 dias`;
-        console.log(`🚫 [FINALIZE-SALE] Bloqueando: ${blockDetails}`);
+      // ✅ Boleto acima de 7 dias → aprovação manual, salvo quando é a condição já cadastrada
+      // no cliente (mesma regra do envio pela Rota do Dia — evaluateOrderBlock).
+      if (!shouldBlockOrder && paymentMethod === 'boleto') {
+        let _cliPz: any = null;
+        try { const _scPz: any = await storage.getSalesCard(id); _cliPz = _scPz?.customerId ? await storage.getCustomer(_scPz.customerId) : null; } catch {}
+        const _detPz = _bp.motivoBloqueioPrazoBoleto({ paymentMethod, boletoDays, parcelas: boletoParcelas }, _cliPz);
+        if (_detPz) {
+          shouldBlockOrder = true;
+          blockReason = 'boleto_days_exceeded';
+          blockDetails = _detPz;
+          console.log(`🚫 [FINALIZE-SALE] Bloqueando: ${blockDetails}`);
+        }
       }
 
       // Check if customer has overdue debt (using local DB - works for ALL instances)
@@ -17005,7 +17011,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Fallback: o frontend sinalizou bloqueio (shouldBlock) mas nenhuma regra
       // específica acima disparou (ex.: boleto com prazo != 7 mas <= 7 dias).
       // Garante que NUNCA gravamos um pedido bloqueado com motivo vazio.
-      if (!shouldBlockOrder && shouldBlock) {
+      // (boleto: o prazo já foi avaliado acima, com a exceção do cadastro — a tela não sabe dela)
+      if (!shouldBlockOrder && shouldBlock && paymentMethod !== 'boleto') {
         shouldBlockOrder = true;
         blockReason = 'payment_terms';
         blockDetails = (paymentMethod === 'boleto' && boletoDays && Number(boletoDays) !== 7)

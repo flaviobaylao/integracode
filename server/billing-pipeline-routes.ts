@@ -174,7 +174,7 @@ export async function reconcileOrphanOrders(days: number = 7): Promise<{ scanned
         // bonificacao): se se enquadra, bloqueia em vez de criar como "Pedido".
         const blk = await evaluateOrderBlock(sc, customer);
         if (blk) {
-          try { await insertBlockedOrderIdempotent(sc, blk); await logOrderAudit(sc.id, blk.reason === 'overdue_debt' ? 'blocked_overdue_debt' : 'blocked_operation_type'); } catch {}
+          try { await insertBlockedOrderIdempotent(sc, blk); await logOrderAudit(sc.id, blk.reason === 'overdue_debt' ? 'blocked_overdue_debt' : blk.reason === 'boleto_days_exceeded' ? 'blocked_boleto_days' : 'blocked_operation_type'); } catch {}
           console.log(`🚫 [reconcile] Card ${sc.id} bloqueado (${blk.reason}) em vez de virar "Pedido".`);
           continue;
         }
@@ -365,7 +365,7 @@ const NON_SALE_BLOCK_OPS = new Set(['amostra', 'troca', 'bonificacao']);
 export async function evaluateOrderBlock(
   salesCard: any,
   customer: any,
-): Promise<{ reason: 'operation_type' | 'overdue_debt'; details: string } | null> {
+): Promise<{ reason: 'operation_type' | 'overdue_debt' | 'boleto_days_exceeded'; details: string } | null> {
   const op = String(salesCard?.operationType || 'venda').toLowerCase().trim();
   if (NON_SALE_BLOCK_OPS.has(op)) {
     const label = op === 'troca' ? 'troca' : op === 'bonificacao' ? 'bonificação' : 'amostra';
@@ -373,6 +373,24 @@ export async function evaluateOrderBlock(
       reason: 'operation_type',
       details: `Pedido de ${label} requer aprovação manual de um administrador antes do faturamento.`,
     };
+  }
+  // PRAZO DO BOLETO acima de 7 dias (08/dez/2026): aprovacao manual, salvo quando e' a condicao
+  // ja cadastrada no cliente. Antes so o caminho finalize-sale bloqueava; o envio pela Rota do
+  // Dia (send-to-billing) deixava passar e o titulo ainda saia em 7 dias. Vem ANTES do debito:
+  // a liberacao automatica por debito regularizado nao pode pular a aprovacao do prazo.
+  if (String(salesCard?.paymentMethod || '') === 'boleto' && salesCard?.id) {
+    try {
+      const { lerPrazoBoletoDoCard, motivoBloqueioPrazoBoleto } = await import('./boleto-parcelas');
+      const pz = await lerPrazoBoletoDoCard(salesCard.id);
+      const det = motivoBloqueioPrazoBoleto({
+        paymentMethod: 'boleto',
+        boletoDays: pz.boletoDays ?? salesCard.boletoDays,
+        parcelas: pz.parcelas,
+      }, customer);
+      if (det && !(await isOrderPrepaidOnline(salesCard.id))) return { reason: 'boleto_days_exceeded', details: det };
+    } catch (e: any) {
+      console.warn('⚠️ [BILLING-PIPELINE] evaluateOrderBlock: erro ao checar prazo do boleto (segue):', e?.message);
+    }
   }
   try {
     const doc = (customer as any)?.cnpj || (customer as any)?.cpf || '';
@@ -527,7 +545,7 @@ export async function autoSendToBillingPipeline(salesCard: any, createdByEmail: 
         let blkIsNew = false;
         try { blkIsNew = await insertBlockedOrderIdempotent(salesCard, blk); }
         catch (e: any) { console.warn('⚠️ [BILLING-PIPELINE] Erro ao registrar bloqueio (segue):', e?.message); }
-        await logOrderAudit(salesCard.id, blk.reason === 'overdue_debt' ? 'blocked_overdue_debt' : 'blocked_operation_type');
+        await logOrderAudit(salesCard.id, blk.reason === 'overdue_debt' ? 'blocked_overdue_debt' : blk.reason === 'boleto_days_exceeded' ? 'blocked_boleto_days' : 'blocked_operation_type');
         console.log(`🚫 [BILLING-PIPELINE] Pedido ${salesCard.id} BLOQUEADO (${blk.reason}: ${(customer as any)?.fantasyName || (customer as any)?.name || salesCard.customerId}) - coluna Bloqueados`);
 
         // NOTIFICAÇÃO (mesma automação 'pedido.criado' da implantação), agora TAMBÉM quando o
@@ -541,7 +559,9 @@ export async function autoSendToBillingPipeline(salesCard: any, createdByEmail: 
             const sellerB = regUserB || (salesCard.sellerId ? await storage.getUser(salesCard.sellerId) : null);
             const motivo = blk.reason === 'overdue_debt'
               ? 'Débito vencido do cliente'
-              : 'Operação requer liberação manual (amostra / troca / bonificação)';
+              : blk.reason === 'boleto_days_exceeded'
+                ? 'Prazo do boleto acima de 7 dias aguardando aprovação'
+                : 'Operação requer liberação manual (amostra / troca / bonificação)';
             // Para débito, anexa o valor e os dias de atraso (1ª frase do detalhe). Para os
             // demais motivos o detalhe só repete o que o aviso ja diz — fica de fora.
             const detalhe = blk.reason === 'overdue_debt'
@@ -3801,7 +3821,7 @@ export async function deductStockForBilling(item: any, user: any): Promise<MapaL
 // senao forma da venda + default (pix=5, boleto=7, a vista=0). Usada por
 // createInvoiceFromPipelineItem E createReceivableFromPipelineItem para que NF, DANFE e
 // boleto nascam com a MESMA forma/prazo (espelho exigido pelo Flavio, 22/ago/2026).
-async function resolveCondicaoPagamento(item: any): Promise<{ effForma: string; prazoDays: number; hasCadastro: boolean; custCond: any; parcelasPedido: number[] }> {
+async function resolveCondicaoPagamento(item: any): Promise<{ effForma: string; prazoDays: number; hasCadastro: boolean; custCond: any; parcelasPedido: number[]; prazoDoPedido?: boolean }> {
   let custCond: any = null;
   try {
     // Rede: quem paga e' o DESTINATARIO, entao a condicao de pagamento e' a dele —
@@ -3819,9 +3839,17 @@ async function resolveCondicaoPagamento(item: any): Promise<{ effForma: string; 
   // (pedido aprovado em Bloqueados). Vale sobre o cadastro: NF com 2 duplicatas e 2 boletos.
   if (String(item?.paymentMethod || '') === 'boleto' && item?.salesCardId) {
     try {
-      const { lerParcelasBoleto, diasDasParcelas } = await import('./boleto-parcelas');
-      const parcelasPedido = diasDasParcelas(await lerParcelasBoleto(item.salesCardId));
-      if (parcelasPedido.length >= 2) return { effForma: 'boleto', prazoDays: parcelasPedido[0], hasCadastro, custCond, parcelasPedido };
+      const { lerPrazoBoletoDoCard, diasDasParcelas, PRAZO_DO_PEDIDO_DESDE } = await import('./boleto-parcelas');
+      const pz = await lerPrazoBoletoDoCard(item.salesCardId);
+      const parcelasPedido = diasDasParcelas(pz.parcelas);
+      if (parcelasPedido.length >= 2) return { effForma: 'boleto', prazoDays: parcelasPedido[0], hasCadastro, custCond, parcelasPedido, prazoDoPedido: true };
+      // PRAZO UNICO escolhido no pedido (08/dez/2026): diferente de 7 (o padrao da tela), vale no
+      // vencimento. 7 mantem o cadastro. So para pedidos que entraram no funil depois do corte.
+      const entrou = item?.createdAt ? new Date(item.createdAt) : new Date();
+      const bd = Number(pz.boletoDays);
+      if (entrou >= PRAZO_DO_PEDIDO_DESDE && Number.isFinite(bd) && bd > 0 && bd !== 7) {
+        return { effForma: 'boleto', prazoDays: bd, hasCadastro, custCond, parcelasPedido: [], prazoDoPedido: true };
+      }
     } catch (e: any) { console.warn('[BOLETO-PARCELAS] leitura do pedido (segue pelo cadastro):', e?.message); }
   }
   return { effForma, prazoDays, hasCadastro, custCond, parcelasPedido: [] };
@@ -4970,7 +4998,7 @@ export async function createReceivableFromPipelineItem(item: any, fiscalInvoiceI
 
   // Vencimento por PRAZO: se o cliente tem condicao cadastrada (forma+prazo), usa AMBOS
   // do cadastro; senao usa a forma da venda + default (pix=5, boleto=7, a vista=0).
-  const { effForma, prazoDays, parcelasPedido } = await resolveCondicaoPagamento(item);
+  const { effForma, prazoDays, parcelasPedido, prazoDoPedido } = await resolveCondicaoPagamento(item);
 
   // DESCONTO EXTRA NO BOLETO (card do pipeline): so vale quando a cobranca sai em BOLETO.
   let descBoleto: any = null;
@@ -5054,7 +5082,7 @@ export async function createReceivableFromPipelineItem(item: any, fiscalInvoiceI
   // absorve o arredondamento). Sem cronograma, mantem 1 titulo pelo PRAZO (comportamento atual).
   let scheduleDays: number[] = parcelasPedido.length >= 2 ? [...parcelasPedido] : [];
   try {
-    if (item.customerId && !scheduleDays.length) {
+    if (item.customerId && !scheduleDays.length && !prazoDoPedido) {
       await ensureInstallmentScheduleColumn();
       const rs: any = await db.execute(sql`SELECT installment_schedule FROM customers WHERE id = ${item.customerId} LIMIT 1`);
       scheduleDays = parseInstallmentSchedule(rs?.rows?.[0]?.installment_schedule);
