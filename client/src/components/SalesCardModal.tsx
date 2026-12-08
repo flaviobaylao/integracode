@@ -598,7 +598,7 @@ export default function SalesCardModal({ isOpen, onClose, editingCard }: SalesCa
           
           <div>
             <Label htmlFor="notes">Observações</Label>
-            <Textarea
+            <Textarea voice
               id="notes"
               rows={3}
               value={formData.notes}
