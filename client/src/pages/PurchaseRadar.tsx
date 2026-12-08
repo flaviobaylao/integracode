@@ -1214,7 +1214,7 @@ export default function PurchaseRadar() {
 
             <div>
               <Label>Observações</Label>
-              <Textarea
+              <Textarea voice
                 value={classifyData.notes}
                 onChange={(e) => setClassifyData(prev => ({ ...prev, notes: e.target.value }))}
                 className="mt-1"
