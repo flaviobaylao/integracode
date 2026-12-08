@@ -205,7 +205,7 @@ export default function NoSaleModal({ isOpen, onClose, card }: NoSaleModalProps)
 
           <div>
             <Label htmlFor="notes">Observações Adicionais{exigeObs ? " *" : ""}</Label>
-            <Textarea
+            <Textarea voice
               id="notes"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
