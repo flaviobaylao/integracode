@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { Camera, MapPin, Loader2, Mic } from "lucide-react";
-import { useVoiceToText } from "@/components/VoiceDictateButton";
+import { useVoiceToText, VoiceWrap } from "@/components/VoiceDictateButton";
 import { useAuth } from "@/hooks/useAuth";
 import { getBrazilDateISO } from "@/lib/brazilTimezone";
 import { enfileirar, novoUuid, enviarPendentes } from "@/lib/offlineCheckins";
@@ -523,13 +523,13 @@ export default function CheckInModal({
 
               <div>
                 <label className="block text-sm font-medium mb-1">📝 Observações</label>
-                <textarea
+                <VoiceWrap><textarea
                   placeholder="Relatar o ocorrido na visita (opcional)"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full h-20 p-2 border rounded-lg dark:bg-gray-900 dark:border-gray-700 text-sm"
+                  className="pr-10 w-full h-20 p-2 border rounded-lg dark:bg-gray-900 dark:border-gray-700 text-sm"
                   data-testid="textarea-checkin-notes"
-                />
+                /></VoiceWrap>
               </div>
 
               {hasDebt && (
