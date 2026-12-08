@@ -407,7 +407,7 @@ export default function Fornecedores() {
                   <div><Label>CEP</Label><Input value={form.zipCode} onChange={(e) => set("zipCode", e.target.value)} /></div>
                 </div>
                 <div><Label>Categoria</Label><Input value={form.defaultCategory} onChange={(e) => set("defaultCategory", e.target.value)} /></div>
-                <div><Label>Obs.</Label><Textarea value={form.notes} onChange={(e) => set("notes", e.target.value)} /></div>
+                <div><Label>Obs.</Label><Textarea voice value={form.notes} onChange={(e) => set("notes", e.target.value)} /></div>
               </TabsContent>
 
               <TabsContent value="pagamento" className="space-y-4">
@@ -467,7 +467,7 @@ export default function Fornecedores() {
                   </div>
                 </fieldset>
 
-                <div><Label>Observações de pagamento</Label><Textarea value={form.paymentNotes} onChange={(e) => set("paymentNotes", e.target.value)} placeholder="ex.: enviar comprovante para o WhatsApp do contato" /></div>
+                <div><Label>Observações de pagamento</Label><Textarea voice value={form.paymentNotes} onChange={(e) => set("paymentNotes", e.target.value)} placeholder="ex.: enviar comprovante para o WhatsApp do contato" /></div>
                 <Button type="button" variant="outline" size="sm" onClick={copiarDadosPagamento}><Copy className="w-4 h-4 mr-2" />Copiar dados de pagamento</Button>
               </TabsContent>
 
@@ -495,7 +495,7 @@ export default function Fornecedores() {
                     const dias = Math.round((new Date(`${form.criticalValidUntil}T00:00:00`).getTime() - new Date(new Date().toISOString().slice(0, 10) + "T00:00:00").getTime()) / 86400000);
                     return <p className={`text-xs ${dias < 0 ? "text-red-600" : dias <= 30 ? "text-orange-600" : "text-gray-500"}`}>{dias < 0 ? `Aprovação vencida há ${-dias} dia(s).` : dias === 0 ? "Aprovação vence hoje." : `Aprovação válida por mais ${dias} dia(s).`}</p>;
                   })()}
-                  <div><Label>Observações da aprovação</Label><Textarea value={form.criticalNotes} onChange={(e) => set("criticalNotes", e.target.value)} placeholder="ex.: aprovado após visita técnica em 10/10; renovar laudo anual" /></div>
+                  <div><Label>Observações da aprovação</Label><Textarea voice value={form.criticalNotes} onChange={(e) => set("criticalNotes", e.target.value)} placeholder="ex.: aprovado após visita técnica em 10/10; renovar laudo anual" /></div>
                 </fieldset>
 
                 <fieldset className="border rounded-md p-3 space-y-3">
