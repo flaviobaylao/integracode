@@ -484,7 +484,7 @@ export default function VirtualServiceLogModal({
                 
                 <div>
                   <Label htmlFor="notes">Notas do Atendimento{nvExigeObs ? " *" : ""}</Label>
-                  <Textarea
+                  <Textarea voice
                     id="notes"
                     placeholder="Descreva o que foi tratado no atendimento... (Você pode colar imagens aqui com Ctrl+V)"
                     value={notes}
