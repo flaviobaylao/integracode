@@ -4,8 +4,8 @@
 //
 // Clientes marcados com presential_monthly=true (clientes virtuais de vendedores
 // externos) recebem visita PRESENCIAL dentro da própria cadência (regra do ciclo em
-// visitScheduleService.aplicarCicloPresencial: semanal e quinzenal 1 a cada 4 visitas,
-// mensal mês sim, mês não — contados da última presencial realizada). Regra do Flávio:
+// visitScheduleService.aplicarCicloPresencial: semanal 1 por mês, quinzenal 1 a cada 2 meses,
+// mensal 1 mês virtual e o seguinte presencial — contados da última presencial realizada). Regra do Flávio:
 //   - Se o vendedor NÃO executa a visita presencial do dia COM CHECK-IN, o cliente
 //     passa automaticamente a PRESENCIAL (virtual_service=false) — deixa de ser virtual.
 //   - Ele só VOLTA a virtual se a visita presencial ocorrer (check-in) no dia.
@@ -208,7 +208,7 @@ export function registerPresentialMonthlyJob(app: Express): void {
         for (const x of alvo) { const k = `${x.per || "semanal"}${x.vs ? "" : " (demovido)"}`; porPer[k] = (porPer[k] || 0) + 1; }
         return res.json({ ok: true, dryRun: true, total: alvo.length, porPeriodicidade: porPer });
       }
-      const REGRA = "Regra do ciclo presencial aplicada: semanal e quinzenal, 1 visita presencial a cada 4 visitas; mensal, mês sim, mês não (contando da última presencial realizada). Sem check-in na presencial, toda a periodicidade passa a presencial até a próxima visita com check-in.";
+      const REGRA = "Regra do ciclo presencial aplicada: semanal, 1 visita presencial por mês; quinzenal, 1 a cada 2 meses; mensal, 1 mês virtual e o seguinte presencial (contando da última presencial realizada). Sem check-in na presencial, toda a periodicidade passa a presencial até a próxima visita com check-in.";
       const resultado: any[] = [];
       let erros = 0;
       for (const x of alvo) {

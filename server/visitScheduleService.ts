@@ -303,11 +303,11 @@ const __naoForcada = sql`COALESCE(forcada, '') = ''`;
 // ============================================================================
 // 🏢 CICLO PRESENCIAL DO CLIENTE VIRTUAL (nov/2026 — regra do Flávio)
 // Cliente virtual de vendedor externo (presential_monthly=true) recebe visita PRESENCIAL
-// "pelo menos 1 a cada N visitas" da própria cadência — a visita presencial SUBSTITUI
-// uma visita virtual do ciclo (não é visita a mais):
-//   • semanal   → 1 a cada 4 visitas (≈ 1 por mês);
-//   • quinzenal → 1 a cada 4 visitas (a 4ª quinzena);
-//   • mensal    → 1 a cada 2 visitas (mês sim, mês não).
+// dentro da própria cadência — a visita presencial SUBSTITUI uma visita virtual do ciclo
+// (não é visita a mais). Contagem em MESES (dez/2026): a 1ª visita do mês-alvo é presencial:
+//   • semanal   → 1 presencial por mês;
+//   • quinzenal → 1 presencial a cada 2 meses;
+//   • mensal    → 1 mês virtual, o seguinte presencial.
 // A contagem parte da ÚLTIMA visita presencial REALIZADA (check-in no cliente ou visita
 // presencial concluída). Quem nunca teve presencial começa pela próxima visita. Se a
 // presencial não acontece, o job das 22:50 converte o cliente para PRESENCIAL e aqui ele
@@ -317,7 +317,8 @@ const __naoForcada = sql`COALESCE(forcada, '') = ''`;
 // Só mexe em visitas PENDENTES de AMANHÃ em diante (a de hoje só ganha a marca), nunca nas
 // forçadas pelo admin. Idempotente.
 // ============================================================================
-const CICLO_PRESENCIAL_N: Record<string, number> = { semanal: 4, quinzenal: 4, mensal: 2 };
+// Intervalo, em MESES, entre as visitas presenciais do ciclo (cliente virtual de vendedor externo).
+const CICLO_PRESENCIAL_MESES: Record<string, number> = { semanal: 1, quinzenal: 2, mensal: 2 };
 let __cicloReady: Promise<void> | null = null;
 export function ensureCicloPresencialColumn(): Promise<void> {
   if (!__cicloReady) {
@@ -366,9 +367,15 @@ export async function aplicarCicloPresencial(customerId: string): Promise<{ modo
     return { modo: 'demovido', padrao: futuras.map(() => 'P').join(' '), alterados };
   }
 
-  const N = CICLO_PRESENCIAL_N[String(cr.per || 'semanal')] || 4;
-  // Última presencial REALIZADA: check-in no cliente (qualquer visita) ou visita presencial
-  // concluída na agenda. A presencial de HOJE (ainda pendente) também conta como "a vez" do ciclo.
+  // 🗓️ CICLO PRESENCIAL POR MÊS (dez/2026, regra do Flavio): conta em MESES de calendário,
+  // não em número de visitas. A 1ª visita do mês-alvo (ou a 1ª depois dele) é a PRESENCIAL:
+  //   semanal  → presencial todo mês;
+  //   quinzenal → presencial a cada 2 meses;
+  //   mensal   → 1 mês virtual, o seguinte presencial (a cada 2 meses).
+  // O mês-alvo conta da última presencial REALIZADA (check-in ou concluída; a de HOJE pendente
+  // também conta). Sem nenhuma presencial, a próxima visita já é presencial.
+  const N = CICLO_PRESENCIAL_MESES[String(cr.per || 'semanal')] || 1;
+  const mesIdx = (d: string) => { const [y, m] = String(d).slice(0, 10).split('-').map(Number); return y * 12 + (m - 1); };
   const ult = rr(await db.execute(sql`
     SELECT to_char(GREATEST(
       (SELECT MAX(scheduled_date::date) FROM visit_agenda
@@ -378,17 +385,7 @@ export async function aplicarCicloPresencial(customerId: string): Promise<{ modo
       (SELECT MAX((checkpoint_time AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date) FROM route_checkpoints
         WHERE customer_id = ${customerId} AND checkpoint_type = 'check_in')
     ), 'YYYY-MM-DD') AS d`))[0]?.d;
-  let cont: number;
-  if (ult) {
-    const m = rr(await db.execute(sql`
-      SELECT COUNT(DISTINCT scheduled_date::date)::int AS n FROM visit_agenda
-       WHERE customer_id = ${customerId} AND COALESCE(visit_status, 'pending') <> 'cancelled'
-         AND COALESCE(forcada, '') = ''
-         AND scheduled_date::date > ${ult}::date AND scheduled_date::date <= ${HOJE}`))[0]?.n;
-    cont = Number(m || 0);
-  } else {
-    cont = N - 1; // nunca teve presencial → a próxima visita é presencial
-  }
+  let mesAlvo: number | null = ult ? mesIdx(ult) + N : null;
   // A visita presencial de HOJE (se houver) ganha a marca do ciclo — selo no Fechar Rota/Inbox.
   try {
     await db.execute(sql`UPDATE visit_agenda SET ciclo_presencial = true
@@ -402,9 +399,9 @@ export async function aplicarCicloPresencial(customerId: string): Promise<{ modo
   for (const row of futuras) {
     if (row.d !== diaAnt) {
       diaAnt = row.d;
-      cont++;
-      presDia = cont >= N;
-      if (presDia) cont = 0;
+      const mi = mesIdx(row.d);
+      presDia = mesAlvo === null || mi >= mesAlvo;
+      if (presDia) mesAlvo = mi + N;
       padrao.push(presDia ? 'P' : 'V');
     }
     await gravar(row, !presDia, presDia);
