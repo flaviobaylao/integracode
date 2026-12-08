@@ -1331,7 +1331,7 @@ function ModalPonto(props: { redeId: string; ponto: PontoEntrega | null; onFecha
           </div>
           <div className="col-span-6">
             <label className="text-xs text-muted-foreground">Observação para a entrega</label>
-            <Textarea value={f.observacao} onChange={(e) => set("observacao", e.target.value)} rows={2} placeholder="Recebe até as 10h pela doca de serviço." />
+            <Textarea voice value={f.observacao} onChange={(e) => set("observacao", e.target.value)} rows={2} placeholder="Recebe até as 10h pela doca de serviço." />
           </div>
         </div>
 
