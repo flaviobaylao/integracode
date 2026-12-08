@@ -1674,8 +1674,8 @@ export default function CustomerModal({ isOpen, onClose, customer, initialData, 
                           </div>
                           <p className="text-sm text-muted-foreground">
                             Cliente virtual que recebe visita <strong>presencial</strong> dentro da própria rota:
-                            semanal e quinzenal, 1 a cada 4 visitas; mensal, mês sim, mês não (contando da última
-                            visita presencial feita). Na Rota do Dia ela aparece com o selo "Virtual – Ciclo presencial".
+                            semanal, 1 vez por mês; quinzenal, 1 vez a cada 2 meses; mensal, 1 mês virtual e o
+                            seguinte presencial (contando da última visita presencial feita). Na Rota do Dia ela aparece com o selo "Virtual – Ciclo presencial".
                             Sem check-in, o cliente passa a presencial em toda a periodicidade e volta a virtual na
                             próxima visita com check-in.
                           </p>
