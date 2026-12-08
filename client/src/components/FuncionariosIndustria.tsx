@@ -273,7 +273,7 @@ function FuncionarioDialog({ func, onClose, onDone }: { func: any; onClose: () =
           </div>
           <div className="space-y-1.5">
             <Label>Observações</Label>
-            <Textarea rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} />
+            <Textarea voice rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} />
           </div>
           <div className="flex items-center gap-2 pt-1">
             <Checkbox checked={f.isActive} onCheckedChange={(v) => set('isActive', v === true)} />
