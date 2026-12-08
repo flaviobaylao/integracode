@@ -203,7 +203,7 @@ export default function ClienteDossieModal({
             <p className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1">
               <MessageSquareText className="h-3.5 w-3.5" /> Observações
             </p>
-            <Textarea
+            <Textarea voice
               value={novaObs}
               onChange={(e) => setNovaObs(e.target.value)}
               placeholder="Escreva uma informação pontual sobre o cliente…"
