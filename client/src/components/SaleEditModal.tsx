@@ -1838,7 +1838,8 @@ O PDF do pedido foi gerado. Por favor, anexe-o manualmente na conversa.`;
                     <div>
                       <p className="text-sm font-semibold text-yellow-900">Pedido Bloqueado</p>
                       <p className="text-sm text-yellow-700">
-                        Pedidos com prazo de boleto acima de 7 dias ficam bloqueados e precisam de aprovação.
+                        Pedidos com prazo de boleto acima de 7 dias vão para Bloqueados e precisam de aprovação
+                        (exceto quando o prazo é exatamente o da condição de pagamento do cadastro do cliente).
                       </p>
                     </div>
                   </div>
