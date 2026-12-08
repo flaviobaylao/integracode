@@ -329,7 +329,7 @@ async function travaViagemAberta(descricao: any): Promise<string | null> {
   try {
     const v = rows(await db.execute(sql`SELECT numero, status FROM viagens WHERE id = ${m[1]}`))[0];
     if (!v || ["encerrado", "recusado", "cancelado"].includes(String(v.status))) return null;
-    return `A viagem VG-${String(v.numero).padStart(4, "0")} só pode ser finalizada depois que a prestação de contas for enviada e aprovada por um Admin (no módulo de Viagens).`;
+    return `A viagem VG-${String(v.numero).padStart(4, "0")} só pode ser finalizada depois que a prestação de contas for enviada e aprovada pela Lanucy ou por um Admin (no módulo de Viagens).`;
   } catch { return null; }
 }
 

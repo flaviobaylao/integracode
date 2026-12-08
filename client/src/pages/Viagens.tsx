@@ -104,9 +104,9 @@ export default function Viagens() {
       </div>
       {(cfg?.pendentesMeus || []).length > 0 && (
         <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="aviso-prestacao-pendente">
-          <b>Nova solicitação bloqueada{cfg?.admin ? " para você" : ""}:</b> antes de pedir outra viagem, a anterior precisa ter a prestação de contas enviada e <b>aprovada por um Admin</b>.
+          <b>Nova solicitação bloqueada{cfg?.admin ? " para você" : ""}:</b> antes de pedir outra viagem, a anterior precisa ter a prestação de contas enviada e <b>aprovada pela Lanucy ou por um Admin</b>.
           <span className="block mt-1">Pendente: {(cfg?.pendentesMeus || []).map((p, i) => (
-            <span key={p.id}>{i > 0 && ", "}<button type="button" className="underline font-semibold" onClick={() => setSel(p.id)}>{p.codigo}</button> ({({ aguardando: "aguardando aprovação", aprovado: "aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação aguardando aprovação do Admin" } as Record<string, string>)[p.status] || p.status})</span>
+            <span key={p.id}>{i > 0 && ", "}<button type="button" className="underline font-semibold" onClick={() => setSel(p.id)}>{p.codigo}</button> ({({ aguardando: "aguardando aprovação", aprovado: "aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação aguardando aprovação" } as Record<string, string>)[p.status] || p.status})</span>
           ))}</span>
         </div>
       )}
@@ -607,7 +607,7 @@ function DetalheViagem({ id, cfg, onBack, recarregar, erro }: { id: string; cfg:
                         ❌ Não aprovar · devolver para ajuste</Button>
                     </div>
                   </div>
-                ) : <span className="text-sm text-muted-foreground">Prestação enviada — aguardando aprovação de um Admin. Enquanto não for aprovada, não é possível pedir nova viagem.</span>)}
+                ) : <span className="text-sm text-muted-foreground">Prestação enviada — aguardando aprovação da Lanucy ou de um Admin. Enquanto não for aprovada, não é possível pedir nova viagem.</span>)}
               </div>
             </>)}
           </>) : <p className="text-sm text-muted-foreground">Libera depois do pagamento.</p>)}

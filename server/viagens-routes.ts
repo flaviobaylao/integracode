@@ -112,6 +112,14 @@ async function outrosAprovadores(u: any): Promise<{ key: string; nome: string }[
       .map((d) => ({ key: d.key, nome: d.nome }));
   } catch { return []; }
 }
+// Quem aprova (ou devolve) a prestação de contas: Admins e a Lanucy (destino "lanucy" dos Chamados)
+async function podeAprovarPrestacao(u: any): Promise<boolean> {
+  if (String(u?.role || "") === "admin") return true;
+  try {
+    const { getDestinos } = await import("./chamados-routes");
+    return (await getDestinos()).some((d) => d.key === "lanucy" && d.userIds.includes(String(u.id)));
+  } catch { return false; }
+}
 async function fecharChamados(id: string, etapa: string, texto: string, u: any, manterAberto?: "respondido" | "reaberto") {
   try {
     const { encerrarChamadosVinculados } = await import("./chamados-routes");
@@ -220,7 +228,7 @@ export function registerViagens(app: Express) {
     const eu = rows(await db.execute(sql`SELECT * FROM users WHERE id = ${String(u.id)}`))[0] || {};
     const pendentesMeus = rows(await db.execute(sql`SELECT id, numero, status FROM viagens WHERE vendedor_id = ${String(u.id)}
       AND status IN ('aguardando','aprovado','pago','prestado') ORDER BY numero`)).map((p) => ({ id: p.id, codigo: "VG-" + String(p.numero).padStart(4, "0"), status: p.status }));
-    res.json({ pendentesMeus, aprovaPrestacao: String(u.role || "") === "admin", admin: isAdm(u), financeiro: ehFinanceiro(u), encaminharPara: isAdm(u) ? await outrosAprovadores(u) : [], me: { id: String(u.id), nome: nomeDe(u), cpf: eu.cpf || "" }, vendedores: vend.map((x) => ({ id: String(x.id), nome: x.nome })),
+    res.json({ pendentesMeus, aprovaPrestacao: await podeAprovarPrestacao(u), admin: isAdm(u), financeiro: ehFinanceiro(u), encaminharPara: isAdm(u) ? await outrosAprovadores(u) : [], me: { id: String(u.id), nome: nomeDe(u), cpf: eu.cpf || "" }, vendedores: vend.map((x) => ({ id: String(x.id), nome: x.nome })),
       tarifa: TARIFA, alimPadrao: ALIM_PADRAO, hospPadrao: HOSP_PADRAO,
       instancias: INSTANCIAS, categorias: categorias.map((c) => ({ id: String(c.id), code: c.code, name: c.name })) });
   });
@@ -279,8 +287,8 @@ export function registerViagens(app: Express) {
       const pend = rows(await db.execute(sql`SELECT numero, status FROM viagens WHERE vendedor_id = ${vendedorId}
         AND status IN ('aguardando','aprovado','pago','prestado') ORDER BY numero LIMIT 5`));
       if (pend.length) {
-        const st: Record<string, string> = { aguardando: "aguardando aprovação", aprovado: "aprovada, aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação de contas aguardando aprovação do Admin" };
-        return res.status(400).json({ message: `Não é possível pedir nova viagem: ${pend.map((p) => `VG-${String(p.numero).padStart(4, "0")} (${st[p.status] || p.status})`).join(", ")}. Faça a prestação de contas e aguarde a aprovação do Admin.`, pendentes: pend.map((p) => ({ numero: p.numero, status: p.status })) });
+        const st: Record<string, string> = { aguardando: "aguardando aprovação", aprovado: "aprovada, aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação de contas aguardando aprovação" };
+        return res.status(400).json({ message: `Não é possível pedir nova viagem: ${pend.map((p) => `VG-${String(p.numero).padStart(4, "0")} (${st[p.status] || p.status})`).join(", ")}. Faça a prestação de contas e aguarde a aprovação (Lanucy ou Admin).`, pendentes: pend.map((p) => ({ numero: p.numero, status: p.status })) });
       }
       const uf = String(b.uf || "").toUpperCase();
       const cidade = String(b.cidade || "").trim();
@@ -552,7 +560,7 @@ export function registerViagens(app: Express) {
   // Encerrar (admin) depois do acerto
   app.post("/api/viagens/:id/encerrar", authenticateUser, async (req, res) => {
     const u = await guard(req, res); if (!u) return;
-    if (String(u.role || "") !== "admin") return res.status(403).json({ message: "Só Admin aprova a prestação de contas" });
+    if (!(await podeAprovarPrestacao(u))) return res.status(403).json({ message: "Só a Lanucy ou um Admin aprova a prestação de contas" });
     const v = await carregar(req.params.id);
     if (!v || v.status !== "prestado") return res.status(400).json({ message: "Viagem não está com prestação enviada" });
     await db.execute(sql`UPDATE viagens SET status = 'encerrado', encerrado_por = ${String(u.id)}, encerrado_em = now(), updated_at = now() WHERE id = ${v.id}`);
@@ -565,7 +573,7 @@ export function registerViagens(app: Express) {
   // Reabrir prestação (admin), caso falte comprovante
   app.post("/api/viagens/:id/reabrir", authenticateUser, async (req, res) => {
     const u = await guard(req, res); if (!u) return;
-    if (String(u.role || "") !== "admin") return res.status(403).json({ message: "Só Admin devolve a prestação de contas" });
+    if (!(await podeAprovarPrestacao(u))) return res.status(403).json({ message: "Só a Lanucy ou um Admin devolve a prestação de contas" });
     const v = await carregar(req.params.id);
     if (!v || v.status !== "prestado") return res.status(400).json({ message: "Só devolve prestação enviada" });
     const motivo = String(req.body?.motivo || "").trim().slice(0, 500);
