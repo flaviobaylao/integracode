@@ -1712,7 +1712,7 @@ export default function LeadsManagement() {
 
             <div>
               <Label htmlFor="observation">Observação</Label>
-              <Textarea
+              <Textarea voice
                 id="observation"
                 value={formData.observation}
                 onChange={(e) => setFormData({ ...formData, observation: e.target.value })}
@@ -2047,7 +2047,7 @@ export default function LeadsManagement() {
             </div>
             <div>
               <Label>Justificativa / observação *</Label>
-              <Textarea value={obsNao} onChange={(e) => setObsNao(e.target.value)} placeholder="Descreva o que aconteceu na visita" rows={3} />
+              <Textarea voice value={obsNao} onChange={(e) => setObsNao(e.target.value)} placeholder="Descreva o que aconteceu na visita" rows={3} />
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
