@@ -30,6 +30,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useDelegacaoMarks, TagDelegacao } from '@/components/SobDelegacaoBadge';
 import { hojeBR, diasUteisEntre } from '@shared/tempo';
+import { VoiceWrap } from "@/components/VoiceDictateButton";
 
 interface BillingPipelineItem {
   id: string;
@@ -351,14 +352,14 @@ function AddNoteBox({ onAdd, pending }: { onAdd: (text: string) => Promise<void>
   return (
     <div>
       <label className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-1 block">Adicionar observação (registra data, hora e quem incluiu)</label>
-      <textarea
+      <VoiceWrap><textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={2}
         placeholder="Escreva a observação..."
-        className="w-full border rounded px-2 py-1 text-sm"
+        className="pr-10 w-full border rounded px-2 py-1 text-sm"
         data-testid="textarea-add-note"
-      />
+      /></VoiceWrap>
       <div className="flex justify-end mt-1">
         <Button
           size="sm"
@@ -2407,7 +2408,7 @@ export default function BillingPipeline() {
                 <div>
                   <label className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-1 block">Observações</label>
                   {editMode && (canEdit || canSellerEditItem(detailItem)) ? (
-                    <textarea value={editData?.notes ?? ''} onChange={(e) => setEditData((d: any) => ({ ...d, notes: e.target.value }))} rows={2} className="w-full border rounded px-2 py-1 text-sm" />
+                    <VoiceWrap><textarea value={editData?.notes ?? ''} onChange={(e) => setEditData((d: any) => ({ ...d, notes: e.target.value }))} rows={2} className="pr-10 w-full border rounded px-2 py-1 text-sm" /></VoiceWrap>
                   ) : (
                     <div className="text-sm bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 p-3 rounded-lg">
                       <p className="whitespace-pre-line">{detailItem.notes}</p>
