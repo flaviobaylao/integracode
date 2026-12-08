@@ -373,7 +373,7 @@ function DocumentoDialog({ doc, instancias, categorias, onGerenciarCategorias, o
 
           <div className="space-y-1.5">
             <Label>Observações</Label>
-            <Textarea rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Número do protocolo, órgão emissor, responsável pela renovação…" />
+            <Textarea voice rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Número do protocolo, órgão emissor, responsável pela renovação…" />
           </div>
         </div>
         <DialogFooter>
