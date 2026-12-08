@@ -196,8 +196,8 @@ function MaquinaDialog({ maquina, onClose, onDone }: any) {
             </div>
             <div className="space-y-1.5"><Label>Preventiva a cada (dias)</Label><Input inputMode="numeric" value={f.preventiveIntervalDays} onChange={(e) => set('preventiveIntervalDays', e.target.value)} placeholder="Ex.: 90" /></div>
           </div>
-          <div className="space-y-1.5"><Label>Dados técnicos</Label><Textarea rows={4} value={f.technicalData} onChange={(e) => set('technicalData', e.target.value)} placeholder="Potência, tensão, capacidade, lubrificantes, peças de reposição, fornecedor de assistência..." /></div>
-          <div className="space-y-1.5"><Label>Observações gerais</Label><Textarea rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+          <div className="space-y-1.5"><Label>Dados técnicos</Label><Textarea voice rows={4} value={f.technicalData} onChange={(e) => set('technicalData', e.target.value)} placeholder="Potência, tensão, capacidade, lubrificantes, peças de reposição, fornecedor de assistência..." /></div>
+          <div className="space-y-1.5"><Label>Observações gerais</Label><Textarea voice rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <div className="space-y-1.5">
             <Label>Anexar arquivos <span className="text-gray-400 font-normal">(manual, NF de compra, laudo, planilha, PDF... até 25MB cada)</span></Label>
             <input type="file" multiple className="hidden" ref={anexoRef} onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) setAnexos((p) => [...p, ...fs]); e.target.value = ''; }} />
@@ -402,7 +402,7 @@ function MaquinaDetalhe({ id, onBack }: { id: string; onBack: () => void }) {
           <div className="space-y-2">
             <Input value={obs.title} onChange={(e) => setObs((p) => ({ ...p, title: e.target.value }))} placeholder="Título (opcional): ex. Troca de correia, Parâmetros do inversor" className="text-sm" />
             <div className="flex gap-2 items-start">
-              <Textarea rows={2} value={obs.content} onChange={(e) => setObs((p) => ({ ...p, content: e.target.value }))} placeholder="Observação técnica..." className="text-sm" />
+              <Textarea voice rows={2} value={obs.content} onChange={(e) => setObs((p) => ({ ...p, content: e.target.value }))} placeholder="Observação técnica..." className="text-sm" />
               <Button onClick={addObs} disabled={!obs.content.trim() || busy === 'obs'} className="bg-emerald-600 hover:bg-emerald-700 text-white h-auto self-stretch">{busy === 'obs' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}</Button>
             </div>
           </div>
@@ -489,13 +489,13 @@ function ManutencaoDialog({ maquinaId, manutencao, onClose, onDone }: any) {
             <div className="space-y-1.5"><Label>Data agendada</Label><Input type="date" value={f.scheduledDate} onChange={(e) => set('scheduledDate', e.target.value)} /></div>
             <div className="space-y-1.5"><Label>Data realizada</Label><Input type="date" value={f.doneDate} onChange={(e) => set('doneDate', e.target.value)} /></div>
           </div>
-          <div className="space-y-1.5"><Label>Descrição do serviço</Label><Textarea rows={3} value={f.description} onChange={(e) => set('description', e.target.value)} placeholder="O que foi feito / o que precisa ser feito, peças trocadas..." /></div>
+          <div className="space-y-1.5"><Label>Descrição do serviço</Label><Textarea voice rows={3} value={f.description} onChange={(e) => set('description', e.target.value)} placeholder="O que foi feito / o que precisa ser feito, peças trocadas..." /></div>
           <div className="grid grid-cols-3 gap-3">
             <div className="space-y-1.5"><Label>Executor</Label><Input value={f.performedBy} onChange={(e) => set('performedBy', e.target.value)} placeholder="Técnico / empresa" /></div>
             <div className="space-y-1.5"><Label>Custo (R$)</Label><Input inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} /></div>
             <div className="space-y-1.5"><Label>Horas parada</Label><Input inputMode="decimal" value={f.downtimeHours} onChange={(e) => set('downtimeHours', e.target.value)} /></div>
           </div>
-          <div className="space-y-1.5"><Label>Observações</Label><Textarea rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+          <div className="space-y-1.5"><Label>Observações</Label><Textarea voice rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
           <p className="text-xs text-gray-400">Fotos da manutenção: salve e use o ícone de câmera na linha da manutenção.</p>
         </div>
         <DialogFooter>
