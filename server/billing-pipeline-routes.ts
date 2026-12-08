@@ -764,6 +764,11 @@ export async function autoSendToBillingPipeline(salesCard: any, createdByEmail: 
     });
 
     await logOrderAudit(salesCard.id, stage === 'agendado' ? 'created_scheduled' : 'created');
+    // ➕ PEDIDO FORA DA ROTA (dez/2026): pedido implantado pelo vendedor para cliente que não está
+    // na Rota do Dia dele → o cliente entra na rota de hoje como incluído manualmente.
+    void import('./pedido-fora-rota')
+      .then(m => m.incluirNaRotaPorPedido({ customerId: salesCard.customerId, sellerId: pedidoSellerId, createdBy: createdByEmail, saleValue: salesCard.saleValue, operationType: salesCard.operationType }))
+      .catch(() => { /* nunca atrapalha o pedido */ });
     if (stage === 'agendado') {
       console.log(`📅 [BILLING-PIPELINE] Pedido ${salesCard.id} AGENDADO para ${schedDate ? schedDate.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '?'} (etapa 'agendado')`);
     } else {

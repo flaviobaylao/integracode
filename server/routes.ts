@@ -18971,6 +18971,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
             else presentIds.add(String(sidStop));
           }
           let addedCust = false;
+          // ➕ Inclusões MANUAIS do dia (sales_card source='manual_route_addition', inclusive as
+          // criadas por pedido implantado fora da rota) que ainda não estão na rota gravada.
+          try {
+            const manRec: any = await db.execute(sql`
+              SELECT DISTINCT customer_id FROM sales_cards
+               WHERE seller_id = ${sellerId} AND source = 'manual_route_addition'
+                 AND DATE(scheduled_date) = ${date}::date AND customer_id IS NOT NULL`);
+            for (const r of ((manRec?.rows || []) as any[])) {
+              const cid = String(r.customer_id);
+              if (presentIds.has(cid)) continue;
+              const stopId = `customer:${cid}`;
+              if (!curStops[stopId]) {
+                curOrder.push(stopId);
+                curStops[stopId] = { entityType: 'customer', entityId: cid };
+                presentIds.add(cid);
+                addedCust = true;
+              }
+            }
+          } catch (manErr) { console.warn('[AGENDA-RECONCILE] inclusões manuais:', (manErr as any)?.message); }
           for (const c of (agendaCusts || [])) {
             if (presentIds.has((c as any).id)) continue;
             const stopId = `customer:${(c as any).id}`;
