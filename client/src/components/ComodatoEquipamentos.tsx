@@ -323,7 +323,7 @@ export default function ComodatoEquipamentos({ onVincular, onVerContrato }: {
               <div><Label>Valor da NF (R$)</Label><Input type="number" step="0.01" value={form.nfAquisicaoValor} onChange={(e) => set("nfAquisicaoValor", e.target.value)} /></div>
               <div className="md:col-span-4"><Label>Fornecedor da NF</Label><Input value={form.nfAquisicaoFornecedor} onChange={(e) => set("nfAquisicaoFornecedor", e.target.value)} /></div>
             </div>
-            <div><Label>Observações</Label><Textarea rows={3} value={form.observacoes} onChange={(e) => set("observacoes", e.target.value)} placeholder="Estado de conservação, avarias, histórico…" /></div>
+            <div><Label>Observações</Label><Textarea voice rows={3} value={form.observacoes} onChange={(e) => set("observacoes", e.target.value)} placeholder="Estado de conservação, avarias, histórico…" /></div>
           </div>
           <DialogFooter className="gap-2">
             {editId && <Button variant="ghost" className="text-red-600 mr-auto" onClick={excluir}><Trash2 className="w-4 h-4 mr-2" />Excluir</Button>}
