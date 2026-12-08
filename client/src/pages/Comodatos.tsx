@@ -708,10 +708,10 @@ export default function Comodatos() {
                     ))}
                   </div>
                 </div>
-                <Textarea rows={3} value={form.clausulasAdicionais} onChange={(e) => set("clausulasAdicionais", e.target.value)}
+                <Textarea voice rows={3} value={form.clausulasAdicionais} onChange={(e) => set("clausulasAdicionais", e.target.value)}
                   placeholder="Uma cláusula por parágrafo. Cada parágrafo vira uma cláusula numerada no PDF." />
               </div>
-              <div><Label>Observações internas (não saem no contrato)</Label><Textarea rows={3} value={form.observacoes} onChange={(e) => set("observacoes", e.target.value)} /></div>
+              <div><Label>Observações internas (não saem no contrato)</Label><Textarea voice rows={3} value={form.observacoes} onChange={(e) => set("observacoes", e.target.value)} /></div>
             </section>
 
             <section className="space-y-2">
