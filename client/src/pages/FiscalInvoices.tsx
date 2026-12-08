@@ -1737,7 +1737,7 @@ export default function FiscalInvoices() {
             </div>
             <div>
               <Label>Observações</Label>
-              <Textarea value={newInvoice.notes} onChange={e => setNewInvoice(p => ({ ...p, notes: e.target.value }))} placeholder="Observações adicionais..." rows={2} />
+              <Textarea voice value={newInvoice.notes} onChange={e => setNewInvoice(p => ({ ...p, notes: e.target.value }))} placeholder="Observações adicionais..." rows={2} />
             </div>
 
             {/* Items section */}
