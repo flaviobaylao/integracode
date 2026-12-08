@@ -78,6 +78,7 @@ interface BillingPipelineItem {
   paymentMethod: string | null;
   operationType: string | null;
   boletoDays?: number | null;
+  boletoParcelas?: string | null; // boleto parcelado do pedido: "21/28" ou "28/35"
   products: Array<{ id: string; name: string; quantity: number; unitPrice: number; totalPrice: number }> | null;
   notes: string | null;
   trocaPhotoUrl?: string | null; // 1ª foto da troca (compatibilidade)
@@ -264,6 +265,11 @@ function instanceBadgeClass(name: string | null): string {
 // foi emitida no CNPJ antigo e o financeiro já nasceu na conta daquela instância — trocar ali só
 // geraria divergência, por isso a troca é liberada apenas antes do faturamento.
 const STAGES_INSTANCIA_EDITAVEL = new Set(['bloqueado', 'agendado', 'pedido', 'a_faturar']);
+// PRAZO DO BOLETO editável (gestor) até o faturamento. Depois disso os títulos/duplicatas já existem.
+const STAGES_PRAZO_BOLETO_EDITAVEL = new Set(['bloqueado', 'agendado', 'pedido', 'a_faturar', 'amorix']);
+const PRAZOS_BOLETO_UNICOS = [7, 10, 14, 15, 21, 28, 30, 32, 35];
+// Boleto parcelado: uma NF faturada em 2 boletos (metade em cada prazo).
+const PRAZOS_BOLETO_PARCELADOS = ['21/28', '28/35'];
 
 // ALERTA DE BLOQUEIO: etapas do funil (fora de Bloqueados/Entregue/Lixeira) em que, se o MESMO
 // cliente tiver simultaneamente um card em Bloqueados, o nome fantasia deve aparecer em VERMELHO
@@ -839,7 +845,7 @@ export default function BillingPipeline() {
         seller: item.sellerName ? { firstName: partes[0] || '', lastName: partes.slice(1).join(' ') } : null,
         products: prods.map((p) => ({ name: p.name, quantity: p.quantity, unitPrice: p.unitPrice, totalPrice: p.totalPrice })),
         paymentMethod: item.paymentMethod,
-        boletoDays: item.boletoDays,
+        boletoDays: (item.boletoParcelas || item.boletoDays) as any,
         operationType: item.operationType,
         docTitle: faturado ? 'PEDIDO FATURADO' : 'PEDIDO DE VENDA',
         numberLabel: faturado ? 'Número da NF' : 'Número do Pedido',
@@ -859,6 +865,7 @@ export default function BillingPipeline() {
       paymentMethod: detailItem.paymentMethod ?? '',
       operationType: detailItem.operationType ?? '',
       boletoDays: detailItem.boletoDays ?? '',
+      boletoParcelas: detailItem.boletoParcelas ?? null,
       sellerId: detailItem.sellerId ?? '',
       sellerName: detailItem.sellerName ?? '',
       invoiceNumber: detailItem.invoiceNumber ?? '',
@@ -905,7 +912,7 @@ export default function BillingPipeline() {
     // BLOQUEADO: id é do blocked_orders, não de um item do pipeline → endpoint próprio (senão a
     // edição não persiste). O valor total é recalculado pela soma dos produtos no backend.
     if (String(detailItem.stage) === 'bloqueado') {
-      updateBlockedMutation.mutate({ id: detailItem.id, data: { products: editData.products, paymentMethod: editData.paymentMethod, operationType: editData.operationType, saleValue: editData.saleValue, boletoDays: editData.boletoDays } });
+      updateBlockedMutation.mutate({ id: detailItem.id, data: { products: editData.products, paymentMethod: editData.paymentMethod, operationType: editData.operationType, saleValue: editData.saleValue, boletoDays: editData.boletoDays, boletoParcelas: editData.boletoParcelas ?? null } });
     } else {
       updateItemMutation.mutate({ id: detailItem.id, data });
     }
@@ -1066,6 +1073,7 @@ export default function BillingPipeline() {
           paymentMethod: b.paymentMethod ?? null,
           operationType: b.operationType ?? null,
           boletoDays: b.boletoDays ?? null,
+          boletoParcelas: b.boletoParcelas ?? null,
           products: b.products ?? null,
           source: b.source ?? undefined,
           paidOnline: b.paidOnline ?? undefined,
@@ -2201,18 +2209,28 @@ export default function BillingPipeline() {
                   {((editMode ? editData?.paymentMethod : detailItem.paymentMethod) === 'boleto') && (
                     <div>
                       <label className="text-[10px] uppercase tracking-wider text-gray-400 font-medium">Prazo do boleto (dias)</label>
-                      {editMode && canEdit && detailItem.stage === 'bloqueado' ? (
-                        <input
-                          type="number"
-                          min={1}
-                          step={1}
-                          value={editData?.boletoDays ?? ''}
-                          onChange={(e) => setEditData((d: any) => ({ ...d, boletoDays: e.target.value }))}
+                      {editMode && canEdit && STAGES_PRAZO_BOLETO_EDITAVEL.has(String(detailItem.stage)) ? (
+                        <select
+                          value={editData?.boletoParcelas || (editData?.boletoDays != null ? String(editData.boletoDays) : '')}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setEditData((d: any) => v.includes('/')
+                              ? { ...d, boletoParcelas: v, boletoDays: parseInt(v.split('/')[0], 10) }
+                              : { ...d, boletoParcelas: null, boletoDays: v });
+                          }}
                           className="w-full border rounded px-2 py-1 text-sm"
-                          title="Prazo do boleto em dias. Alterável pelo admin nos pedidos bloqueados (ex.: boleto acima de 7 dias)."
-                          data-testid="input-boleto-days"
-                        />
-                      ) : (<p className="text-sm">{detailItem.boletoDays ? `${detailItem.boletoDays} dias` : '-'}</p>)}
+                          title="Prazo do boleto. 21/28 e 28/35 = uma NF com 2 boletos, metade do valor em cada prazo."
+                          data-testid="select-boleto-days"
+                        >
+                          <option value="">-</option>
+                          {Array.from(new Set([...PRAZOS_BOLETO_UNICOS, ...(editData?.boletoDays && !editData?.boletoParcelas ? [Number(editData.boletoDays)] : [])]))
+                            .sort((a, b) => a - b)
+                            .map((d) => (<option key={d} value={String(d)}>{d} dias</option>))}
+                          {PRAZOS_BOLETO_PARCELADOS.map((p) => (<option key={p} value={p}>{p} dias (2 boletos)</option>))}
+                        </select>
+                      ) : (<p className="text-sm">{detailItem.boletoParcelas
+                        ? `${detailItem.boletoParcelas} dias (2 boletos)`
+                        : (detailItem.boletoDays ? `${detailItem.boletoDays} dias` : '-')}</p>)}
                     </div>
                   )}
                   <div>
