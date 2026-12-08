@@ -527,7 +527,7 @@ function ItemExecucao({ run, item, funcionarios, onDone, bloqueado }:
 
         <div className="space-y-1">
           <Label className="text-[11px] text-gray-500">Observação</Label>
-          <Textarea rows={2} value={notes} disabled={bloqueado}
+          <Textarea voice rows={2} value={notes} disabled={bloqueado}
             onChange={(e) => setNotes(e.target.value)}
             onBlur={() => { if ((item.notes || '') !== notes) setCampo('notes', notes); }}
             placeholder="Opcional — obrigatória na prática quando algo está não conforme." />
