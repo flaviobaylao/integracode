@@ -65,9 +65,12 @@ TOOL_DEFS.push(TOOL_BUSCAR_CLIENTE, TOOL_VINCULAR_CLIENTE);
 const MATERIAIS_CAMPANHA: Record<string, { arquivo: string; legenda: string }> = {
   card: { arquivo: 'card-consumidor.jpg', legenda: 'Honest: suco de fruta de verdade, sem adicao de conservantes e corantes.' },
   tabela: { arquivo: 'tabela-consumidor.jpg', legenda: 'Tabela de precos Honest para consumidor final em Goiania.' },
+  // Revenda (PJ): comercios que querem vender Honest. NUNCA misturar com o material do consumidor.
+  card_revenda: { arquivo: 'card-revenda.jpg', legenda: 'Honest para o seu comercio: 8 sabores, 350 ml e 900 ml, entrega semanal.' },
+  tabela_revenda: { arquivo: 'tabela-revenda.jpg', legenda: 'Tabela de precos Honest para revenda (PJ) em Goiania.' },
 };
 const _materialEnviado = new Map<string, number>();
-TOOL_DEFS.push({ name: 'enviar_material', description: 'ENVIA uma IMAGEM pronta ao cliente pelo chat. material="card": card do produto (qualidade, 100% suco, garrafa 900 ml, pedido minimo R$ 80, taxa de entrega R$ 10, cupom de 1a compra). material="tabela": tabela de precos do consumidor final (8 sabores, 350 ml e 900 ml). Use para CONSUMIDOR FINAL (pessoa fisica), principalmente quem chegou pelo anuncio: no inicio do atendimento envie o card e a tabela. Envie tambem quando o cliente pedir precos, cardapio, tabela ou catalogo. Nao use para revendedor/comercio (precos de atacado sao outros). Cada material sai no maximo 1 vez por conversa. Depois de enviar, NAO repita o conteudo da imagem por escrito; siga a conversa com uma pergunta curta (ex.: quais sabores prefere).', input_schema: { type: 'object', properties: { material: { type: 'string', enum: ['card', 'tabela'], description: 'qual imagem enviar' } }, required: ['material'] } });
+TOOL_DEFS.push({ name: 'enviar_material', description: 'ENVIA uma IMAGEM pronta ao cliente pelo chat. SEPARE SEMPRE CONSUMIDOR de REVENDEDOR. CONSUMIDOR FINAL (pessoa fisica, para casa): material="card" (card do produto: 100% suco, pedido minimo R$ 80, taxa de entrega R$ 10, cupom de 1a compra) e material="tabela" (precos de consumidor). REVENDEDOR (comercio/PJ: padaria, cafeteria, mercadinho, lanchonete, conveniencia, restaurante, academia etc., ou quem chegou pelo anuncio de revenda): material="card_revenda" (geladeira com os 8 sabores, selos e 2 tamanhos) e material="tabela_revenda" (precos de revenda PJ Goiania, pedido minimo R$ 200). NUNCA envie tabela de consumidor para revendedor nem tabela de revenda para consumidor. Se nao souber o perfil, pergunte antes ("e para voce/sua casa ou para revender no seu comercio?"). Revendedor de fora de Goiania/Aparecida (interior/Brasilia): este canal nao atende; NAO envie tabela nem precos, anote o contato e diga que a equipe comercial retorna. Pedido minimo: consumidor R$ 80, revendedor R$ 200. Envie no inicio do atendimento de quem veio do anuncio e quando pedirem precos, tabela ou catalogo. Cada material sai no maximo 1 vez por conversa. Depois de enviar, NAO repita o conteudo da imagem por escrito; siga com uma pergunta curta.', input_schema: { type: 'object', properties: { material: { type: 'string', enum: ['card', 'tabela', 'card_revenda', 'tabela_revenda'], description: 'qual imagem enviar' } }, required: ['material'] } });
 TOOL_DEFS.push({ name: 'registrar_indicacao', description: 'Registra a INDICAÇÃO de outro comércio feita pelo cliente desta conversa (programa: R$ 30 de desconto para quem indica e R$ 30 para o indicado no primeiro pedido). Use quando o cliente mandar o nome e o WhatsApp de um estabelecimento. O sistema cria o lead para o vendedor, gera o cupom e já manda a primeira mensagem ao indicado — você só confirma ao cliente que a indicação foi registrada e que o desconto dele é liberado quando o indicado fizer o primeiro pedido.', input_schema: { type: 'object', properties: { nome_estabelecimento: { type: 'string', description: 'nome do comércio indicado' }, telefone: { type: 'string', description: 'WhatsApp do indicado, com DDD' }, contato: { type: 'string', description: 'nome da pessoa de contato, se informado' }, cidade: { type: 'string', description: 'cidade do indicado, se informada' } }, required: ['nome_estabelecimento', 'telefone'] } });
 
 // Ferramenta EXTRA (só habilitada no canal Instagram): registra um pedido no pipeline de faturamento.
@@ -468,7 +471,7 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
     if (name === 'enviar_material') {
       const qual = String(input?.material || '').trim();
       const m = MATERIAIS_CAMPANHA[qual];
-      if (!m) return 'Material invalido. Use "card" ou "tabela".';
+      if (!m) return 'Material invalido. Use "card", "tabela", "card_revenda" ou "tabela_revenda".';
       const chave = String(ctx?.conversationId || ctx?.phone || '') + ':' + qual;
       const antes = _materialEnviado.get(chave);
       if (antes && Date.now() - antes < 7 * 24 * 3600e3) return `O ${qual} ja foi enviado nesta conversa. Nao envie de novo; siga o atendimento.`;
@@ -843,6 +846,14 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       } catch (e: any) {
         console.warn('[IG-ORDER] leitura do pedido minimo falhou (segue sem trava):', e?.message);
       }
+    }
+
+    // 🔒 PEDIDO MINIMO DA REVENDA GOIANIA (dez/2026): R$ 200,00 em produtos (regra do Flavio).
+    if (tipo === 'revenda' && table === 'goiania' && total < 200) {
+      const faltam = Math.round((200 - total) * 100) / 100;
+      return `NÃO registrei o pedido: o pedido mínimo para revenda é R$ 200,00. `
+        + `Total do carrinho: ${brl(total)} · faltam ${brl(faltam)}. `
+        + `Avise o cliente com simpatia e sugira completar (ex.: meio pack de outro sabor); só chame registrar_pedido de novo quando atingir o mínimo.`;
     }
 
     // 🚚 TAXA DE ENTREGA (nov/2026): consumidor final paga a mesma taxa do hotsite
