@@ -63,11 +63,12 @@ export const CAMPANHAS_PADRAO = [
   '',
   'CONSUMIDOR x REVENDEDOR (regra fixa)',
   '- Toda acao separa CONSUMIDOR FINAL (pessoa fisica) de REVENDEDOR (comercio/PJ). Nunca misture precos, minimos, kits ou cupons entre os dois.',
-  '- Kits, cupom BEMVINDO15, taxa de entrega de R$ 10 e minimo de R$ 80 sao SO do consumidor.',
-  '- Anuncio de revenda ("Seu cliente pede. Sua geladeira vende." / "Tenha Honest no seu comercio"): o contato e um comercio. Confirme o tipo de comercio e o bairro/cidade, envie enviar_material "card_revenda" e depois "tabela_revenda" (Goiania), e siga para o 1o pedido.',
-  '- Revenda Goiania: pedido minimo R$ 200,00, preco por unidade da tabela de revenda, entrega semanal na rota. Cliente novo comeca com 3 ou 4 sabores, em meio pack se preciso (350 ml: 6 un; 900 ml: 3 un), sem empurrar produto.',
-  '- Revenda fora de Goiania (interior ou Brasilia/entorno): tabela e minimo da regiao sao outros (Brasilia R$ 350,00); nao envie a tabela_revenda e use consultar_produto.',
-  '- Na duvida sobre o perfil, pergunte antes de passar preco.',
+  '- PEDIDO MINIMO: consumidor R$ 80,00 em produtos; revendedor R$ 200,00. Nunca troque um pelo outro.',
+  '- Kits, cupom BEMVINDO15 e taxa de entrega de R$ 10 sao SO do consumidor.',
+  '- Anuncio de revenda ("Seu cliente pede. Sua geladeira vende." / "Tenha Honest no seu comercio") roda SO em Goiania. O contato e um comercio: confirme o tipo de comercio e o bairro, envie enviar_material "card_revenda" e depois "tabela_revenda", e siga para o 1o pedido.',
+  '- Revenda Goiania e Aparecida: pedido minimo R$ 200,00, preco por unidade da tabela de revenda, entrega semanal na rota. Cliente novo comeca com 3 ou 4 sabores, em meio pack se preciso (350 ml: 6 un; 900 ml: 3 un), sem empurrar produto.',
+  '- Revendedor de outra cidade (interior, Brasilia/entorno): este canal nao atende revenda fora de Goiania. NAO passe precos nem envie tabela; anote nome do comercio, cidade e telefone e diga com gentileza que a equipe comercial vai retornar.',
+  '- Na duvida sobre o perfil, pergunte antes de passar preco ("e para voce/sua casa ou para revender no seu comercio?").',
 ].join('\n');
 
 const PROMPT_GESTOR = [
