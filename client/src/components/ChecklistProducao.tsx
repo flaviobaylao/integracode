@@ -226,7 +226,7 @@ export default function ChecklistProducao() {
                         <Button size="sm" variant="ghost" className="text-red-500" onClick={() => removerItem(it)} title="Remover item"><Trash2 className="h-4 w-4" /></Button>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-2 items-start">
-                        <Textarea rows={1} defaultValue={it.notes || ''} placeholder="Observação (o que foi visto, ação tomada...)" className="text-xs"
+                        <Textarea voice rows={1} defaultValue={it.notes || ''} placeholder="Observação (o que foi visto, ação tomada...)" className="text-xs"
                           onBlur={(e) => salvarNota(it, e.target.value)} />
                         {it.hasPhoto && (
                           <button type="button" onClick={() => setFotoAberta(it)} className="shrink-0" title={`Foto de ${fmtHora(it.photoTakenAt)} por ${it.photoBy || '-'}`}>
