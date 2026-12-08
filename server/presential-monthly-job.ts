@@ -75,6 +75,9 @@ export async function avaliarVisitasPresenciaisMensais(dataBR?: string): Promise
       JOIN visit_agenda va ON va.customer_id = c.id
      WHERE COALESCE(c.presential_monthly, false) = true
        AND COALESCE(c.is_active, true) = true
+       -- (dez/2026) só carteira de vendedor (fora canais) e só PJ
+       AND c.seller_id NOT IN ('a0903a77-a217-4989-8e0c-7d9ca2ac36cf','bcdda258-90cb-408a-9d40-dfc0ced2d481','c5868c11-790a-46d1-ba87-2023452c8303','f87166f7-0431-4bd1-8c8c-074d13b2c861','58f7ba0b-dcd1-4d0e-abc2-458cdddb2794')
+       AND length(regexp_replace(COALESCE(c.cnpj,''), '[^0-9]', '', 'g')) = 14
        AND COALESCE(va.is_virtual, false) = false
        AND COALESCE(va.visit_status, 'pending') <> 'cancelled'
        AND (va.scheduled_date AT TIME ZONE 'UTC' AT TIME ZONE ${TZ})::date = ${dia}::date`);
@@ -166,7 +169,10 @@ export function registerPresentialMonthlyJob(app: Express): void {
            AND u.role = 'vendedor'
            AND COALESCE(c.is_active, true) = true
            AND COALESCE(c.is_lead, false) = false
-           AND COALESCE(c.is_supplier, false) = false`);
+           AND COALESCE(c.is_supplier, false) = false
+           -- (dez/2026) fora as carteiras-canal e as pessoas físicas: só PJ (CNPJ)
+           AND c.seller_id NOT IN ('a0903a77-a217-4989-8e0c-7d9ca2ac36cf','bcdda258-90cb-408a-9d40-dfc0ced2d481','c5868c11-790a-46d1-ba87-2023452c8303','f87166f7-0431-4bd1-8c8c-074d13b2c861','58f7ba0b-dcd1-4d0e-abc2-458cdddb2794')
+           AND length(regexp_replace(COALESCE(c.cnpj,''), '[^0-9]', '', 'g')) = 14`);
       const alvo = rows(r);
       const pendentes = alvo.filter((x: any) => x.ja !== true);
       if (dryRun) {

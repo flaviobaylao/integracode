@@ -317,6 +317,21 @@ const __naoForcada = sql`COALESCE(forcada, '') = ''`;
 // Só mexe em visitas PENDENTES de AMANHÃ em diante (a de hoje só ganha a marca), nunca nas
 // forçadas pelo admin. Idempotente.
 // ============================================================================
+// (dez/2026, Flavio) Carteiras-canal fora do ciclo presencial: HOTSITE, INSTAGRAM, Honest
+// Colaboradores, Honest Fornecedores e Honest Admin. Só carteira de vendedor e só PJ.
+export const CARTEIRAS_CANAL_IDS = new Set<string>([
+  'a0903a77-a217-4989-8e0c-7d9ca2ac36cf', // HOTSITE
+  'bcdda258-90cb-408a-9d40-dfc0ced2d481', // INSTAGRAM
+  'c5868c11-790a-46d1-ba87-2023452c8303', // Honest Colaboradores
+  'f87166f7-0431-4bd1-8c8c-074d13b2c861', // Honest Fornecedores
+  '58f7ba0b-dcd1-4d0e-abc2-458cdddb2794', // Honest Admin
+]);
+/** Cliente pode ter ciclo presencial? Carteira de vendedor (não canal) e pessoa jurídica (CNPJ). */
+export function cicloPresencialElegivel(c: { sellerId?: any; cnpj?: any; tipo?: any }): boolean {
+  if (!c.sellerId || CARTEIRAS_CANAL_IDS.has(String(c.sellerId))) return false;
+  const doc = String(c.cnpj || '').replace(/\D/g, '');
+  return doc.length === 14; // sem CNPJ = pessoa física (ou cadastro incompleto) → fora da regra
+}
 // Intervalo, em MESES, entre as visitas presenciais do ciclo (cliente virtual de vendedor externo).
 const CICLO_PRESENCIAL_MESES: Record<string, number> = { semanal: 1, quinzenal: 2, mensal: 2 };
 let __cicloReady: Promise<void> | null = null;
@@ -333,12 +348,14 @@ export async function aplicarCicloPresencial(customerId: string): Promise<{ modo
   await ensureAgendaForcadaColumn();
   await ensureCicloPresencialColumn();
   const rr = (r: any) => ((r?.rows ?? r ?? []) as any[]);
-  const cr = rr(await db.execute(sql`SELECT presential_monthly AS pm, virtual_service AS vs, visit_periodicity AS per, seller_id AS sid, is_active AS ativo FROM customers WHERE id = ${customerId} LIMIT 1`))[0];
+  const cr = rr(await db.execute(sql`SELECT presential_monthly AS pm, virtual_service AS vs, visit_periodicity AS per, seller_id AS sid, is_active AS ativo, cnpj, customer_type::text AS tipo FROM customers WHERE id = ${customerId} LIMIT 1`))[0];
   if (!cr) return null;
   const HOJE = sql`(now() AT TIME ZONE 'America/Sao_Paulo')::date`;
   let pm = cr.pm === true && cr.ativo !== false;
   // Carteira de telemarketing é sempre virtual — a regra é só de vendedor externo.
   try { if (pm && cr.sid && (await __telemarketingSellerIds()).has(String(cr.sid))) pm = false; } catch { /* noop */ }
+  // (dez/2026) Só carteira de VENDEDOR (fora as carteiras-canal) e só PESSOA JURÍDICA.
+  if (pm && !cicloPresencialElegivel({ sellerId: cr.sid, cnpj: cr.cnpj, tipo: cr.tipo })) pm = false;
 
   const futuras = rr(await db.execute(sql`
     SELECT id, to_char(scheduled_date::date, 'YYYY-MM-DD') AS d, COALESCE(is_virtual, false) AS v, COALESCE(ciclo_presencial, false) AS cp
