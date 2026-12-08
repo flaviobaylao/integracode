@@ -21,6 +21,7 @@ interface BlockedOrder {
   operationType: 'venda' | 'troca' | 'amostra';
   paymentMethod?: string;
   boletoDays?: number;
+  boletoParcelas?: string | null; // boleto parcelado "21/28" / "28/35"
   totalAmount?: number;
   products: Array<{
     id: string;
@@ -192,7 +193,7 @@ export default function BlockedOrdersManagement({ user }: BlockedOrdersProps) {
     }).format(value);
   };
 
-  const getBlockReasonLabel = (reason: string, operationType?: string, boletoDays?: number) => {
+  const getBlockReasonLabel = (reason: string, operationType?: string, boletoDays?: number | string) => {
     switch (reason) {
       case 'operation_type':
         return operationType === 'troca' ? 'Pedido de Troca' : 'Pedido de Amostra';
@@ -355,7 +356,7 @@ export default function BlockedOrdersManagement({ user }: BlockedOrdersProps) {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm text-gray-600">
                           <p><span className="font-medium">Vendedor:</span> {order.seller.firstName} {order.seller.lastName}</p>
                           <p><span className="font-medium">Telefone:</span> {order.customer.phone}</p>
-                          <p><span className="font-medium">Motivo:</span> {getBlockReasonLabel(order.blockReason, order.operationType, order.boletoDays)}</p>
+                          <p><span className="font-medium">Motivo:</span> {getBlockReasonLabel(order.blockReason, order.operationType, order.boletoParcelas || order.boletoDays)}</p>
                           <p><span className="font-medium">Bloqueado em:</span> {new Date(order.blockedAt).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
                         </div>
                         {order.blockDetails && (

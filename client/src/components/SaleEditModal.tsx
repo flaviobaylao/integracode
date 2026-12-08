@@ -124,6 +124,10 @@ export default function SaleEditModal({ isOpen, onClose, card }: SaleEditModalPr
   // deixava uma janela em que o botao aceitava um 2o clique -> pedido duplicado no funil.
   const [enviando, setEnviando] = useState(false);
   const [boletoDays, setBoletoDays] = useState(7);
+  // BOLETO PARCELADO (21/28, 28/35): uma NF com 2 boletos, um em cada prazo, valor dividido.
+  // Quando escolhido, boletoDays = 1º prazo.
+  const [boletoParcelas, setBoletoParcelas] = useState<string | null>(null);
+  const prazoBoletoTxt = boletoParcelas ? `${boletoParcelas} dias (2 boletos)` : `${boletoDays} dias`;
   // Agendamento de pedido: quando marcado, o pedido entra na etapa "Agendado" do faturamento e migra
   // automaticamente para "Pedido" na data escolhida.
   const [isScheduledOrder, setIsScheduledOrder] = useState(false);
@@ -179,6 +183,14 @@ export default function SaleEditModal({ isOpen, onClose, card }: SaleEditModalPr
       setRouteDay(card.routeDay || '');
       setRecurrenceType(card.recurrenceType || '');
       setBoletoDays((card as any).boletoDays || 7);
+      setBoletoParcelas(null);
+      // Rascunho retomado com boleto parcelado: o parcelamento fica gravado no card.
+      if ((card as any).id && (card as any).paymentMethod === 'boleto') {
+        fetch(`/api/sales-cards/${(card as any).id}/boleto-parcelas`, { credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { if (j?.boletoParcelas) setBoletoParcelas(String(j.boletoParcelas)); })
+          .catch(() => {});
+      }
       setIsScheduledOrder(false);
       setScheduledOrderDate('');
       setDeliveryPointId((card as any).deliveryPointId || '');
@@ -639,6 +651,7 @@ export default function SaleEditModal({ isOpen, onClose, card }: SaleEditModalPr
           customerLatitude: customerLatitude || null,
           customerLongitude: customerLongitude || null,
           boletoDays: boletoDays,
+          boletoParcelas: paymentMethod === 'boleto' && operationType === 'venda' ? boletoParcelas : null,
           scheduledDate: nextScheduledDate || undefined,
           // Ponto de entrega (rede de clientes) escolhido no box abaixo; vazio = endereço do cadastro.
           deliveryPointId: deliveryPointId || null,
@@ -1055,7 +1068,7 @@ export default function SaleEditModal({ isOpen, onClose, card }: SaleEditModalPr
       `Data: ${new Date().toLocaleDateString('pt-BR')}`,
       `Forma de Pagamento: ${PAYMENT_METHOD_LABELS[paymentMethod as keyof typeof PAYMENT_METHOD_LABELS]}`,
     ];
-    if (paymentMethod === 'boleto') dadosPedido.push(`Prazo do Boleto: ${boletoDays} dias`);
+    if (paymentMethod === 'boleto') dadosPedido.push(`Prazo do Boleto: ${prazoBoletoTxt}`);
     dadosPedido.push(`Tipo de Operação: ${OPERATION_TYPE_LABELS[operationType as keyof typeof OPERATION_TYPE_LABELS]}`);
     hy = writeLine(pdf, hy + 4, dadosPedido, { size: 12, gap: 7 });
     
@@ -1160,7 +1173,7 @@ Segue o pedido da Honest Sucos:
 • Total: R$ ${calculateTotal().toFixed(2)}
 • Produtos: ${products.length} itens
 • Pagamento: ${PAYMENT_METHOD_LABELS[paymentMethod as keyof typeof PAYMENT_METHOD_LABELS]}
-${paymentMethod === 'boleto' ? `• Prazo: ${boletoDays} dias` : ''}
+${paymentMethod === 'boleto' ? `• Prazo: ${prazoBoletoTxt}` : ''}
 ${deliveryDate ? `• Previsão de Entrega: ${deliveryDate.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}` : ''}
 
 🌿 Sucos naturais e saudáveis!
@@ -1243,6 +1256,7 @@ O PDF do pedido foi gerado. Por favor, anexe-o manualmente na conversa.`;
           customerLatitude: customerLatitude || null,
           customerLongitude: customerLongitude || null,
           boletoDays: boletoDays,
+          boletoParcelas: paymentMethod === 'boleto' && operationType === 'venda' ? boletoParcelas : null,
           // "Salvar e Sair" grava o pedido como RASCUNHO para finalizar depois:
           // aparece no painel de Rascunhos (contador/selo/Retomar) na tela de Cartões.
           status: 'draft'
@@ -1741,8 +1755,16 @@ O PDF do pedido foi gerado. Por favor, anexe-o manualmente na conversa.`;
                 <div>
                   <Label>Prazo do Boleto</Label>
                   <Select 
-                    value={boletoDays.toString()} 
-                    onValueChange={(value) => setBoletoDays(parseInt(value))}
+                    value={boletoParcelas || boletoDays.toString()} 
+                    onValueChange={(value) => {
+                      if (value.includes('/')) {
+                        setBoletoParcelas(value);
+                        setBoletoDays(parseInt(value.split('/')[0], 10));
+                      } else {
+                        setBoletoParcelas(null);
+                        setBoletoDays(parseInt(value, 10));
+                      }
+                    }}
                   >
                     <SelectTrigger data-testid="select-boleto-days">
                       <SelectValue />
@@ -1754,8 +1776,16 @@ O PDF do pedido foi gerado. Por favor, anexe-o manualmente na conversa.`;
                       <SelectItem value="28">28 dias</SelectItem>
                       <SelectItem value="32">32 dias</SelectItem>
                       <SelectItem value="35">35 dias</SelectItem>
+                      <SelectItem value="21/28">21/28 dias (2 boletos)</SelectItem>
+                      <SelectItem value="28/35">28/35 dias (2 boletos)</SelectItem>
                     </SelectContent>
                   </Select>
+                  {boletoParcelas && (
+                    <p className="text-xs text-muted-foreground mt-1" data-testid="texto-boleto-parcelado">
+                      Uma nota fiscal com 2 boletos: metade do valor vence em {boletoParcelas.split('/')[0]} dias
+                      e a outra metade em {boletoParcelas.split('/')[1]} dias após o faturamento.
+                    </p>
+                  )}
                 </div>
               )}
 

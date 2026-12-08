@@ -81,6 +81,10 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
   const [linkPedido, setLinkPedido] = useState<{ id: string; nome?: string | null; total: number } | null>(null);
   const [operationType, setOperationType] = useState<OperationType>('venda');
   const [boletoDays, setBoletoDays] = useState<number>(7);
+  // BOLETO PARCELADO (21/28, 28/35): 2 boletos, um em cada prazo, com o valor dividido.
+  // Quando escolhido, boletoDays = 1º prazo (mantém a regra de aprovação de prazo != 7).
+  const [boletoParcelas, setBoletoParcelas] = useState<string | null>(null);
+  const prazoBoletoTxt = boletoParcelas ? `${boletoParcelas} dias (2 boletos)` : `${boletoDays} dias`;
   // Troca: fotos dos produtos (câmera OU galeria/arquivos), até TROCA_MAX_FOTOS. Obrigatória.
   const [trocaPhotos, setTrocaPhotos] = useState<string[]>([]);
   const [uploadingTrocaPhoto, setUploadingTrocaPhoto] = useState(false);
@@ -271,7 +275,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       `Data: ${new Date().toLocaleDateString('pt-BR')}`,
       `Forma de Pagamento: ${PAYMENT_METHOD_LABELS[paymentMethod]}`,
     ];
-    if (paymentMethod === 'boleto') dadosPedido.push(`Prazo do Boleto: ${boletoDays} dias`);
+    if (paymentMethod === 'boleto') dadosPedido.push(`Prazo do Boleto: ${prazoBoletoTxt}`);
     dadosPedido.push(`Tipo de Operação: ${OPERATION_TYPE_LABELS[operationType]}`);
     hy = writeLine(pdf, hy + 4, dadosPedido, { size: 12, gap: 7 });
     
@@ -383,7 +387,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       `Data: ${new Date().toLocaleDateString('pt-BR')}`,
       `Forma de Pagamento: ${PAYMENT_METHOD_LABELS[paymentMethod]}`,
     ];
-    if (paymentMethod === 'boleto') dadosPedido.push(`Prazo do Boleto: ${boletoDays} dias`);
+    if (paymentMethod === 'boleto') dadosPedido.push(`Prazo do Boleto: ${prazoBoletoTxt}`);
     dadosPedido.push(`Tipo de Operação: ${OPERATION_TYPE_LABELS[operationType]}`);
     hy = writeLine(pdf, hy + 4, dadosPedido, { size: 12, gap: 7 });
     
@@ -466,6 +470,14 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       setPaymentMethod(card.paymentMethod || 'a_vista');
       setOperationType(card.operationType || 'venda');
       setBoletoDays(card.boletoDays || 7);
+      setBoletoParcelas(null);
+      // Rascunho retomado com boleto parcelado: o parcelamento fica no card (fora do schema).
+      if (card.id && (card.paymentMethod === 'boleto')) {
+        fetch(`/api/sales-cards/${card.id}/boleto-parcelas`, { credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { if (j?.boletoParcelas) setBoletoParcelas(String(j.boletoParcelas)); })
+          .catch(() => {});
+      }
       setSelectedWeekdaySlots(card.deliveryTimeSlots || []);
       setSelectedSaturdaySlots(card.deliverySaturdayTimeSlots || []);
       setEnableSaturdayDelivery((card.deliverySaturdayTimeSlots || []).length > 0);
@@ -633,6 +645,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       paymentMethod,
       operationType,
       boletoDays,
+      boletoParcelas: paymentMethod === 'boleto' ? boletoParcelas : null,
       deliveryTimeSlots: selectedWeekdaySlots,
       ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
@@ -866,6 +879,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       paymentMethod,
       operationType,
       boletoDays,
+      boletoParcelas: paymentMethod === 'boleto' ? boletoParcelas : null,
       deliveryTimeSlots: selectedWeekdaySlots,
       ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
@@ -895,6 +909,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       paymentMethod,
       operationType,
       boletoDays,
+      boletoParcelas: paymentMethod === 'boleto' ? boletoParcelas : null,
       deliveryTimeSlots: selectedWeekdaySlots,
       ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
@@ -922,6 +937,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
       paymentMethod,
       operationType,
       boletoDays,
+      boletoParcelas: paymentMethod === 'boleto' ? boletoParcelas : null,
       deliveryTimeSlots: selectedWeekdaySlots,
       ...(ehDegustacao ? { deliveryWeekdays: entregaDias } : {}),
       deliverySaturdayTimeSlots: selectedSaturdaySlots,
@@ -1017,7 +1033,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                       <div><strong>Vendedor:</strong> {(salesCard as any).seller?.firstName} {(salesCard as any).seller?.lastName}</div>
                       <div><strong>Número do Pedido:</strong> HS-{Date.now()}</div>
                       <div><strong>Pagamento:</strong> {PAYMENT_METHOD_LABELS[paymentMethod]}</div>
-                      {paymentMethod === 'boleto' && <div><strong>Prazo do Boleto:</strong> {boletoDays} dias</div>}
+                      {paymentMethod === 'boleto' && <div><strong>Prazo do Boleto:</strong> {prazoBoletoTxt}</div>}
                       <div><strong>Tipo:</strong> {OPERATION_TYPE_LABELS[operationType]}</div>
                       
                       
@@ -1061,7 +1077,7 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                         <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
                           <Badge variant="outline" className="bg-yellow-100">ATENÇÃO</Badge>
                           <p className="text-sm text-yellow-800 mt-1">
-                            Este pedido será enviado para aprovação manual devido ao prazo do boleto ser de {boletoDays} dias (diferente de 7 dias).
+                            Este pedido será enviado para aprovação manual devido ao prazo do boleto ser de {prazoBoletoTxt} (diferente de 7 dias).
                           </p>
                         </div>
                       )}
@@ -1430,8 +1446,19 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                 {paymentMethod === 'boleto' && (
                   <div className="space-y-2">
                     <Label className="text-sm">Prazo do Boleto</Label>
-                    <Select value={boletoDays.toString()} onValueChange={(value) => setBoletoDays(parseInt(value))}>
-                      <SelectTrigger className="w-full">
+                    <Select
+                      value={boletoParcelas || boletoDays.toString()}
+                      onValueChange={(value) => {
+                        if (value.includes('/')) {
+                          setBoletoParcelas(value);
+                          setBoletoDays(parseInt(value.split('/')[0], 10));
+                        } else {
+                          setBoletoParcelas(null);
+                          setBoletoDays(parseInt(value, 10));
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="w-full" data-testid="select-prazo-boleto">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1440,8 +1467,19 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
                             {days} dias
                           </SelectItem>
                         ))}
+                        {['21/28', '28/35'].map((p) => (
+                          <SelectItem key={p} value={p}>
+                            {p} dias (2 boletos)
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
+                    {boletoParcelas && (
+                      <p className="text-xs text-muted-foreground" data-testid="texto-boleto-parcelado">
+                        Uma nota fiscal com 2 boletos: metade do valor vence em {boletoParcelas.split('/')[0]} dias
+                        e a outra metade em {boletoParcelas.split('/')[1]} dias após o faturamento.
+                      </p>
+                    )}
                   </div>
                 )}
 
