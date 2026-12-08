@@ -326,7 +326,7 @@ export default function TelemarketingPage() {
 
                   <div>
                     <Label htmlFor="notes">Observações do Atendimento</Label>
-                    <Textarea
+                    <Textarea voice
                       id="notes"
                       placeholder="Descreva o resultado do contato..."
                       value={notes}
