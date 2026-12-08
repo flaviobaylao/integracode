@@ -233,7 +233,7 @@ export default function AberturaEstoque() {
             <div className="mt-4 flex flex-col md:flex-row gap-3 md:items-end">
               <div className="flex-1">
                 <label className="text-xs text-slate-600">Observação (opcional — vai no corpo dos chamados de divergência)</label>
-                <Textarea rows={2} value={observacao} onChange={(e) => setObservacao(e.target.value)} placeholder="Ex.: 3 caixas de Maracujá 350 ml separadas para troca, ainda no depósito" />
+                <Textarea voice rows={2} value={observacao} onChange={(e) => setObservacao(e.target.value)} placeholder="Ex.: 3 caixas de Maracujá 350 ml separadas para troca, ainda no depósito" />
               </div>
               <Button size="lg" className="bg-amber-600 hover:bg-amber-700" disabled={faltam > 0 || gravar.isPending} onClick={() => setConfirmar(true)}>
                 {gravar.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <ClipboardCheck className="h-4 w-4 mr-2" />}
