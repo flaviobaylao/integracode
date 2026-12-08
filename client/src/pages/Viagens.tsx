@@ -18,6 +18,7 @@ import { CIDADES_GO_DF_COORDS as CIDADES_GO_DF } from "@/lib/cidadesGoDfCoords";
 import { PIX_TIPOS, PIX_REGRA } from "@/lib/pix";
 import { useFavoritosPagamento, CampoComSugestao, type FavoritoPagamento } from "@/lib/favoritosPagamento";
 import { useVendedoresStatus } from "@/lib/vendedoresAtivos";
+import { VoiceWrap } from "@/components/VoiceDictateButton";
 
 type Viagem = {
   id: string; numero: number; codigo: string; vendedorId: string; vendedorNome: string; cidade: string; uf: string;
@@ -270,9 +271,9 @@ function NovaViagem({ cfg, onCancel, onOk, erro }: { cfg: Cfg; onCancel: () => v
                 </div>
               )}
               <label className="grid gap-1 text-sm font-medium">Observação (opcional)
-                <textarea value={obs} onChange={(e) => setObs(e.target.value.slice(0, 2000))} rows={4} maxLength={2000} data-testid="input-obs"
+                <VoiceWrap><textarea value={obs} onChange={(e) => setObs(e.target.value.slice(0, 2000))} rows={4} maxLength={2000} data-testid="input-obs"
                   placeholder="Ex.: clientes a visitar, motivo da viagem, roteiro…"
-                  className="min-h-[96px] resize-y rounded-md border bg-background px-3 py-2 text-sm font-normal" />
+                  className="pr-10 min-h-[96px] resize-y rounded-md border bg-background px-3 py-2 text-sm font-normal" /></VoiceWrap>
                 <span className="text-[11px] font-normal text-muted-foreground text-right">{obs.length}/2000 · arraste o canto para ampliar</span>
               </label>
               <div className="flex items-center justify-between rounded-lg bg-emerald-50 dark:bg-emerald-950/30 px-4 py-3 flex-wrap gap-2">
