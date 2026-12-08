@@ -822,7 +822,7 @@ export default function Inventory() {
             </div>
             <div>
               <Label>Observações</Label>
-              <Textarea
+              <Textarea voice
                 value={formData.notes}
                 onChange={(e) => setFormData({...formData, notes: e.target.value})}
                 placeholder="Notas opcionais sobre o lote..."
@@ -918,7 +918,7 @@ export default function Inventory() {
             )}
             <div>
               <Label>Observações</Label>
-              <Textarea
+              <Textarea voice
                 value={formData.notes}
                 onChange={(e) => setFormData({...formData, notes: e.target.value})}
                 rows={2}
