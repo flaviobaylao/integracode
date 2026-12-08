@@ -1830,7 +1830,7 @@ O PDF do pedido foi gerado. Por favor, anexe-o manualmente na conversa.`;
                     testId="button-mic-notes"
                   />
                 </div>
-                <Textarea
+                <Textarea voice
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder={(operationType === 'troca' || operationType === 'amostra')
