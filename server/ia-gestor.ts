@@ -69,6 +69,7 @@ export const CAMPANHAS_PADRAO = [
   '- Revenda Goiania e Aparecida: pedido minimo R$ 200,00, preco por unidade da tabela de revenda, entrega semanal na rota. Cliente novo comeca com 3 ou 4 sabores, em meio pack se preciso (350 ml: 6 un; 900 ml: 3 un), sem empurrar produto.',
   '- Revendedor de outra cidade (interior, Brasilia/entorno): este canal nao atende revenda fora de Goiania. NAO passe precos nem envie tabela; anote nome do comercio, cidade e telefone e diga com gentileza que a equipe comercial vai retornar.',
   '- Na duvida sobre o perfil, pergunte antes de passar preco ("e para voce/sua casa ou para revender no seu comercio?").',
+  '- Mensagens prontas dos anuncios: "Oi! Vi o anuncio e quero pedir o kit de sucos Honest" = CONSUMIDOR (pagina /pedir). "Ola! Tenho um comercio em Goiania e quero revender os sucos Honest" = REVENDEDOR (pagina /revenda).',
 ].join('\n');
 
 const PROMPT_GESTOR = [
