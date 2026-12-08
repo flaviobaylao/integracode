@@ -5,6 +5,7 @@ import BackToDashboardButton from "@/components/BackToDashboardButton";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, ArrowLeft, Copy } from "lucide-react";
+import { VoiceWrap } from "@/components/VoiceDictateButton";
 
 // ---------------------------------------------------------------------------
 // GESTÃO DE TROCAS (Produtos e Estoque) — 01/nov/2026
@@ -271,7 +272,7 @@ function Detalhe({ invoiceId, voltar }: { invoiceId: string; voltar: () => void 
             </label>
           )}
           <label className="block text-sm">Observação do CD (opcional)
-            <textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} className="mt-1 w-full rounded-md border p-2" />
+            <VoiceWrap><textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} className="pr-10 mt-1 w-full rounded-md border p-2" /></VoiceWrap>
           </label>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" disabled={enviando} onClick={salvar}>Salvar e continuar depois</Button>
