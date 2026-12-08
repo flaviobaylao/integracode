@@ -110,7 +110,7 @@ export default function NovoLeadDialog(props: {
 
           <div>
             <Label htmlFor="cl-obs">Observação</Label>
-            <Textarea
+            <Textarea voice
               id="cl-obs"
               value={form.observation}
               onChange={(e) => setForm({ ...form, observation: e.target.value })}
