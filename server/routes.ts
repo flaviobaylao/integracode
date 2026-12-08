@@ -7899,6 +7899,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (data.paymentMethod === 'boleto' && data.boletoDays && Number(data.boletoDays) > 7) {
         console.log(`⚠️ [SALES-CARD] Boleto com prazo de ${data.boletoDays} dias - será bloqueado na finalização`);
       }
+      // BOLETO PARCELADO (21/28, 28/35) escolhido na tela do pedido: grava no card ANTES de
+      // qualquer envio ao pipeline (o card-filho do pedido herda; o faturamento gera 2 boletos).
+      if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'boletoParcelas')) {
+        try {
+          const { gravarParcelasBoleto } = await import('./boleto-parcelas');
+          const _pmBp = data.paymentMethod !== undefined ? data.paymentMethod : (await storage.getSalesCard(id) as any)?.paymentMethod;
+          await gravarParcelasBoleto(id, _pmBp === 'boleto' ? req.body.boletoParcelas : null);
+        } catch (e: any) { console.warn('[SALES-CARD] boleto parcelado:', e?.message); }
+      }
       
       // Check permissions for reassigning sales cards
       const userId = req.userId;
@@ -11508,6 +11517,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         recPorCard = await recorrenciaPorCards(blockedOrdersData.filter((o: any) => String(o.operationType || '').toLowerCase() === 'troca').map((o: any) => String(o.salesCardId)));
       } catch (e: any) { console.warn('[BLOCKED] recorrencia troca:', e?.message); }
       // Buscar dados relacionados (cliente e vendedor)
+      // Boleto parcelado (21/28, 28/35) gravado no card do pedido.
+      let parcelasById = new Map<string, string>();
+      try { const { lerParcelasBoletoDeVarios } = await import('./boleto-parcelas'); parcelasById = await lerParcelasBoletoDeVarios(scIds as any); } catch {}
       const enrichedOrders = await Promise.all(
         blockedOrdersData.map(async (order) => {
           const customer = await storage.getCustomer(order.customerId);
@@ -11525,6 +11537,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             trocaRecorrencia: recPorCard.get(String(order.salesCardId)) || null,
             trocaDescontoBoleto: recPorCard.get(String(order.salesCardId))?.descontoBoleto === true,
             paidOnline: paidSet.has(String(order.salesCardId)),
+            boletoParcelas: parcelasById.get(String(order.salesCardId)) || null,
             customer: {
               name: customer?.name || 'Cliente não encontrado',
               fantasyName: customer?.fantasyName || null,
@@ -11695,7 +11708,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch('/api/blocked-orders/:id', authenticateUser, requireRole(['admin', 'coordinator', 'administrative']), async (req: any, res) => {
     try {
       const { id } = req.params;
-      const { products, paymentMethod, operationType, saleValue, boletoDays } = req.body;
+      const { products, paymentMethod, operationType, saleValue, boletoDays, boletoParcelas } = req.body;
       const rows = await db.select().from(blockedOrders).where(eq(blockedOrders.id, id)).limit(1);
       if (rows.length === 0) return res.status(404).json({ message: 'Pedido bloqueado nao encontrado' });
       const order = rows[0];
@@ -11733,6 +11746,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (operationType !== undefined) cardUpd.operationType = operationType || null;
         if (upd.boletoDays !== undefined) cardUpd.boletoDays = upd.boletoDays;
         if (Object.keys(cardUpd).length && order.salesCardId) await storage.updateSalesCard(order.salesCardId, cardUpd);
+        // Boleto parcelado (21/28, 28/35): vive no card; sem boleto, limpa.
+        if (order.salesCardId && (boletoParcelas !== undefined || (paymentMethod !== undefined && paymentMethod !== 'boleto'))) {
+          const { gravarParcelasBoleto } = await import('./boleto-parcelas');
+          const _pm = paymentMethod !== undefined ? paymentMethod : order.paymentMethod;
+          await gravarParcelasBoleto(order.salesCardId, _pm === 'boleto' ? boletoParcelas : null);
+        }
       } catch (e: any) { console.warn('[BLOCKED-EDIT] espelho no card (segue):', e?.message); }
       const [updated] = await db.select().from(blockedOrders).where(eq(blockedOrders.id, id)).limit(1);
       console.log('[BLOCKED-EDIT] pedido bloqueado ' + id + ' editado por ' + (req.currentUser?.email || '?'));
@@ -16885,6 +16904,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Use items as products for backward compatibility
       const products = items || req.body.products;
 
+      // BOLETO PARCELADO (21/28, 28/35): grava no card ANTES de mandar ao pipeline — o
+      // card-filho do pedido herda (copiarParcelasBoleto) e o faturamento gera 2 titulos.
+      const _bp = await import('./boleto-parcelas');
+      const boletoParcelas = paymentMethod === 'boleto' ? _bp.normalizarParcelas(req.body?.boletoParcelas) : null;
+      const _prazoTxt = boletoParcelas || (boletoDays ? String(boletoDays) : '');
+      try { await _bp.gravarParcelasBoleto(id, boletoParcelas); } catch (e: any) { console.warn('[FINALIZE-SALE] boleto parcelado:', e?.message); }
+
       // 🔒 nov/2026 (regra do Flávio): sem TELEFONE válido e sem RESPONSÁVEL o pedido não é implantado.
       // Vale também para "Retomar rascunho" (este endpoint). O que vier no pedido grava no cadastro.
       try {
@@ -16950,7 +16976,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!shouldBlockOrder && paymentMethod === 'boleto' && boletoDays && Number(boletoDays) > 7) {
         shouldBlockOrder = true;
         blockReason = 'boleto_days_exceeded';
-        blockDetails = `Boleto com prazo de ${boletoDays} dias excede o máximo permitido de 7 dias`;
+        blockDetails = `Boleto com prazo de ${_prazoTxt} dias excede o máximo permitido de 7 dias`;
         console.log(`🚫 [FINALIZE-SALE] Bloqueando: ${blockDetails}`);
       }
 
@@ -16983,7 +17009,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         shouldBlockOrder = true;
         blockReason = 'payment_terms';
         blockDetails = (paymentMethod === 'boleto' && boletoDays && Number(boletoDays) !== 7)
-          ? `Boleto com prazo de ${boletoDays} dias (diferente de 7) requer aprovação manual`
+          ? `Boleto com prazo de ${_prazoTxt} dias (diferente de 7) requer aprovação manual`
           : 'Pedido com condições de pagamento que requerem aprovação';
         console.log(`🚫 [FINALIZE-SALE] Bloqueando (fallback): ${blockDetails}`);
       }
@@ -17163,6 +17189,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Boleto parcelado gravado no card (21/28, 28/35) — a tela de pedido carrega ao abrir.
+  app.get('/api/sales-cards/:id/boleto-parcelas', authenticateUser, async (req: any, res) => {
+    try {
+      const { lerParcelasBoleto } = await import('./boleto-parcelas');
+      res.json({ boletoParcelas: await lerParcelasBoleto(req.params.id) });
+    } catch (e: any) { res.json({ boletoParcelas: null }); }
+  });
+
   // Save draft sale
   app.post('/api/sales-cards/:id/save-draft', isAuthenticated, async (req: any, res) => {
     try {
@@ -17207,6 +17241,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       const salesCard = await storage.updateSalesCard(id, updateData);
+      // Boleto parcelado (21/28, 28/35) fica no card para o rascunho ser retomado igual.
+      try {
+        const { gravarParcelasBoleto } = await import('./boleto-parcelas');
+        await gravarParcelasBoleto(id, paymentMethod === 'boleto' ? req.body?.boletoParcelas : null);
+      } catch (e: any) { console.warn('[SAVE-DRAFT] boleto parcelado:', e?.message); }
 
       res.json({
         success: true,

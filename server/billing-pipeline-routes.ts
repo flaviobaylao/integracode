@@ -906,6 +906,9 @@ async function _finalizarPedidoParaPipelineInterno(
     notes: card.notes ?? null,
     source: card.source ?? 'integra',
   } as any);
+  // Boleto parcelado (21/28, 28/35) e' do PEDIDO: vai junto para o card-filho.
+  try { const { copiarParcelasBoleto } = await import('./boleto-parcelas'); await copiarParcelasBoleto(card.id, (filho as any)?.id); }
+  catch (e: any) { console.warn('[FINALIZAR-PEDIDO] boleto parcelado no card-filho (segue):', e?.message); }
   const item = await autoSendToBillingPipeline(filho, createdByEmail, opts);
   // ZERA o card de origem (permanente ou reutilizado) para liberar um novo pedido — SOMENTE se o
   // pedido entrou (item criado). Se foi bloqueado/duplicado, mantém o card como está.
@@ -916,6 +919,8 @@ async function _finalizarPedidoParaPipelineInterno(
       await storage.updateSalesCard(card.id, {
         products: [], saleValue: null, completedDate: null, deliveryPointId: null, status: 'pending',
       } as any);
+      // O parcelamento ja foi para o filho; o card de origem nao carrega para o proximo pedido.
+      try { const { gravarParcelasBoleto } = await import('./boleto-parcelas'); await gravarParcelasBoleto(card.id, null); } catch {}
     } catch (e: any) { console.warn('[FINALIZAR-PEDIDO] falha ao zerar card de origem (segue):', e?.message); }
   }
   return { item, alvo: filho };
@@ -2190,6 +2195,24 @@ export function registerBillingPipelineRoutes(app: Express) {
           }
         }
       } catch (e: any) { console.warn('[BILLING-PIPELINE] enriquecimento de fotos da troca (segue):', e?.message); }
+      // PRAZO DO BOLETO no detalhe do pedido: vem do card do pedido (prazo unico e parcelado 21/28, 28/35).
+      try {
+        const bol = (items as any[]).filter(i => i.salesCardId && String(i.paymentMethod || '') === 'boleto');
+        if (bol.length) {
+          const { garantirColunaBoletoParcelas, normalizarParcelas } = await import('./boleto-parcelas');
+          await garantirColunaBoletoParcelas();
+          const ids = Array.from(new Set(bol.map((i: any) => String(i.salesCardId))));
+          const r: any = await db.execute(sql`SELECT id, boleto_days, boleto_parcelas FROM sales_cards WHERE id IN (${sql.join(ids.map((c: any) => sql`${c}`), sql`, `)})`);
+          const porId = new Map<string, any>();
+          for (const x of (r.rows || r) as any[]) porId.set(String(x.id), x);
+          for (const it of bol) {
+            const x = porId.get(String(it.salesCardId));
+            if (!x) continue;
+            (it as any).boletoDays = x.boleto_days != null ? Number(x.boleto_days) : null;
+            (it as any).boletoParcelas = normalizarParcelas(x.boleto_parcelas);
+          }
+        }
+      } catch (e: any) { console.warn('[BILLING-PIPELINE] prazo do boleto no detalhe (segue):', e?.message); }
       // Recorrência das trocas (selo no card), só para trocas ainda não entregues.
       // Selo "Troca - Desconto em Boleto" (05/11/2026): vale em TODAS as etapas — o financeiro
       // precisa enxergá-lo depois do faturamento para aplicar o desconto manualmente.
@@ -2736,6 +2759,24 @@ export function registerBillingPipelineRoutes(app: Express) {
       } catch (e: any) { console.warn('[BILLING-PIPELINE] historico de edicao (segue):', e?.message); }
 
       const updated = await storage.updateBillingPipelineItem(req.params.id, updates);
+      // PRAZO DO BOLETO (gestor): fica no card do pedido. So antes de faturar — depois disso os
+      // titulos/duplicatas ja existem e mudar aqui nao mudaria os boletos.
+      if (_isManager && (req.body?.boletoDays !== undefined || req.body?.boletoParcelas !== undefined || paymentMethod !== undefined)) {
+        try {
+          const _it: any = updated || await storage.getBillingPipelineItem(req.params.id);
+          const _stg = String(_it?.stage || '');
+          if (_it?.salesCardId && ['agendado', 'pedido', 'a_faturar', 'amorix'].includes(_stg)) {
+            const { gravarParcelasBoleto, normalizarParcelas, diasDasParcelas } = await import('./boleto-parcelas');
+            const _ehBoleto = String(_it.paymentMethod || '') === 'boleto';
+            const _parc = _ehBoleto ? normalizarParcelas(req.body?.boletoParcelas) : null;
+            if (req.body?.boletoParcelas !== undefined || !_ehBoleto) await gravarParcelasBoleto(_it.salesCardId, _parc);
+            const _bdRaw = _parc ? diasDasParcelas(_parc)[0] : parseInt(String(req.body?.boletoDays ?? ''), 10);
+            if (_ehBoleto && Number.isFinite(_bdRaw) && _bdRaw > 0) {
+              await db.execute(sql`UPDATE sales_cards SET boleto_days = ${_bdRaw} WHERE id = ${String(_it.salesCardId)}`);
+            }
+          }
+        } catch (e: any) { console.warn('[BILLING-PIPELINE] prazo do boleto (segue):', e?.message); }
+      }
       res.json(updated);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -3760,7 +3801,7 @@ export async function deductStockForBilling(item: any, user: any): Promise<MapaL
 // senao forma da venda + default (pix=5, boleto=7, a vista=0). Usada por
 // createInvoiceFromPipelineItem E createReceivableFromPipelineItem para que NF, DANFE e
 // boleto nascam com a MESMA forma/prazo (espelho exigido pelo Flavio, 22/ago/2026).
-async function resolveCondicaoPagamento(item: any): Promise<{ effForma: string; prazoDays: number; hasCadastro: boolean; custCond: any }> {
+async function resolveCondicaoPagamento(item: any): Promise<{ effForma: string; prazoDays: number; hasCadastro: boolean; custCond: any; parcelasPedido: number[] }> {
   let custCond: any = null;
   try {
     // Rede: quem paga e' o DESTINATARIO, entao a condicao de pagamento e' a dele —
@@ -3774,7 +3815,16 @@ async function resolveCondicaoPagamento(item: any): Promise<{ effForma: string; 
   const defaultDays = (fm: string) => (fm === 'pix' ? 5 : fm === 'boleto' ? 7 : 0);
   const prazoDaysRaw = (hasCadastro && custCond.boletoDays != null) ? Number(custCond.boletoDays) : defaultDays(effForma);
   const prazoDays = isNaN(prazoDaysRaw) ? 0 : prazoDaysRaw;
-  return { effForma, prazoDays, hasCadastro, custCond };
+  // BOLETO PARCELADO NO PEDIDO (08/dez/2026): o vendedor escolheu 21/28 ou 28/35 no lancamento
+  // (pedido aprovado em Bloqueados). Vale sobre o cadastro: NF com 2 duplicatas e 2 boletos.
+  if (String(item?.paymentMethod || '') === 'boleto' && item?.salesCardId) {
+    try {
+      const { lerParcelasBoleto, diasDasParcelas } = await import('./boleto-parcelas');
+      const parcelasPedido = diasDasParcelas(await lerParcelasBoleto(item.salesCardId));
+      if (parcelasPedido.length >= 2) return { effForma: 'boleto', prazoDays: parcelasPedido[0], hasCadastro, custCond, parcelasPedido };
+    } catch (e: any) { console.warn('[BOLETO-PARCELAS] leitura do pedido (segue pelo cadastro):', e?.message); }
+  }
+  return { effForma, prazoDays, hasCadastro, custCond, parcelasPedido: [] };
 }
 
 async function createInvoiceFromPipelineItem(item: any, user: any, lotMap?: MapaLotes | null, opts?: { skipEmit?: boolean }) {
@@ -4920,7 +4970,7 @@ export async function createReceivableFromPipelineItem(item: any, fiscalInvoiceI
 
   // Vencimento por PRAZO: se o cliente tem condicao cadastrada (forma+prazo), usa AMBOS
   // do cadastro; senao usa a forma da venda + default (pix=5, boleto=7, a vista=0).
-  const { effForma, prazoDays } = await resolveCondicaoPagamento(item);
+  const { effForma, prazoDays, parcelasPedido } = await resolveCondicaoPagamento(item);
 
   // DESCONTO EXTRA NO BOLETO (card do pipeline): so vale quando a cobranca sai em BOLETO.
   let descBoleto: any = null;
@@ -5002,9 +5052,9 @@ export async function createReceivableFromPipelineItem(item: any, fiscalInvoiceI
   // CRONOGRAMA DE PARCELAS (cadastro do cliente): "7/14/21" => 3 titulos, um por parcela,
   // cada um vencendo em N dias e com o valor total dividido igualmente (a ultima parcela
   // absorve o arredondamento). Sem cronograma, mantem 1 titulo pelo PRAZO (comportamento atual).
-  let scheduleDays: number[] = [];
+  let scheduleDays: number[] = parcelasPedido.length >= 2 ? [...parcelasPedido] : [];
   try {
-    if (item.customerId) {
+    if (item.customerId && !scheduleDays.length) {
       await ensureInstallmentScheduleColumn();
       const rs: any = await db.execute(sql`SELECT installment_schedule FROM customers WHERE id = ${item.customerId} LIMIT 1`);
       scheduleDays = parseInstallmentSchedule(rs?.rows?.[0]?.installment_schedule);
