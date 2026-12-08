@@ -32,7 +32,7 @@ export interface OrcamentoInput {
   seller?: { firstName?: string | null; lastName?: string | null } | null;
   products: OrcamentoItem[];
   paymentMethod?: string | null;
-  boletoDays?: number | null;
+  boletoDays?: number | string | null; // prazo único (28) ou parcelado ("28/35")
   operationType?: string | null;
   // Overrides opcionais para reutilizar o mesmo layout em outros documentos.
   // Ex.: pedido do pipeline sai com "Número do Pedido"; depois de faturado, com
@@ -79,7 +79,7 @@ export function generateOrcamentoPdf(input: OrcamentoInput): string {
     `Data: ${new Date().toLocaleDateString('pt-BR')}`,
     `Forma de Pagamento: ${(PAYMENT_METHOD_LABELS as any)[pm] || pm || '-'}`,
   ];
-  if (pm === 'boleto' && input.boletoDays) dadosPedido.push(`Prazo do Boleto: ${input.boletoDays} dias`);
+  if (pm === 'boleto' && input.boletoDays) dadosPedido.push(`Prazo do Boleto: ${input.boletoDays} dias${String(input.boletoDays).includes('/') ? ' (2 boletos)' : ''}`);
   dadosPedido.push(`Tipo de Operação: ${(OPERATION_TYPE_LABELS as any)[ot] || ot}`);
   hy = writeLine(pdf, hy + 4, dadosPedido, { size: 12, gap: 7 });
 
