@@ -39,7 +39,7 @@ type Detalhe = Viagem & {
   categoriaNome: string | null;
   payable: { id: string; titulo: string; status: string; valor: number; vencimento: string } | null;
 };
-type Cfg = { admin: boolean; financeiro: boolean; encaminharPara?: { key: string; nome: string }[]; me: { id: string; nome: string; cpf: string }; vendedores: { id: string; nome: string }[]; tarifa: Record<string, number>; alimPadrao: number; hospPadrao: number;
+type Cfg = { pendentesMeus?: { id: string; codigo: string; status: string }[]; aprovaPrestacao?: boolean; admin: boolean; financeiro: boolean; encaminharPara?: { key: string; nome: string }[]; me: { id: string; nome: string; cpf: string }; vendedores: { id: string; nome: string }[]; tarifa: Record<string, number>; alimPadrao: number; hospPadrao: number;
   instancias: string[]; categorias: { id: string; code: string; name: string }[] };
 const FORMA_LABEL: Record<string, string> = { pix: "PIX", transferencia: "Transferência bancária", dinheiro: "Dinheiro (Caixinha)" };
 const selCls = "h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm";
@@ -87,7 +87,7 @@ export default function Viagens() {
   const [nova, setNova] = useState(false);
   const { data: cfg } = useQuery<Cfg>({ queryKey: ["/api/viagens/config"], queryFn: () => apiRequest("GET", "/api/viagens/config") });
   const { data: lista = [], isLoading } = useQuery<Viagem[]>({ queryKey: ["/api/viagens"], queryFn: () => apiRequest("GET", "/api/viagens") });
-  const recarregar = () => { queryClient.invalidateQueries({ queryKey: ["/api/viagens"] }); if (sel) queryClient.invalidateQueries({ queryKey: ["/api/viagens", sel] }); };
+  const recarregar = () => { queryClient.invalidateQueries({ queryKey: ["/api/viagens"] }); queryClient.invalidateQueries({ queryKey: ["/api/viagens/config"] }); if (sel) queryClient.invalidateQueries({ queryKey: ["/api/viagens", sel] }); };
 
   if (nova && cfg) return <NovaViagem cfg={cfg} onCancel={() => setNova(false)} onOk={(id) => { setNova(false); setSel(id); recarregar(); }} erro={erro} />;
   if (sel && cfg) return <DetalheViagem id={sel} cfg={cfg} onBack={() => { setSel(null); window.history.replaceState(null, "", "/viagens"); }} recarregar={recarregar} erro={erro} />;
@@ -100,8 +100,16 @@ export default function Viagens() {
           <h1 className="text-xl font-bold">Programação de Viagens e Outras Despesas</h1>
           <p className="text-xs text-muted-foreground">Ajuda de custo paga antes da viagem intermunicipal e prestação de contas na volta.</p>
         </div>
-        <Button onClick={() => setNova(true)} disabled={!cfg}><Plus className="w-4 h-4 mr-1" /> Nova solicitação</Button>
+        <Button onClick={() => setNova(true)} disabled={!cfg || (!cfg.admin && (cfg.pendentesMeus || []).length > 0)} data-testid="button-nova-viagem"><Plus className="w-4 h-4 mr-1" /> Nova solicitação</Button>
       </div>
+      {(cfg?.pendentesMeus || []).length > 0 && (
+        <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="aviso-prestacao-pendente">
+          <b>Nova solicitação bloqueada{cfg?.admin ? " para você" : ""}:</b> antes de pedir outra viagem, a anterior precisa ter a prestação de contas enviada e <b>aprovada por um Admin</b>.
+          <span className="block mt-1">Pendente: {(cfg?.pendentesMeus || []).map((p, i) => (
+            <span key={p.id}>{i > 0 && ", "}<button type="button" className="underline font-semibold" onClick={() => setSel(p.id)}>{p.codigo}</button> ({({ aguardando: "aguardando aprovação", aprovado: "aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação aguardando aprovação do Admin" } as Record<string, string>)[p.status] || p.status})</span>
+          ))}</span>
+        </div>
+      )}
       <Card>
         <CardContent className="p-0">
           {isLoading ? <div className="p-6 text-sm text-muted-foreground">Carregando…</div> : lista.length === 0 ? (
@@ -348,6 +356,7 @@ function DetalheViagem({ id, cfg, onBack, recarregar, erro }: { id: string; cfg:
   const [apr, setApr] = useState<{ tarifa: number; alim: number; hosp: number; outros: number; valor: number | null }>({ tarifa: 0, alim: 0, hosp: 0, outros: 0, valor: null });
   const [motivo, setMotivo] = useState("");
   const [recado, setRecado] = useState("");
+  const [motivoPrest, setMotivoPrest] = useState("");
   const [confirmar, setConfirmar] = useState<string | null>(null);
   const [lan, setLan] = useState<{ cat: string; venc: string; inst: string }>({ cat: "", venc: "", inst: "" });
   useEffect(() => { if (v) setApr({ tarifa: v.tarifa, alim: v.alimDia, hosp: v.hospNoite, outros: v.valorOutros || 0, valor: null }); }, [v?.id, v?.status]);
@@ -584,10 +593,21 @@ function DetalheViagem({ id, cfg, onBack, recarregar, erro }: { id: string; cfg:
                 {editPrest && (confirmar === "prestar"
                   ? <><span className="text-sm">Enviar a prestação? Depois disso só um admin reabre.</span><Button disabled={busy} onClick={() => acao(() => apiRequest("POST", `/api/viagens/${v.id}/prestacao`), "Prestação de contas enviada")}>Confirmar envio</Button><Button variant="outline" onClick={() => setConfirmar(null)}>Cancelar</Button></>
                   : <Button onClick={() => setConfirmar("prestar")}>Enviar prestação de contas</Button>)}
-                {v.status === "prestado" && cfg.admin && <>
-                  <Button disabled={busy} onClick={() => acao(() => apiRequest("POST", `/api/viagens/${v.id}/encerrar`), "Viagem encerrada")}>Conferido · encerrar viagem</Button>
-                  <Button variant="outline" disabled={busy} onClick={() => acao(() => apiRequest("POST", `/api/viagens/${v.id}/reabrir`), "Prestação reaberta")}>Reabrir para ajuste</Button>
-                </>}
+                {v.status === "prestado" && (cfg.aprovaPrestacao ? (
+                  <div className="grid gap-2 w-full">
+                    <div className="flex gap-2 flex-wrap items-center">
+                      <Button disabled={busy} className="bg-green-700 hover:bg-green-800 text-white" data-testid="button-aprovar-prestacao"
+                        onClick={() => { if (window.confirm("Aprovar a prestação de contas e encerrar a viagem?\nOs chamados desta viagem serão finalizados.")) acao(() => apiRequest("POST", `/api/viagens/${v.id}/encerrar`), "Prestação aprovada — viagem encerrada"); }}>
+                        ✅ Aprovar prestação de contas e encerrar</Button>
+                    </div>
+                    <div className="flex gap-2 flex-wrap items-center rounded-lg border border-red-200 bg-red-50/40 p-2">
+                      <Input className="flex-1 min-w-[240px]" placeholder="Motivo para não aprovar (obrigatório) — ex.: falta comprovante do hotel" value={motivoPrest} onChange={(e) => setMotivoPrest(e.target.value)} data-testid="input-motivo-prestacao" />
+                      <Button variant="outline" className="text-red-700 border-red-300" disabled={busy || motivoPrest.trim().length < 3} data-testid="button-devolver-prestacao"
+                        onClick={() => acao(() => apiRequest("POST", `/api/viagens/${v.id}/reabrir`, { motivo: motivoPrest.trim() }), "Prestação devolvida ao vendedor")}>
+                        ❌ Não aprovar · devolver para ajuste</Button>
+                    </div>
+                  </div>
+                ) : <span className="text-sm text-muted-foreground">Prestação enviada — aguardando aprovação de um Admin. Enquanto não for aprovada, não é possível pedir nova viagem.</span>)}
               </div>
             </>)}
           </>) : <p className="text-sm text-muted-foreground">Libera depois do pagamento.</p>)}

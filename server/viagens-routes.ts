@@ -112,10 +112,10 @@ async function outrosAprovadores(u: any): Promise<{ key: string; nome: string }[
       .map((d) => ({ key: d.key, nome: d.nome }));
   } catch { return []; }
 }
-async function fecharChamados(id: string, etapa: string, texto: string, u: any) {
+async function fecharChamados(id: string, etapa: string, texto: string, u: any, manterAberto?: "respondido" | "reaberto") {
   try {
     const { encerrarChamadosVinculados } = await import("./chamados-routes");
-    await encerrarChamadosVinculados({ modulo: "viagens", id, assuntoContem: etapa, texto, autor: { id: String(u.id), nome: nomeDe(u) } });
+    await encerrarChamadosVinculados({ modulo: "viagens", id, assuntoContem: etapa, texto, autor: { id: String(u.id), nome: nomeDe(u) }, manterAberto });
   } catch (e: any) { console.warn("[viagens] fechar chamados:", e?.message || e); }
 }
 async function carregar(id: string) {
@@ -218,7 +218,9 @@ export function registerViagens(app: Express) {
       } catch {}
     }
     const eu = rows(await db.execute(sql`SELECT * FROM users WHERE id = ${String(u.id)}`))[0] || {};
-    res.json({ admin: isAdm(u), financeiro: ehFinanceiro(u), encaminharPara: isAdm(u) ? await outrosAprovadores(u) : [], me: { id: String(u.id), nome: nomeDe(u), cpf: eu.cpf || "" }, vendedores: vend.map((x) => ({ id: String(x.id), nome: x.nome })),
+    const pendentesMeus = rows(await db.execute(sql`SELECT id, numero, status FROM viagens WHERE vendedor_id = ${String(u.id)}
+      AND status IN ('aguardando','aprovado','pago','prestado') ORDER BY numero`)).map((p) => ({ id: p.id, codigo: "VG-" + String(p.numero).padStart(4, "0"), status: p.status }));
+    res.json({ pendentesMeus, aprovaPrestacao: String(u.role || "") === "admin", admin: isAdm(u), financeiro: ehFinanceiro(u), encaminharPara: isAdm(u) ? await outrosAprovadores(u) : [], me: { id: String(u.id), nome: nomeDe(u), cpf: eu.cpf || "" }, vendedores: vend.map((x) => ({ id: String(x.id), nome: x.nome })),
       tarifa: TARIFA, alimPadrao: ALIM_PADRAO, hospPadrao: HOSP_PADRAO,
       instancias: INSTANCIAS, categorias: categorias.map((c) => ({ id: String(c.id), code: c.code, name: c.name })) });
   });
@@ -273,6 +275,13 @@ export function registerViagens(app: Express) {
       const vendedorId = adm && b.vendedorId ? String(b.vendedorId) : String(u.id);
       const vu = rows(await db.execute(sql`SELECT id, first_name, last_name, email FROM users WHERE id = ${vendedorId}`))[0];
       if (!vu) return res.status(400).json({ message: "Vendedor inválido" });
+      // 08/dez/2026: só pede nova viagem quem não tem viagem anterior sem prestação de contas aprovada
+      const pend = rows(await db.execute(sql`SELECT numero, status FROM viagens WHERE vendedor_id = ${vendedorId}
+        AND status IN ('aguardando','aprovado','pago','prestado') ORDER BY numero LIMIT 5`));
+      if (pend.length) {
+        const st: Record<string, string> = { aguardando: "aguardando aprovação", aprovado: "aprovada, aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação de contas aguardando aprovação do Admin" };
+        return res.status(400).json({ message: `Não é possível pedir nova viagem: ${pend.map((p) => `VG-${String(p.numero).padStart(4, "0")} (${st[p.status] || p.status})`).join(", ")}. Faça a prestação de contas e aguarde a aprovação do Admin.`, pendentes: pend.map((p) => ({ numero: p.numero, status: p.status })) });
+      }
       const uf = String(b.uf || "").toUpperCase();
       const cidade = String(b.cidade || "").trim();
       if (!cidade || !["GO", "DF"].includes(uf)) return res.status(400).json({ message: "Escolha uma cidade de GO ou DF" });
@@ -339,7 +348,7 @@ export function registerViagens(app: Express) {
     const cod = "VG-" + String(v.numero).padStart(4, "0");
     await recalcRotas(v);
     await evento(v.id, nomeDe(u), `Aprovado ${fmtBRL(valor)}. Enviado ao Financeiro.`);
-    await fecharChamados(v.id, "aprovar", `✅ Aprovado — ${fmtBRL(valor)}`, u);
+    await fecharChamados(v.id, "aprovar", `✅ Aprovado — ${fmtBRL(valor)}. O chamado fica aberto até a prestação de contas ser aprovada.`, u, "respondido");
     await chamado(["lanucy"], `Viagem ${cod} — pagar adiantamento`,
       `Aprovado por ${nomeDe(u)}: pagar ${fmtBRL(valor)} a ${v.favorecido_nome || v.vendedor_nome} até ${fmtData(v.vencimento || v.data_ini)} (viagem a ${v.cidade}-${v.uf}).\nReceber por: ${dadosPagamento(v)}${v.instancia ? ` · empresa ${v.instancia}` : ""}\nLance no Contas a Pagar com 1 clique (ou anexe o comprovante e marque como pago) em: ${APP_URL}/viagens?id=${v.id}`, u);
     res.json(saida(await carregar(v.id)));
@@ -428,7 +437,7 @@ export function registerViagens(app: Express) {
       await db.execute(sql`UPDATE viagens SET payable_id = ${payable.id}, chart_account_id = ${cat}, instancia = ${inst},
         lancado_por = ${String(u.id)}, lancado_nome = ${nomeDe(u)}, lancado_em = now(), updated_at = now() WHERE id = ${v.id}`);
       await evento(v.id, nomeDe(u), `Lançado no Contas a Pagar (título ${cod}, venc. ${fmtData(venc)}, ${fmtBRL(valor)}, empresa ${inst}). Fica pago quando a conta for baixada.`);
-      await fecharChamados(v.id, "pagar", `✅ Lançado no Contas a Pagar — ${fmtBRL(valor)}, venc. ${fmtData(venc)}`, u);
+      await fecharChamados(v.id, "pagar", `✅ Lançado no Contas a Pagar — ${fmtBRL(valor)}, venc. ${fmtData(venc)}. Aguardando a prestação de contas.`, u, "respondido");
       res.json(saida(await carregar(v.id)));
     } catch (e: any) {
       console.error("[viagens] lancar", e);
@@ -449,7 +458,7 @@ export function registerViagens(app: Express) {
     }
     await db.execute(sql`UPDATE viagens SET status = 'pago', pago_por = ${String(u.id)}, pago_em = now(), updated_at = now() WHERE id = ${v.id}`);
     await evento(v.id, nomeDe(u), `Pago ${fmtBRL(num(v.valor_aprovado))}.`);
-    await fecharChamados(v.id, "pagar", `✅ Adiantamento pago — ${fmtBRL(num(v.valor_aprovado))}`, u);
+    await fecharChamados(v.id, "pagar", `✅ Adiantamento pago — ${fmtBRL(num(v.valor_aprovado))}. Aguardando a prestação de contas.`, u, "respondido");
     res.json(saida(await carregar(v.id)));
   });
 
@@ -529,31 +538,46 @@ export function registerViagens(app: Express) {
     const cod = "VG-" + String(v.numero).padStart(4, "0");
     const res2 = saldo > 0.009 ? `Saldo a favor do vendedor: ${fmtBRL(saldo)} (reembolsar).` : saldo < -0.009 ? `Sobra de ${fmtBRL(-saldo)}: devolução ou desconto no próximo pagamento de km.` : "Sem diferença.";
     await evento(v.id, nomeDe(u), `Prestação enviada: km real ${kmReal.toLocaleString("pt-BR")} km (${fmtBRL(vKm)}) + despesas comprovadas ${fmtBRL(vDesp)} = ${fmtBRL(real)}. ${res2}`);
-    await chamado(saldo > 0.009 ? ["flavio", "cinthia", "lanucy"] : ["flavio", "cinthia"], `Viagem ${cod} — prestação de contas`,
-      `${v.vendedor_nome} enviou a prestação de contas da viagem a ${v.cidade}-${v.uf}.\nAdiantado: ${fmtBRL(num(v.valor_aprovado))}\nGasto real: ${fmtBRL(real)} (km ${fmtBRL(vKm)} + despesas ${fmtBRL(vDesp)})\n${res2}\n\nConfira em: ${APP_URL}/viagens?id=${v.id}`, u);
+    const resumoPrest = `${v.vendedor_nome} enviou a prestação de contas da viagem a ${v.cidade}-${v.uf}.\nAdiantado: ${fmtBRL(num(v.valor_aprovado))}\nGasto real: ${fmtBRL(real)} (km ${fmtBRL(vKm)} + despesas ${fmtBRL(vDesp)})\n${res2}`;
+    const jaTem = rows(await db.execute(sql`SELECT count(*)::int AS n FROM chamados WHERE descricao LIKE ${`%/viagens?id=${v.id}%`} AND assunto ILIKE '%prestação de contas%' AND status NOT IN ('solucionado','cancelado')`))[0]?.n || 0;
+    if (jaTem) {
+      await fecharChamados(v.id, "prestação de contas", `🔁 Prestação de contas reenviada.\n${resumoPrest}\n\nAprove ou devolva em: ${APP_URL}/viagens?id=${v.id}`, u, "reaberto");
+    } else {
+      await chamado(saldo > 0.009 ? ["flavio", "cinthia", "lanucy"] : ["flavio", "cinthia"], `Viagem ${cod} — prestação de contas`,
+        `${resumoPrest}\n\nAprove ou devolva em: ${APP_URL}/viagens?id=${v.id}`, u);
+    }
     res.json(saida(await carregar(v.id)));
   });
 
   // Encerrar (admin) depois do acerto
   app.post("/api/viagens/:id/encerrar", authenticateUser, async (req, res) => {
     const u = await guard(req, res); if (!u) return;
-    if (!isAdm(u)) return res.status(403).json({ message: "Só Admin ou Adm encerra" });
+    if (String(u.role || "") !== "admin") return res.status(403).json({ message: "Só Admin aprova a prestação de contas" });
     const v = await carregar(req.params.id);
     if (!v || v.status !== "prestado") return res.status(400).json({ message: "Viagem não está com prestação enviada" });
     await db.execute(sql`UPDATE viagens SET status = 'encerrado', encerrado_por = ${String(u.id)}, encerrado_em = now(), updated_at = now() WHERE id = ${v.id}`);
-    await evento(v.id, nomeDe(u), `Acerto conferido e viagem encerrada.`);
-    await fecharChamados(v.id, "prestação", "✅ Prestação de contas conferida — viagem encerrada", u);
+    await evento(v.id, nomeDe(u), `Prestação de contas aprovada — viagem encerrada.`);
+    // fecha todos os chamados da viagem (aprovação, pagamento e prestação)
+    await fecharChamados(v.id, "", "✅ Prestação de contas aprovada — viagem encerrada", u);
     res.json(saida(await carregar(v.id)));
   });
 
   // Reabrir prestação (admin), caso falte comprovante
   app.post("/api/viagens/:id/reabrir", authenticateUser, async (req, res) => {
     const u = await guard(req, res); if (!u) return;
-    if (!isAdm(u)) return res.status(403).json({ message: "Só Admin ou Adm reabre" });
+    if (String(u.role || "") !== "admin") return res.status(403).json({ message: "Só Admin devolve a prestação de contas" });
     const v = await carregar(req.params.id);
-    if (!v || v.status !== "prestado") return res.status(400).json({ message: "Só reabre prestação enviada" });
+    if (!v || v.status !== "prestado") return res.status(400).json({ message: "Só devolve prestação enviada" });
+    const motivo = String(req.body?.motivo || "").trim().slice(0, 500);
+    if (motivo.length < 3) return res.status(400).json({ message: "Escreva o motivo da devolução" });
     await db.execute(sql`UPDATE viagens SET status = 'pago', updated_at = now() WHERE id = ${v.id}`);
-    await evento(v.id, nomeDe(u), `Prestação reaberta para ajuste${req.body?.motivo ? ": " + String(req.body.motivo).slice(0, 500) : "."}`);
+    await evento(v.id, nomeDe(u), `❌ Prestação de contas NÃO aprovada — devolvida para ajuste: ${motivo}`);
+    await fecharChamados(v.id, "prestação de contas", `❌ Prestação de contas não aprovada — motivo: ${motivo}\n${v.vendedor_nome} precisa ajustar e reenviar. Enquanto isso, não é possível pedir nova viagem.`, u, "respondido");
+    try {
+      const { enviarInterno } = await import("./envio-texto");
+      const tel = rows(await db.execute(sql`SELECT phone FROM users WHERE id = ${String(v.vendedor_id)}`))[0]?.phone;
+      if (tel) await enviarInterno(String(tel), `❌ Sua prestação de contas da viagem VG-${String(v.numero).padStart(4, "0")} não foi aprovada.\nMotivo: ${motivo}\nAjuste e reenvie em: ${APP_URL}/viagens?id=${v.id}`);
+    } catch {}
     res.json(saida(await carregar(v.id)));
   });
 }

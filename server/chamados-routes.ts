@@ -284,6 +284,7 @@ export async function encerrarChamadosVinculados(opts: {
   texto: string;                   // resposta automática
   autor: { id: string; nome: string };
   destinoKeys?: string[];          // opcional: só os chamados destes destinos
+  manterAberto?: "respondido" | "reaberto"; // responde sem finalizar (ex.: viagem aprovada aguarda prestação de contas)
 }): Promise<number> {
   try {
     await ensureTables();
@@ -295,11 +296,17 @@ export async function encerrarChamadosVinculados(opts: {
     const avisados = new Set<string>();
     for (const c of abertos) {
       await inserirMsg(String(c.id), opts.autor.id, opts.autor.nome, "publica", c.destino_key, "autor", opts.texto);
-      await db.execute(sql`UPDATE chamados SET status = 'solucionado', solucionado_em = now(), solucionado_por = ${opts.autor.id},
-        respondido_em = coalesce(respondido_em, now()), recebido_por = coalesce(recebido_por, ${opts.autor.id}), recebido_em = coalesce(recebido_em, now()),
-        updated_at = now() WHERE id = ${String(c.id)}`);
-      await db.execute(sql`UPDATE chamado_consultas SET pendente = false WHERE chamado_id = ${String(c.id)} AND pendente = true`);
-      await inserirMsg(String(c.id), opts.autor.id, opts.autor.nome, "sistema", null, null, `${opts.autor.nome} finalizou o chamado pelo módulo (${opts.modulo === "reembolsos" ? "Reembolso" : "Viagens"})`);
+      if (opts.manterAberto) {
+        await db.execute(sql`UPDATE chamados SET status = ${opts.manterAberto},
+          respondido_em = coalesce(respondido_em, now()), recebido_por = coalesce(recebido_por, ${opts.autor.id}), recebido_em = coalesce(recebido_em, now()),
+          updated_at = now() WHERE id = ${String(c.id)}`);
+      } else {
+        await db.execute(sql`UPDATE chamados SET status = 'solucionado', solucionado_em = now(), solucionado_por = ${opts.autor.id},
+          respondido_em = coalesce(respondido_em, now()), recebido_por = coalesce(recebido_por, ${opts.autor.id}), recebido_em = coalesce(recebido_em, now()),
+          updated_at = now() WHERE id = ${String(c.id)}`);
+        await db.execute(sql`UPDATE chamado_consultas SET pendente = false WHERE chamado_id = ${String(c.id)} AND pendente = true`);
+        await inserirMsg(String(c.id), opts.autor.id, opts.autor.nome, "sistema", null, null, `${opts.autor.nome} finalizou o chamado pelo módulo (${opts.modulo === "reembolsos" ? "Reembolso" : "Viagens"})`);
+      }
       // quem decidiu já leu
       await db.execute(sql`INSERT INTO chamado_leituras (chamado_id, user_id, lido_em) VALUES (${String(c.id)}, ${opts.autor.id}, now())
         ON CONFLICT (chamado_id, user_id) DO UPDATE SET lido_em = now()`);
@@ -311,6 +318,19 @@ export async function encerrarChamadosVinculados(opts: {
     }
     return abertos.length;
   } catch (e: any) { console.warn("[chamados] encerrar vinculados:", e?.message || e); return 0; }
+}
+
+// ---------- trava (08/dez/2026): chamado de Viagem só fecha após a prestação de contas aprovada ----------
+// Enquanto a viagem não estiver encerrada (prestação aprovada pelo admin) ou recusada, os chamados
+// dela não podem ser finalizados nem cancelados à mão; quem fecha é o módulo, ao aprovar a prestação.
+async function travaViagemAberta(descricao: any): Promise<string | null> {
+  const m = String(descricao || "").match(/\/viagens\?id=([0-9a-zA-Z-]{8,})/);
+  if (!m) return null;
+  try {
+    const v = rows(await db.execute(sql`SELECT numero, status FROM viagens WHERE id = ${m[1]}`))[0];
+    if (!v || ["encerrado", "recusado", "cancelado"].includes(String(v.status))) return null;
+    return `A viagem VG-${String(v.numero).padStart(4, "0")} só pode ser finalizada depois que a prestação de contas for enviada e aprovada por um Admin (no módulo de Viagens).`;
+  } catch { return null; }
 }
 
 // ---------- encaminhar aprovação para outro aprovador (03/nov/2026) ----------
@@ -711,6 +731,8 @@ export function registerChamados(app: Express) {
         await salvarAnexos(c.id, msgId, uid, files);
       }
       if (finalizar) {
+        const trava = await travaViagemAberta(c.descricao);
+        if (trava) return res.status(400).json({ message: trava });
         await db.execute(sql`UPDATE chamados SET status = 'solucionado', solucionado_em = now(), solucionado_por = ${uid},
           respondido_em = coalesce(respondido_em, now()),
           recebido_por = coalesce(recebido_por, ${uid}), recebido_em = coalesce(recebido_em, now()), updated_at = now() WHERE id = ${c.id}`);
@@ -764,6 +786,7 @@ export function registerChamados(app: Express) {
       if (!c) return res.status(404).json({ message: "Chamado não encontrado" });
       const uid = String(req.currentUser.id);
       if (String(c.autorId) !== uid) return res.status(403).json({ message: "Só quem abriu pode cancelar" });
+      { const trava = await travaViagemAberta(c.descricao); if (trava) return res.status(400).json({ message: trava }); }
       if (fechadoStatus(c.status)) return res.status(400).json({ message: "Chamado já encerrado" });
       const nome = nomeDe(req.currentUser);
       if (texto || files.length) {
