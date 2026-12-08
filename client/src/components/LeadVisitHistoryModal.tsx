@@ -169,7 +169,7 @@ export default function LeadVisitHistoryModal({
               <CardContent className="pt-4 space-y-4">
                 <div>
                   <Label htmlFor="observation">Observação *</Label>
-                  <Textarea
+                  <Textarea voice
                     id="observation"
                     value={observation}
                     onChange={(e) => setObservation(e.target.value)}
