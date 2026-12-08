@@ -271,7 +271,7 @@ function FormAmostra({ leadId, leadName, leadContact, leadPhone, onClose, onCrea
               </Select>
             </div>
             <div><Label className="text-xs">Retorno para fechar (vira o próximo contato do lead)</Label><Input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} /></div>
-            <div><Label className="text-xs">Observação</Label><Textarea rows={2} value={observation} onChange={(e) => setObservation(e.target.value)} placeholder="Ex.: dono quer provar os 350 ml antes do primeiro pedido" /></div>
+            <div><Label className="text-xs">Observação</Label><Textarea voice rows={2} value={observation} onChange={(e) => setObservation(e.target.value)} placeholder="Ex.: dono quer provar os 350 ml antes do primeiro pedido" /></div>
           </div>
 
           <div className="rounded-md border border-amber-200 bg-amber-50 dark:bg-amber-950/20 p-2.5 text-[11px] text-amber-900 dark:text-amber-200 space-y-0.5">
