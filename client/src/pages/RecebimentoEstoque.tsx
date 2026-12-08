@@ -277,7 +277,7 @@ export default function RecebimentoEstoque() {
               )}
               <div>
                 <Label>Observação{divergencia !== 0 ? " * (obrigatória na divergência)" : ""}</Label>
-                <Textarea rows={3} value={obs} onChange={(e) => setObs(e.target.value)} placeholder={divergencia !== 0 ? "Ex.: faltaram 5 unidades no fardo 3; 2 garrafas quebradas…" : "Opcional"} data-testid="input-obs-recebimento" />
+                <Textarea voice rows={3} value={obs} onChange={(e) => setObs(e.target.value)} placeholder={divergencia !== 0 ? "Ex.: faltaram 5 unidades no fardo 3; 2 garrafas quebradas…" : "Opcional"} data-testid="input-obs-recebimento" />
               </div>
             </div>
           )}
