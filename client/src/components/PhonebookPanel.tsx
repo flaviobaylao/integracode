@@ -309,7 +309,7 @@ export function PhonebookPanel({ onStartConversation }: PhonebookPanelProps) {
 
             <div>
               <Label htmlFor="notes">Observações</Label>
-              <Textarea
+              <Textarea voice
                 id="notes"
                 value={formData.notes}
                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
