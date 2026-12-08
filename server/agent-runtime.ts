@@ -848,6 +848,14 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       }
     }
 
+    // 🔒 PEDIDO MINIMO DA REVENDA GOIANIA (dez/2026): R$ 200,00 em produtos (regra do Flavio).
+    if (tipo === 'revenda' && table === 'goiania' && total < 200) {
+      const faltam = Math.round((200 - total) * 100) / 100;
+      return `NÃO registrei o pedido: o pedido mínimo para revenda é R$ 200,00. `
+        + `Total do carrinho: ${brl(total)} · faltam ${brl(faltam)}. `
+        + `Avise o cliente com simpatia e sugira completar (ex.: meio pack de outro sabor); só chame registrar_pedido de novo quando atingir o mínimo.`;
+    }
+
     // 🚚 TAXA DE ENTREGA (nov/2026): consumidor final paga a mesma taxa do hotsite
     // (system_settings 'hotsite_taxa_entrega', padrao R$ 10). Entra no TOTAL cobrado
     // (PIX/cartao usam saleValue) e fica em sales_cards.delivery_fee -> NF-e como frete.
