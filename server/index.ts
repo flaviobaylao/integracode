@@ -375,6 +375,9 @@ app.use((req, res, next) => {
     }
   });
 
+  // Landing /pedir (anuncio -> botao WhatsApp 1841)
+  { const { registerPaginaPedir } = await import('./pagina-pedir'); registerPaginaPedir(app); }
+
   app.get(['/shop', '/shop/', '/shop/index.html'], (_req, res) => { void servirShop(res); });
 
   // Servir arquivos estáticos do hotsite com fallthrough disabled
