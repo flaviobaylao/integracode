@@ -113,8 +113,12 @@ type Receiver = { userId: string; pct: number | null };
 // considerando apenas atendentes habilitados (com >= 1 carteira). Ordem estavel por userId.
 async function loadSpecialCrossReceivers(): Promise<Map<string, Receiver[]>> {
   const rows = await db.select().from(repescagemAttendants);
+  // 08/dez/2026 — receptor INATIVO não entra no roteamento especial.
+  const inativos = new Set<string>();
+  try { for (const u of await db.select({ id: users.id }).from(users).where(eq(users.isActive, false))) inativos.add(u.id); } catch {}
   const map = new Map<string, Receiver[]>();
   for (const r of rows) {
+    if (inativos.has(r.userId)) continue;
     const cart = Array.isArray((r as any).carteiras) ? ((r as any).carteiras as string[]) : [];
     if (cart.length === 0) continue; // sem carteira = nao recebe roteamento especial
     if ((r as any).isEnabled === false || REPESCAGEM_SYSTEM_USER_IDS.has(r.userId)) continue; // desligado no painel
@@ -822,10 +826,13 @@ async function __reconcileAssignmentsRaw(actorUserId?: string): Promise<void> {
   const enabledRaw = await db.select().from(repescagemAttendants).where(eq(repescagemAttendants.isEnabled, true));
   const enabledRawIds = enabledRaw.map(a => a.userId);
   const enabledUsers = enabledRawIds.length > 0
-    ? await db.select({ id: users.id, role: users.role }).from(users).where(inArray(users.id, enabledRawIds))
+    ? await db.select({ id: users.id, role: users.role, isActive: users.isActive }).from(users).where(inArray(users.id, enabledRawIds))
     : [];
   const roleById = new Map(enabledUsers.map(u => [u.id, u.role]));
-  const allEnabledIds = enabledRawIds.filter(id => !REPESCAGEM_SYSTEM_USER_IDS.has(id));
+  // 08/dez/2026 — Usuário INATIVO não recebe repescagem, mesmo que tenha ficado habilitado no painel
+  // (o painel só lista usuários ativos, então o admin nem conseguia desligá-lo).
+  const inativosRec = new Set(enabledUsers.filter(u => u.isActive === false).map(u => u.id));
+  const allEnabledIds = enabledRawIds.filter(id => !REPESCAGEM_SYSTEM_USER_IDS.has(id) && !inativosRec.has(id));
   const externalIds = allEnabledIds.filter(id => roleById.get(id) === 'vendedor');
   const internalIds = allEnabledIds.filter(id => roleById.get(id) !== 'vendedor');
   const externalSet = new Set(externalIds);
@@ -1468,10 +1475,13 @@ async function runDailyDraw(opts: { drawDate: string; force?: boolean }): Promis
 
   // Atendentes habilitados, separados por função.
   const enabled = await db.select().from(repescagemAttendants).where(eq(repescagemAttendants.isEnabled, true));
-  const enabledIds = enabled.map(a => a.userId).filter(id => !REPESCAGEM_SYSTEM_USER_IDS.has(id));
-  const roleRows = enabledIds.length
-    ? await db.select({ id: users.id, role: users.role }).from(users).where(inArray(users.id, enabledIds))
+  const enabledIdsRaw = enabled.map(a => a.userId).filter(id => !REPESCAGEM_SYSTEM_USER_IDS.has(id));
+  const roleRows = enabledIdsRaw.length
+    ? await db.select({ id: users.id, role: users.role, isActive: users.isActive }).from(users).where(inArray(users.id, enabledIdsRaw))
     : [];
+  // 08/dez/2026 — Usuário INATIVO fica fora do sorteio (ex.: Wellington S recebia clientes externos).
+  const inativosDraw = new Set(roleRows.filter(u => u.isActive === false).map(u => u.id));
+  const enabledIds = enabledIdsRaw.filter(id => !inativosDraw.has(id));
   const roleById = new Map(roleRows.map(u => [u.id, u.role]));
   const externalSellers = enabledIds.filter(id => roleById.get(id) === 'vendedor').sort();
   const telemarketers = enabledIds.filter(id => roleById.get(id) === 'telemarketing').sort();
@@ -3634,7 +3644,8 @@ export async function gerarReportRepescagemAtendida(dateArg?: string): Promise<{
       customerId: String(r.customer_id),
       nome: r.nome || String(r.customer_id),
       carteira: nomeDe(r.carteira_seller_id || r.seller_id) || '(sem vendedor)',
-      atendeu: nomeDe(r.completed_by_user_id) || nomeDe(r.assigned_user_id) || '—',
+      // 08/dez/2026: sem quem registrou o atendimento, NÃO atribui ao atendente sorteado (podia ser inativo).
+      atendeu: nomeDe(r.completed_by_user_id) || (r.assigned_user_id ? `não registrado (estava com ${nomeDe(r.assigned_user_id)})` : '—'),
       venda: !!vd,
       valor: vd ? vd.valor : 0,
       vendedorPedido: vd ? vd.quem : null,
