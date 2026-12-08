@@ -377,7 +377,7 @@ function MaterialDialog({ material, onClose, onSave, saving }: any) {
             <div className="space-y-1.5"><Label>Fornecedor</Label><Input value={f.supplier} onChange={(e) => set('supplier', e.target.value)} placeholder="Nome do fornecedor" /></div>
             <div className="space-y-1.5"><Label>Instância</Label><Input value={f.instance_name} onChange={(e) => set('instance_name', e.target.value)} /></div>
           </div>
-          <div className="space-y-1.5"><Label>Descrição</Label><Textarea rows={2} value={f.description} onChange={(e) => set('description', e.target.value)} placeholder="Observações sobre o material" /></div>
+          <div className="space-y-1.5"><Label>Descrição</Label><Textarea voice rows={2} value={f.description} onChange={(e) => set('description', e.target.value)} placeholder="Observações sobre o material" /></div>
           {!isNew && (
             <div className="flex items-center gap-2">
               <Switch checked={f.is_active} onCheckedChange={(v) => set('is_active', v)} id="mat-active" />
@@ -554,7 +554,7 @@ function MovementDialog({ material, onClose, onDone }: any) {
             <Input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder={String(material.unit_cost ?? '')} />
             <p className="text-xs text-gray-400">Se informado, atualiza o custo unitário do material.</p>
           </div>
-          <div className="space-y-1.5"><Label>Observações{['ajuste', 'saida', 'perda'].includes(type) ? ' (motivo — obrigatório)' : ''}</Label><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
+          <div className="space-y-1.5"><Label>Observações{['ajuste', 'saida', 'perda'].includes(type) ? ' (motivo — obrigatório)' : ''}</Label><Textarea voice rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
           <p className="text-xs text-gray-400">Consumo de produção é lançado só pela ordem de produção.</p>
         </div>
         <DialogFooter>
@@ -1079,7 +1079,7 @@ function OrderDialog({ order, onClose, onDone }: any) {
             <div className="space-y-1.5"><Label>Data da Produção *</Label><Input type="date" value={f.production_date} onChange={(e) => set('production_date', e.target.value)} /></div>
           </div>
 
-          <div className="space-y-1.5"><Label>Observações</Label><Textarea rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+          <div className="space-y-1.5"><Label>Observações</Label><Textarea voice rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -1382,7 +1382,7 @@ function FinalizeDialog({ order, onClose, onDone }: any) {
             </div>
           </div>
 
-          <div className="space-y-1.5"><Label>Observações</Label><Textarea rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
+          <div className="space-y-1.5"><Label>Observações</Label><Textarea voice rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} /></div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>Cancelar</Button>
@@ -2367,7 +2367,7 @@ function TransferenciaDialog({ lotes, origem = 'IND', onClose, onDone }: { lotes
 
           <div>
             <Label>Observação (opcional)</Label>
-            <Textarea value={obs} onChange={(e) => setObs(e.target.value)} rows={2}
+            <Textarea voice value={obs} onChange={(e) => setObs(e.target.value)} rows={2}
               placeholder="Ex.: remessa da produção da semana" />
           </div>
 
