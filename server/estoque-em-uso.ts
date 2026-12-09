@@ -33,6 +33,18 @@ async function promoverBloqueadoNoFaturamento(): Promise<boolean> {
   } catch { return false; }
 }
 
+// ESTOQUE NEGATIVO NO FATURAMENTO (Flavio, 09/dez/2026): falta de estoque em uso
+// NAO bloqueia mais o faturamento. A baixa consome o em uso disponivel (FIFO) e o
+// que faltar sai do lote em uso mais recente, que fica NEGATIVO (sem lote em uso,
+// cria o lote "SEM-ESTOQUE"). Ligado por padrao; system_settings
+// 'estoque_permitir_negativo' = 'off' religa a trava antiga.
+export async function permitirEstoqueNegativo(): Promise<boolean> {
+  try {
+    const r = ((await db.execute(sql`SELECT value FROM system_settings WHERE key = 'estoque_permitir_negativo' LIMIT 1`)) as any);
+    return String((r?.rows ?? r ?? [])[0]?.value || '').trim().toLowerCase() !== 'off';
+  } catch { return true; }
+}
+
 // Instancias que NAO controlam estoque por lote no Integra: o faturamento por elas
 // nao e bloqueado por falta de saldo e nao gera baixa de lote.
 // VAZIO desde 04/out/2026 (Flavio, auditoria de estoque): a SERV (PURO SERVICOS)
@@ -288,6 +300,10 @@ export async function verificarEstoqueEmUso(instanceId: string, products: LinhaP
       shortages.push(...faltasPorLote(n, ls));
     }
   }
+  if (shortages.length && await permitirEstoqueNegativo()) {
+    console.warn(`⚠️ [ESTOQUE-EM-USO] estoque negativo permitido — faturamento liberado apesar de falta: ${shortages.map((f) => `${f.productName} (precisa ${fmtQtd(f.required)}, tem ${fmtQtd(f.available)})`).join('; ')}`);
+    return { valid: semProduto.length === 0, shortages: [], semProduto };
+  }
   return { valid: shortages.length === 0 && semProduto.length === 0, shortages, semProduto };
 }
 
@@ -313,6 +329,7 @@ export async function baixarEstoqueEmUso(opts: {
   if (!necessidades.length) return mapa;
 
   const promover = await promoverBloqueadoNoFaturamento();
+  const negativoOk = await permitirEstoqueNegativo();
   await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${'estoque-baixa:' + opts.sourceId}))`);
     if (opts.impedirDuplicadaDesde !== undefined) {
@@ -358,7 +375,28 @@ export async function baixarEstoqueEmUso(opts: {
           ORDER BY created_at ASC NULLS LAST, lot_number ASC
           FOR UPDATE`));
         const totalBloq = bloqueados.reduce((s, l) => s + (Number(l.qtd) || 0), 0);
-        if (!promover || disponivel + totalBloq + EPS < n.quantidade) {
+        if ((!promover || disponivel + totalBloq + EPS < n.quantidade) && negativoOk) {
+          // Estoque negativo permitido: nao promove bloqueado; o que faltar sai
+          // do lote em uso mais recente (ou de um lote "SEM-ESTOQUE").
+          if (!lotes.length) {
+            let apoio = rowsOf(await tx.execute(sql`
+              SELECT id, lot_number, quantity::float8 AS qtd FROM inventory_lots
+              WHERE product_id = ${n.productId} AND instance_id = ${opts.instanceId}
+                AND stock_type = 'in_use' AND is_active = true
+              ORDER BY created_at DESC NULLS LAST LIMIT 1
+              FOR UPDATE`))[0];
+            if (!apoio) {
+              apoio = rowsOf(await tx.execute(sql`
+                INSERT INTO inventory_lots (id, product_id, instance_id, stock_type, lot_number, quantity, is_active, notes, created_at, updated_at)
+                VALUES (gen_random_uuid()::varchar, ${n.productId}, ${opts.instanceId}, 'in_use', 'SEM-ESTOQUE', 0, true,
+                        ${'Lote criado automaticamente para faturamento sem estoque (estoque negativo)'}, now(), now())
+                RETURNING id, lot_number, quantity::float8 AS qtd`))[0];
+            }
+            lotes.push(apoio);
+          }
+          (n as any).__negativo = true;
+          console.warn(`⚠️ [ESTOQUE-EM-USO] ${opts.rotulo}: ${n.productName} precisa ${fmtQtd(n.quantidade)}, em uso ${fmtQtd(disponivel)} — saindo NEGATIVO`);
+        } else if (!promover || disponivel + totalBloq + EPS < n.quantidade) {
           faltas.push({ productId: n.productId, productName: n.productName, required: n.quantidade, available: disponivel, blocked: totalBloq });
           continue;
         }
@@ -400,6 +438,12 @@ export async function baixarEstoqueEmUso(opts: {
         const q = Math.min(restante, sobra);
         tirar.set(l.id, (tirar.get(l.id) || 0) + q);
         restante -= q;
+      }
+      if (restante > EPS && lotes.length) {
+        // Estoque negativo: o resto sai do lote em uso mais recente (fica negativo).
+        const ultimo = lotes[lotes.length - 1];
+        tirar.set(ultimo.id, (tirar.get(ultimo.id) || 0) + restante);
+        restante = 0;
       }
       const consumidos: LoteConsumido[] = [];
       for (const l of lotes) {
