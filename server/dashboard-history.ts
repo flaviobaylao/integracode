@@ -335,9 +335,15 @@ export async function computeDailyThermometer(only?: string, perFilter?: string[
 // Rede via cliente_rede_membros + cliente_redes (Gestao de Carteiras). Filtro de
 // data (de/para) restringe pedidos considerados E a lista de clientes.
 // ============================================================================
-export async function computeClientesAtivos(de?: string, para?: string, only?: string): Promise<{ asOf: string; months: string[]; rows: any[] }> {
+export async function computeClientesAtivos(de?: string, para?: string, only?: string): Promise<{ asOf: string; months: string[]; colMeses: string[]; rows: any[] }> {
   const today = todayBrt();
   const jan = "2026-01-01";
+  // Colunas de consumo mensal (Flavio 10/12/2026): os 3 meses anteriores, o mes atual (ate hoje)
+  // e o mesmo mes do ano anterior — nessa ordem. A busca de NF-e comeca no mais antigo deles.
+  const [Yt, Mt] = today.split("-").map(Number);
+  const ymOf = (y: number, m: number) => { while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + "-" + String(m).padStart(2, "0"); };
+  const colMeses = [ymOf(Yt, Mt - 3), ymOf(Yt, Mt - 2), ymOf(Yt, Mt - 1), ymOf(Yt, Mt), ymOf(Yt - 1, Mt)];
+  const inicioNfe = (colMeses[4] + "-01") < jan ? colMeses[4] + "-01" : jan;
   const months: string[] = [];
   {
     const [Y, M] = today.split("-").map(Number);
@@ -361,7 +367,7 @@ export async function computeClientesAtivos(de?: string, para?: string, only?: s
   const nfe = await rawq(
     "SELECT regexp_replace(COALESCE(fi.customer_cnpj_cpf,''),'[^0-9]','','g') AS doc, " + dcol + "::date::text AS d, COALESCE(SUM(fi.total_invoice),0) AS v" +
     " FROM " + nfVendaFrom("fi") + " WHERE " + nfVendaWhere("fi") +
-    " AND " + dcol + "::date >= '" + jan + "' AND regexp_replace(COALESCE(fi.customer_cnpj_cpf,''),'[^0-9]','','g') <> '' GROUP BY 1, 2"
+    " AND " + dcol + "::date >= '" + inicioNfe + "' AND regexp_replace(COALESCE(fi.customer_cnpj_cpf,''),'[^0-9]','','g') <> '' GROUP BY 1, 2"
   );
   const byDoc: Record<string, { d: string; v: number }[]> = {};
   for (const r of nfe) { const d = String(r.doc); (byDoc[d] = byDoc[d] || []).push({ d: String(r.d).slice(0, 10), v: Number(r.v) || 0 }); }
@@ -375,7 +381,9 @@ export async function computeClientesAtivos(de?: string, para?: string, only?: s
     const doc = String(c.doc || "");
     const all = doc ? (byDoc[doc] || []) : [];
     const serie = months.map(() => 0);
-    for (const o of all) { const idx = monthIdx[o.d.slice(0, 7)]; if (idx != null) serie[idx] += o.v; }
+    const porMes: Record<string, number> = {};
+    for (const o of all) { const ym = o.d.slice(0, 7); porMes[ym] = (porMes[ym] || 0) + o.v; const idx = monthIdx[ym]; if (idx != null) serie[idx] += o.v; }
+    const meses = colMeses.map((m) => Math.round((porMes[m] || 0) * 100) / 100);
     const inRange = useRange ? all.filter((o) => o.d >= lo && o.d <= hi) : all;
     if (useRange && inRange.length === 0) continue;
     const n = inRange.length;
@@ -387,10 +395,10 @@ export async function computeClientesAtivos(de?: string, para?: string, only?: s
       periodicidade: c.periodicidade || "", redeId: c.rede_id ? String(c.rede_id) : "", redeNome: c.rede_nome || "",
       ultimo: ult ? Math.round(ult.v * 100) / 100 : 0, ultimoData: ult ? ult.d : "",
       penultimo: pen ? Math.round(pen.v * 100) / 100 : 0, penultimoData: pen ? pen.d : "",
-      variacao, serie: serie.map((x) => Math.round(x * 100) / 100),
+      variacao, serie: serie.map((x) => Math.round(x * 100) / 100), meses,
     });
   }
-  return { asOf: today, months, rows };
+  return { asOf: today, months, colMeses, rows };
 }
 
 // Resolve o NOME do vendedor logado (para escopo de carteira) — vazio p/ admin e demais papeis.
