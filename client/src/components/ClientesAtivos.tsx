@@ -51,7 +51,7 @@ function brl(n: number): string {
 }
 
 const INFO_SPARK = "MINIGRÁFICO — faturamento mensal (NF-e de venda) do cliente de Jan/26 até o mês atual. Cada ponto é um mês; a altura é relativa ao maior mês do próprio cliente. Não muda com o filtro de período.\n\nCOR — compara o último ponto (mês atual) com o mês anterior:\n• Verde: mês atual igual ou maior que o mês anterior.\n• Vermelho: mês atual menor que o mês anterior.\n\nAtenção: o mês atual conta só até hoje (ainda em andamento), então no começo do mês a maioria tende a aparecer em vermelho.";
-const INFO_OBS = "OBSERVAÇÕES — motivo de redução ou aumento registrado pela equipe, com período de referência, autor e data.\n\nClique no balão para ver o histórico e incluir. Na linha da rede, o número soma as observações da rede e as das lojas dela.\n\nSó quem escreveu pode editar ou apagar.";
+const INFO_OBS = "OBSERVAÇÕES — motivo de redução ou aumento registrado pela equipe, com período de referência, autor e data, e a próxima ação combinada com o cliente (com data).\n\nO calendário ao lado do balão mostra a data da próxima ação da última observação (vermelho = vencida).\n\nClique no balão para ver o histórico e incluir. Na linha da rede, o número soma as observações da rede e as das lojas dela.\n\nSó quem escreveu (ou um administrador) pode editar ou apagar.";
 const Info = ({ t }: { t: string }) => (
   <span title={t} className="ml-1 inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-gray-200 text-gray-500 text-[9px] font-bold cursor-help align-[1px]">i</span>
 );
@@ -79,10 +79,15 @@ function Spark({ serie }: { serie: number[] }) {
 type TipoObs = "reducao" | "aumento" | "neutra";
 type Obs = { id: number; alvo_tipo: "cliente" | "rede"; alvo_id: string; tipo: TipoObs; motivo: string;
   periodo_ini: string | null; periodo_fim: string | null; texto: string | null; autor_nome: string;
+  acao?: string | null; acao_data?: string | null; origem?: string | null;
   created_at: string; updated_at: string | null; loja?: string | null; meu?: boolean };
 type ObsResumo = { alvo_tipo: string; alvo_id: string; tipo: TipoObs; motivo: string; texto: string | null;
-  autor_nome: string; created_at: string; n: number };
-const MOT_RED = ["Perda para concorrente", "Sazonalidade / férias", "Troca de comprador", "Problema de entrega", "Problema de qualidade", "Preço", "Estoque alto no cliente", "Cliente fechou"];
+  acao?: string | null; acao_data?: string | null; autor_nome: string; created_at: string; n: number };
+const MOT_RED = ["Venda fraca no cliente", "Mercado em queda (eleição, consumo menor)", "Chuva / feriados / férias / fim de ano",
+  "Produto pouco conhecido / giro lento", "Débito / estoque alto no cliente", "Compra eventual / consumo próprio",
+  "Cliente novo na carteira / ainda não atendido", "Problema pontual (freezer, CNPJ, comprador ausente)",
+  "Mudança no cliente (fechou, vendeu, mudou, regra interna)", "Perda para concorrente", "Troca de comprador",
+  "Problema de entrega", "Problema de qualidade", "Preço"];
 const MOT_AUM = ["Promoção", "Novo ponto de venda", "Ampliação de mix"];
 const MOTIVOS: Record<TipoObs, string[]> = { reducao: [...MOT_RED, "Outro"], aumento: [...MOT_AUM, "Outro"], neutra: [...MOT_RED, ...MOT_AUM, "Outro"] };
 const TIPO_ROT: Record<TipoObs, string> = { reducao: "Redução", aumento: "Aumento", neutra: "Neutra" };
@@ -108,15 +113,23 @@ function erroMsg(e: any) {
 }
 const tituloObs = (o?: ObsResumo) => !o ? "Incluir observação"
   : o.n + (o.n > 1 ? " observações" : " observação") + ". Última: " + TIPO_ROT[o.tipo] + " · " + o.motivo
-    + (o.texto ? " — " + o.texto.slice(0, 140) : "") + " (" + o.autor_nome + ", " + dataHora(o.created_at) + ")";
+    + (o.texto ? " — " + o.texto.slice(0, 140) : "")
+    + (o.acao || o.acao_data ? "\nPróxima ação" + (o.acao_data ? " (" + ddmmaa(o.acao_data) + ")" : "") + ": " + (o.acao || "-") : "")
+    + "\n(" + o.autor_nome + ", " + dataHora(o.created_at) + ")";
+const hojeBrt = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
-function ObsBtn({ n, title, onClick }: { n: number; title: string; onClick: () => void }) {
+function ObsBtn({ n, title, onClick, acaoData }: { n: number; title: string; onClick: () => void; acaoData?: string | null }) {
+  const vencida = !!acaoData && acaoData < hojeBrt();
   return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap">
     <button type="button" title={title} onClick={(e) => { e.stopPropagation(); onClick(); }}
       className={n ? "inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 hover:bg-amber-200"
         : "inline-flex items-center gap-0.5 text-xs px-1.5 py-0.5 rounded-full text-gray-300 hover:text-indigo-600 hover:bg-indigo-50"}>
       <i className={(n ? "fas" : "far") + " fa-comment"} />{n ? <span className="tabular-nums">{n}</span> : <span className="leading-none">+</span>}
     </button>
+    {acaoData && <span title={(vencida ? "Ação vencida em " : "Próxima ação em ") + ddmmaa(acaoData)}
+      className={"text-[10px] tabular-nums " + (vencida ? "text-red-600 font-semibold" : "text-indigo-600")}><i className="far fa-calendar" /> {ddmm(acaoData)}</span>}
+    </span>
   );
 }
 
@@ -124,7 +137,7 @@ type Alvo = { tipo: "cliente" | "rede"; id: string; nome: string };
 function ObsPanel({ alvo, perIni, perFim, onClose }: { alvo: Alvo; perIni: string; perFim: string; onClose: () => void }) {
   const key = OBS_KEY + "?tipo=" + alvo.tipo + "&id=" + encodeURIComponent(alvo.id);
   const { data, isLoading } = useQuery<{ itens: Obs[] }>({ queryKey: [key] });
-  const vazio = { tipo: "reducao" as TipoObs, motivo: "", ini: perIni, fim: perFim, texto: "" };
+  const vazio = { tipo: "reducao" as TipoObs, motivo: "", ini: perIni, fim: perFim, texto: "", acao: "", acaoData: "" };
   const [f, setF] = useState(vazio);
   const [editId, setEditId] = useState<number | null>(null);
   const [apagarId, setApagarId] = useState<number | null>(null);
@@ -140,7 +153,7 @@ function ObsPanel({ alvo, perIni, perFim, onClose }: { alvo: Alvo; perIni: strin
     if (!f.motivo) { setErro("Escolha o motivo."); return; }
     setSalvando(true); setErro("");
     try {
-      const body = { alvoTipo: alvo.tipo, alvoId: alvo.id, tipo: f.tipo, motivo: f.motivo, periodoIni: f.ini, periodoFim: f.fim, texto: f.texto };
+      const body = { alvoTipo: alvo.tipo, alvoId: alvo.id, tipo: f.tipo, motivo: f.motivo, periodoIni: f.ini, periodoFim: f.fim, texto: f.texto, acao: f.acao, acaoData: f.acaoData };
       if (editId) await apiRequest("PUT", OBS_KEY + "/" + editId, body);
       else await apiRequest("POST", OBS_KEY, body);
       limpar();
@@ -157,7 +170,7 @@ function ObsPanel({ alvo, perIni, perFim, onClose }: { alvo: Alvo; perIni: strin
   }
   function editar(o: Obs) {
     setEditId(o.id); setApagarId(null); setErro("");
-    setF({ tipo: o.tipo, motivo: o.motivo, ini: o.periodo_ini || "", fim: o.periodo_fim || "", texto: o.texto || "" });
+    setF({ tipo: o.tipo, motivo: o.motivo, ini: o.periodo_ini || "", fim: o.periodo_fim || "", texto: o.texto || "", acao: o.acao || "", acaoData: o.acao_data || "" });
   }
   const itens = (data && data.itens) || [];
   const opMotivos = MOTIVOS[f.tipo].includes(f.motivo) || !f.motivo ? MOTIVOS[f.tipo] : [f.motivo, ...MOTIVOS[f.tipo]];
@@ -194,8 +207,18 @@ function ObsPanel({ alvo, perIni, perFim, onClose }: { alvo: Alvo; perIni: strin
             <input type="date" value={f.fim} onChange={(e) => setF((s) => ({ ...s, fim: e.target.value }))} className="border border-gray-300 rounded-md px-1.5 py-1 text-xs bg-white" />
           </div>
           <textarea value={f.texto} onChange={(e) => setF((s) => ({ ...s, texto: e.target.value }))} rows={3} maxLength={2000}
-            placeholder="Detalhe (opcional): o que aconteceu, combinado com o cliente, próximos passos..."
+            placeholder="Motivo em detalhe (opcional): o que o cliente informou..."
             className="w-full text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white" />
+          <div className="rounded-md border border-indigo-100 bg-white p-2 space-y-1.5">
+            <div className="text-[11px] font-semibold text-indigo-700">Próxima ação no cliente</div>
+            <input type="text" value={f.acao} onChange={(e) => setF((s) => ({ ...s, acao: e.target.value }))} maxLength={500}
+              placeholder="Ex.: degustação na loja, retornar com nova proprietária..." className="w-full text-sm border border-gray-300 rounded-md px-2 py-1.5" />
+            <div className="flex items-center gap-2 text-xs text-gray-600">
+              <span>Data da ação</span>
+              <input type="date" value={f.acaoData} onChange={(e) => setF((s) => ({ ...s, acaoData: e.target.value }))} className="border border-gray-300 rounded-md px-1.5 py-1 text-xs bg-white" />
+              {f.acaoData && <button type="button" className="text-gray-400 hover:text-red-500" onClick={() => setF((s) => ({ ...s, acaoData: "" }))} aria-label="Limpar data">×</button>}
+            </div>
+          </div>
           {erro && <div className="text-xs text-red-600">{erro}</div>}
           <div className="flex justify-end">
             <button type="button" disabled={salvando} onClick={salvar} className="text-sm px-3 py-1.5 rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
@@ -215,8 +238,13 @@ function ObsPanel({ alvo, perIni, perFim, onClose }: { alvo: Alvo; perIni: strin
               </div>
               {alvo.tipo === "rede" && <div className="text-[11px] mt-1 text-indigo-700">{o.alvo_tipo === "rede" ? "Rede (geral)" : "Loja: " + (o.loja || o.alvo_id)}</div>}
               {o.texto && <div className="text-sm text-gray-700 mt-1.5 whitespace-pre-wrap break-words">{o.texto}</div>}
+              {(o.acao || o.acao_data) && (
+                <div className={"text-xs mt-1.5 px-2 py-1 rounded border " + (o.acao_data && o.acao_data < hojeBrt() ? "border-red-200 bg-red-50 text-red-800" : "border-indigo-100 bg-indigo-50 text-indigo-800")}>
+                  <i className="fas fa-arrow-right mr-1" /><span className="font-semibold">Ação{o.acao_data ? " até " + ddmmaa(o.acao_data) : ""}:</span> {o.acao || "-"}
+                </div>
+              )}
               <div className="flex items-center gap-2 mt-2 text-[11px] text-gray-400">
-                <span>{o.autor_nome} · {dataHora(o.created_at)}{o.updated_at ? " (editada)" : ""}</span>
+                <span>{o.autor_nome} · {dataHora(o.created_at)}{o.updated_at ? " (editada)" : ""}{o.origem ? <span className="ml-1 px-1 rounded bg-gray-100 text-gray-500" title={o.origem}>importada</span> : null}</span>
                 {o.meu && (
                   <span className="ml-auto flex gap-2">
                     {apagarId === o.id
@@ -338,7 +366,7 @@ export default function ClientesAtivos() {
           const own = obsMap["rede:" + chave];
           const lojas = lista.reduce((s, r) => s + ((obsMap["cliente:" + r.id] && obsMap["cliente:" + r.id].n) || 0), 0);
           const tit = (own ? tituloObs(own) : "Incluir observação da rede") + (lojas ? "\n+ " + lojas + (lojas > 1 ? " observações" : " observação") + " das lojas" : "");
-          return <ObsBtn n={((own && own.n) || 0) + lojas} title={tit} onClick={() => setObsAlvo({ tipo: "rede", id: chave, nome: titulo.replace(/^Rede: /, "") })} />;
+          return <ObsBtn n={((own && own.n) || 0) + lojas} title={tit} acaoData={own && own.acao_data} onClick={() => setObsAlvo({ tipo: "rede", id: chave, nome: titulo.replace(/^Rede: /, "") })} />;
         })()}</td>
         <td className="px-2 py-1 text-center text-gray-400">-</td>
         <td className={c + texto}>{val(t.m0)}</td>
@@ -368,7 +396,7 @@ export default function ClientesAtivos() {
           <div className="text-[10px] text-gray-500">{r.municipio}{r.vendedor ? " - " + r.vendedor : ""}</div>
         </td>
         <td className="px-1 py-1 text-center">
-          <ObsBtn n={(obsMap["cliente:" + r.id] && obsMap["cliente:" + r.id].n) || 0} title={tituloObs(obsMap["cliente:" + r.id])}
+          <ObsBtn n={(obsMap["cliente:" + r.id] && obsMap["cliente:" + r.id].n) || 0} title={tituloObs(obsMap["cliente:" + r.id])} acaoData={obsMap["cliente:" + r.id] && obsMap["cliente:" + r.id].acao_data}
             onClick={() => setObsAlvo({ tipo: "cliente", id: r.id, nome: r.nome })} />
         </td>
         <td className={c + "text-gray-700"}>{r.periodicidade || "-"}</td>
