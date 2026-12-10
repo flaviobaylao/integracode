@@ -214,11 +214,19 @@ async function montaMembro(userId: string, rotulo: string): Promise<MembroEquipe
   return { user_id: userId, agent_id: a?.agent_id ? String(a.agent_id) : null, name: name || rotulo, phone, online: await usuarioOnline(userId) };
 }
 
-/** Todo o telemarketing ativo, em ordem de nome (ordem ESTAVEL — e ela que da a vez). */
+/**
+ * Todo o telemarketing ativo, em ordem de nome (ordem ESTAVEL — e ela que da a vez).
+ *
+ * MESMA REGRA do lead-capture (`ehTelemarketing`): vale o papel OU o tipo de vendedor.
+ * Muita gente do time esta cadastrada como role 'vendedor' com seller_type
+ * 'telemarketing' — e o que a etiqueta "Telemarketing" da tela de usuarios mostra.
+ * Olhar so o `role` deixava Luiza, Maria Clara e Maria Elisa de fora.
+ */
 async function usuariosTelemarketing(): Promise<string[]> {
   try {
     const r: any = await db.execute(sql`SELECT id FROM users
-      WHERE role = 'telemarketing' AND coalesce(is_active, true) = true
+      WHERE (role = 'telemarketing' OR seller_type = 'telemarketing')
+        AND coalesce(is_active, true) = true
       ORDER BY lower(coalesce(first_name, '') || ' ' || coalesce(last_name, '')), lower(coalesce(email, '')), id`);
     return (r.rows || []).map((x: any) => String(x.id));
   } catch (e: any) { console.error('[IA-FILA] telemarketing:', e?.message || e); return []; }
@@ -948,9 +956,28 @@ export function registerIaFila(app: any) {
           email, phone, role FROM users WHERE lower(email) = ${email} AND coalesce(is_active, true) = true LIMIT 1`);
       const user = u.rows?.[0];
       if (!user) return res.status(404).json({ error: 'usuario nao encontrado ou inativo no INTEGRA', email });
+      const nomeUser = String(user.n || '').trim();
+      const foneUser = String(user.phone || '').trim();
       const jaTem = await agentDoUsuario(String(user.id));
-      if (jaTem) return res.json({ ok: true, ja_existia: true, atendente: jaTem, papel: user.role });
-      const nome = String(user.n || '').trim() || String(user.email || email);
+      if (jaTem) {
+        // SINCRONIZA o que o cadastro do usuario tiver de melhor. `agentDoUsuario` le
+        // coalesce(chat_agents.phone, users.phone): com a ficha preenchida, ela MANDA —
+        // entao corrigir o telefone no cadastro do usuario nao chegava ate o aviso.
+        // So sobrescreve com valor de verdade; nunca apaga o que ja esta la.
+        const mudou: string[] = [];
+        if (foneUser && foneUser !== String(jaTem.phone || '')) {
+          await db.execute(sql`UPDATE chat_agents SET phone = ${foneUser}, updated_at = now() WHERE user_id = ${String(user.id)}`);
+          mudou.push('telefone');
+        }
+        // Nome so troca quando o cadastro tem nome de gente (hoje muita ficha mostra o e-mail).
+        if (nomeUser && nomeUser !== String(jaTem.name || '')) {
+          await db.execute(sql`UPDATE chat_agents SET name = ${nomeUser}, updated_at = now() WHERE user_id = ${String(user.id)}`);
+          mudou.push('nome');
+        }
+        const depois = await agentDoUsuario(String(user.id));
+        return res.json({ ok: true, ja_existia: true, atualizado: mudou.length ? mudou : null, atendente: depois, papel: user.role });
+      }
+      const nome = nomeUser || String(user.email || email);
       await db.execute(sql`INSERT INTO chat_agents (user_id, name, email, phone, status, is_active)
         VALUES (${String(user.id)}, ${nome}, ${String(user.email || email)}, ${user.phone || null}, 'offline', true)
         ON CONFLICT (email) DO NOTHING`);
