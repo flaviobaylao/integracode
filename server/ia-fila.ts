@@ -496,6 +496,47 @@ async function contatoParaAtendente(conversationId: string, phone: string): Prom
   return null;
 }
 
+/**
+ * Manda o aviso no WhatsApp de quem vai atender.
+ *
+ * DEZ/2026 — duas coisas que faltavam aqui:
+ *
+ * 1. ROTA DE AVISO INTERNO. Ia direto pelo `sendUmblerTalkText`, que cai no canal de
+ *    saida padrao. Aviso interno nao e conversa com cliente: usa `enviarInterno`, que
+ *    tenta os canais comuns primeiro, pula canal fora do ar, e deixa o oficial por
+ *    ultimo — atendente nao tem janela de 24h aberta com o numero oficial.
+ *
+ * 2. O NONO DIGITO. Varios cadastros estao com DDD + 8 digitos (ex.: 62 9941-9122),
+ *    formato antigo de celular. O envio so acrescenta o 55 na frente, nao insere o 9,
+ *    e o aviso morria calado. Aqui, se a primeira tentativa falha e o numero tem cara
+ *    de celular antigo (10 digitos, o primeiro depois do DDD e 9), tenta de novo com o
+ *    nono digito. Nao adivinha nada no cadastro: so tenta a segunda forma e registra
+ *    qual funcionou, para dar para corrigir o cadastro depois com certeza.
+ */
+async function avisarPorWhatsapp(phone: string, texto: string, quem: string): Promise<boolean> {
+  const { enviarInterno } = await import('./envio-texto');
+  const digitos = String(phone || '').replace(/\D/g, '');
+  if (!digitos) return false;
+  try {
+    const r = await enviarInterno(digitos, texto);
+    if (r?.success) return true;
+    // Celular no formato antigo: 55 + DDD + 8 digitos (ou DDD + 8, sem o 55).
+    const sem55 = digitos.startsWith('55') ? digitos.slice(2) : digitos;
+    if (sem55.length === 10 && sem55[2] === '9') {
+      const comNove = '55' + sem55.slice(0, 2) + '9' + sem55.slice(2);
+      const r2 = await enviarInterno(comNove, texto);
+      if (r2?.success) {
+        console.warn(`[IA-FILA] aviso de ${quem} so passou com o nono digito: cadastro ${digitos} -> ${comNove}. Corrigir o telefone no cadastro.`);
+        return true;
+      }
+      console.error(`[IA-FILA] aviso de ${quem} falhou nas duas formas (${digitos} e ${comNove}): ${r2?.error || r?.error}`);
+      return false;
+    }
+    console.error(`[IA-FILA] aviso de ${quem} falhou (${digitos}): ${r?.error}`);
+    return false;
+  } catch (e: any) { console.error('[IA-FILA] aviso', e?.message || e); return false; }
+}
+
 async function avisarAtendente(phone: string | null, nome: string, clienteNome: string, exclusivo: boolean, contatoCliente?: string | null): Promise<void> {
   if (!phone) return;
   if ((await getSetting('ia_notifica_wa', 'on')) !== 'on') return;
@@ -506,10 +547,7 @@ async function avisarAtendente(phone: string | null, nome: string, clienteNome: 
   const msg = exclusivo
     ? `🔔 ${nome}, o cliente *${clienteNome}* pediu para falar com uma pessoa e a conversa é SUA (carteira). Ela está aguardando atendimento no ChatCenter.${comoFalar}`
     : `🔔 ${nome}, o cliente *${clienteNome}* pediu para falar com uma pessoa. A conversa está aguardando atendimento no ChatCenter.${comoFalar}`;
-  try {
-    const { sendUmblerTalkText } = await import('./chat-routes');
-    await sendUmblerTalkText(phone, msg);
-  } catch (e: any) { console.error('[IA-FILA] aviso', e?.message || e); }
+  await avisarPorWhatsapp(phone, msg, nome);
 }
 
 /** Aviso da ESCALACAO: a primeira linha nao respondeu no prazo. */
@@ -518,10 +556,7 @@ async function avisarEscalacao(phone: string | null, nome: string, clienteNome: 
   if ((await getSetting('ia_notifica_wa', 'on')) !== 'on') return;
   const comoFalar = contatoCliente ? `\n📱 Chame no WhatsApp: ${contatoCliente}` : '';
   const msg = `⏫ ${nome}, o cliente *${clienteNome}* pediu para falar com uma pessoa e ninguem da primeira linha respondeu em ${minutos} min. A conversa está no ChatCenter.${comoFalar}`;
-  try {
-    const { sendUmblerTalkText } = await import('./chat-routes');
-    await sendUmblerTalkText(phone, msg);
-  } catch (e: any) { console.error('[IA-FILA] aviso escalacao', e?.message || e); }
+  await avisarPorWhatsapp(phone, msg, nome + ' (escalacao)');
 }
 
 async function nomeDoCliente(conversationId: string): Promise<string> {

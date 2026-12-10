@@ -6302,31 +6302,69 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Sincronizar usuários ativos como agentes de chat
+  // Sincroniza a lista de ATENDENTES do ChatCenter a partir dos usuários do sistema.
+  //
+  // DEZ/2026 — duas correções, as duas pedidas pelo estrago que a versão anterior fazia:
+  //
+  // 1. NÃO APAGA MAIS. Antes a primeira linha era `delete(chatAgents)`, "para garantir
+  //    carga limpa". O problema é que `chat_conversations.assigned_agent_id` aponta para
+  //    essas fichas: apagar todas deixava TODA conversa em andamento apontando para um id
+  //    que não existe mais. Agora é aditivo — cria quem falta, atualiza quem mudou, e
+  //    desativa (is_active = false) quem saiu, em vez de sumir com a ficha.
+  //
+  // 2. QUEM É DO TIME. Olhar só `role` deixava de fora quem está como vendedor com
+  //    `seller_type = 'telemarketing'` — que é o caso de boa parte do telemarketing e o
+  //    que a etiqueta "Telemarketing" da tela de usuários mostra. Mesma regra do
+  //    lead-capture e do rodízio da fila: papel OU tipo de vendedor.
   async syncUsersAsAgents(): Promise<void> {
     try {
-      // 🗑️ Limpar agentes existentes para garantir carga limpa
-      await db.delete(chatAgents);
-      console.log(`🧹 [SYNC-AGENTS] Agentes existentes removidos para nova carga`);
-
       const allUsers = await this.getUsers();
-      let synced = 0;
-      
       const relevantRoles = ['admin', 'coordinator', 'telemarketing', 'administrative'];
-      const activeUsers = allUsers.filter(u => u.isActive && relevantRoles.includes(u.role));
+      const doTime = (u: any) => relevantRoles.includes(String(u.role))
+        || String((u as any).sellerType ?? (u as any).seller_type ?? '') === 'telemarketing';
+      const ativos = allUsers.filter(u => u.isActive && doTime(u));
 
-      for (const user of activeUsers) {
-        await db.insert(chatAgents).values({
-          userId: user.id,
-          name: user.name || user.email,
-          email: user.email,
-          phone: user.phone,
-          status: 'offline',
-          isActive: true
-        }).onConflictDoNothing();
-        synced++;
+      const existentes = await db.select().from(chatAgents);
+      const porUser = new Map(existentes.filter(a => a.userId).map(a => [String(a.userId), a]));
+
+      let criados = 0, atualizados = 0, desativados = 0;
+      for (const user of ativos) {
+        // chat_agents.email e NOT NULL UNIQUE: usuario sem e-mail nao vira ficha, em vez
+        // de estourar e derrubar a sincronizacao inteira no meio.
+        const email = String(user.email || '').trim();
+        if (!email) { console.warn(`[SYNC-AGENTS] ${user.id} sem e-mail — fora da lista de atendentes`); continue; }
+        const nome = [(user as any).firstName, (user as any).lastName].filter(Boolean).join(' ').trim() || email;
+        const atual = porUser.get(String(user.id));
+        if (!atual) {
+          await db.insert(chatAgents).values({
+            userId: user.id, name: nome, email, phone: user.phone,
+            status: 'offline', isActive: true,
+          }).onConflictDoNothing();
+          criados++;
+          continue;
+        }
+        // Atualiza só o que tem valor de verdade no cadastro; nunca apaga o que já está lá.
+        const mudanca: any = {};
+        if (nome && nome !== atual.name) mudanca.name = nome;
+        if (user.phone && user.phone !== atual.phone) mudanca.phone = user.phone;
+        if (atual.isActive === false) mudanca.isActive = true;
+        if (Object.keys(mudanca).length) {
+          await db.update(chatAgents).set(mudanca).where(eq(chatAgents.id, atual.id));
+          atualizados++;
+        }
       }
-      
-      console.log(`✅ [SYNC-AGENTS] Sincronizados ${synced} usuários ativos como agentes`);
+
+      // Saiu do time (inativo no sistema, ou mudou de papel): a ficha é DESATIVADA, não
+      // removida — assim as conversas que ela atendeu continuam com dono válido.
+      const idsAtivos = new Set(ativos.map(u => String(u.id)));
+      for (const a of existentes) {
+        if (!a.userId || !a.isActive) continue;
+        if (idsAtivos.has(String(a.userId))) continue;
+        await db.update(chatAgents).set({ isActive: false }).where(eq(chatAgents.id, a.id));
+        desativados++;
+      }
+
+      console.log(`✅ [SYNC-AGENTS] ${criados} criado(s), ${atualizados} atualizado(s), ${desativados} desativado(s) — nenhuma ficha apagada`);
     } catch (error) {
       console.error(`❌ [SYNC-AGENTS] Erro ao sincronizar agentes:`, error);
     }
