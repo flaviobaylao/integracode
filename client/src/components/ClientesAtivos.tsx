@@ -1,8 +1,9 @@
 // client/src/components/ClientesAtivos.tsx
-// Aba "Variação de Vendas": clientes ativos com o consumo (NF-e de venda) dos 3 últimos
-// meses, do mês atual e do mesmo mês do ano anterior, e a diferença (R$ e %) do mês atual
-// contra o mês anterior e contra o mesmo mês do ano anterior (Flavio 10/12/2026), mais
-// periodicidade e minigráfico Jan/26 -> hoje.
+// Aba "Variação de Vendas" (Flavio 10/12/2026): clientes ativos com o consumo (NF-e de venda)
+// dos 3 meses anteriores, a média ponderada deles (pesos 1-2-3, o mês mais recente pesa mais),
+// o PERÍODO comparado e o mesmo período do ano anterior, com a diferença (R$ e %) do período
+// contra a média ponderada e contra o ano anterior. Período = filtro de datas; sem filtro,
+// o mês vigente (1º até hoje). Mais periodicidade e minigráfico Jan/26 -> hoje.
 // Filtros: Vendedor, Periodicidade, Município (multi-seleção) e data (de/para).
 // Redes agrupadas (recolher/expandir), cabeçalho fixo, ordenação A-Z por coluna,
 // seleção múltipla de linhas. Consome GET /api/dashboard2/clientes-ativos.
@@ -19,20 +20,28 @@ type Row = {
   meses?: number[];
 };
 // Linha com os campos derivados (para ordenar por coluna).
-type RowX = Row & { m0: number; m1: number; m2: number; m3: number; ano: number;
-  dMesRs: number; dMesPct: number | null; dAnoRs: number; dAnoPct: number | null };
-type Resp = { asOf: string; months: string[]; colMeses?: string[]; rows: Row[] };
+type RowX = Row & { m0: number; m1: number; m2: number; m3: number; ano: number; media: number;
+  dMedRs: number; dMedPct: number | null; dAnoRs: number; dAnoPct: number | null };
+type Periodo = { inicio: string; fim: string; anoInicio: string; anoFim: string; filtrado: boolean };
+type Resp = { asOf: string; months: string[]; colMeses?: string[]; periodo?: Periodo; rows: Row[] };
 
 const MES = ["", "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 const rotMes = (ym: string) => (ym ? MES[Number(ym.slice(5, 7))] + "/" + ym.slice(2, 4) : "");
 const pctDe = (atual: number, base: number) => (base > 0 ? Math.round(((atual - base) / base) * 1000) / 10 : null);
+// Média ponderada dos 3 meses anteriores: pesos 1, 2 e 3 (o mês mais recente pesa mais).
+const mediaPond = (m0: number, m1: number, m2: number) => Math.round(((m0 * 1 + m1 * 2 + m2 * 3) / 6) * 100) / 100;
+function comparar(m0: number, m1: number, m2: number, m3: number, ano: number) {
+  const media = mediaPond(m0, m1, m2);
+  return { media, dMedRs: Math.round((m3 - media) * 100) / 100, dMedPct: pctDe(m3, media),
+    dAnoRs: Math.round((m3 - ano) * 100) / 100, dAnoPct: pctDe(m3, ano) };
+}
 function derivar(r: Row): RowX {
   const m = r.meses || [0, 0, 0, 0, 0];
   const [m0, m1, m2, m3, ano] = m.map((v) => Number(v) || 0);
-  return { ...r, m0, m1, m2, m3, ano,
-    dMesRs: Math.round((m3 - m2) * 100) / 100, dMesPct: pctDe(m3, m2),
-    dAnoRs: Math.round((m3 - ano) * 100) / 100, dAnoPct: pctDe(m3, ano) };
+  return { ...r, m0, m1, m2, m3, ano, ...comparar(m0, m1, m2, m3, ano) };
 }
+const ddmm = (iso: string) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "");
+const ddmmaa = (iso: string) => (iso ? ddmm(iso) + "/" + iso.slice(2, 4) : "");
 const corDe = (v: number | null) => (v == null || v === 0 ? "text-gray-400" : v > 0 ? "text-emerald-600" : "text-red-600");
 const fmtRs = (v: number) => (v ? (v > 0 ? "+" : "") + brl(v) : "-");
 const fmtPct = (v: number | null) => (v == null ? "-" : (v > 0 ? "+" : "") + v.toLocaleString("pt-BR") + "%");
@@ -67,7 +76,10 @@ export default function ClientesAtivos() {
   const { data, isLoading } = useQuery<Resp>({ queryKey: ["/api/dashboard2/clientes-ativos" + qs] });
   const rows: RowX[] = useMemo(() => ((data && data.rows) || []).map(derivar), [data]);
   const colMeses: string[] = (data && data.colMeses) || [];
-  const [lM0, lM1, lM2, lM3, lAno] = [0, 1, 2, 3, 4].map((i) => rotMes(colMeses[i] || ""));
+  const per = data && data.periodo;
+  const [lM0, lM1, lM2] = [0, 1, 2].map((i) => rotMes(colMeses[i] || ""));
+  const lM3 = !per ? "" : per.filtrado ? ddmm(per.inicio) + " a " + ddmm(per.fim) : rotMes(per.inicio.slice(0, 7)) + " (atual)";
+  const lAno = !per ? "" : per.filtrado ? ddmmaa(per.anoInicio) + " a " + ddmmaa(per.anoFim) : rotMes(per.anoInicio.slice(0, 7));
 
   const [fVend, setFVend] = useState<string[]>([]);
   const [fPer, setFPer] = useState<string[]>([]);
@@ -124,7 +136,7 @@ export default function ClientesAtivos() {
     setOpenRedes(n);
   }
 
-  const colCount = 13;
+  const colCount = 14;
 
   // Somatorio do grupo (rede ou "sem rede"). Meses e Jan->hoje sao somas simples; as
   // variacoes % NAO se somam -- sao recalculadas a partir dos totais e ficam "-" sem base.
@@ -135,9 +147,7 @@ export default function ClientesAtivos() {
       for (const v of r.serie || []) periodo += Number(v) || 0;
     }
     const [m0, m1, m2, m3, ano] = m.map((v) => Math.round(v * 100) / 100);
-    return { m0, m1, m2, m3, ano, periodo: Math.round(periodo * 100) / 100,
-      dMesRs: Math.round((m3 - m2) * 100) / 100, dMesPct: pctDe(m3, m2),
-      dAnoRs: Math.round((m3 - ano) * 100) / 100, dAnoPct: pctDe(m3, ano) };
+    return { m0, m1, m2, m3, ano, periodo: Math.round(periodo * 100) / 100, ...comparar(m0, m1, m2, m3, ano) };
   }
   const val = (v: number) => (v > 0 ? brl(v) : "-");
 
@@ -157,9 +167,10 @@ export default function ClientesAtivos() {
         <td className={c + texto}>{val(t.m0)}</td>
         <td className={c + texto}>{val(t.m1)}</td>
         <td className={c + texto}>{val(t.m2)}</td>
+        <td className={c + texto + " italic"}>{val(t.media)}</td>
         <td className={c + texto + " bg-white/50"} data-testid={"grupo-atual-" + chave}>{val(t.m3)}</td>
-        <td className={c + corDe(t.dMesRs)}>{fmtRs(t.dMesRs)}</td>
-        <td className={c + corDe(t.dMesPct)}>{fmtPct(t.dMesPct)}</td>
+        <td className={c + corDe(t.dMedRs)}>{fmtRs(t.dMedRs)}</td>
+        <td className={c + corDe(t.dMedPct)}>{fmtPct(t.dMedPct)}</td>
         <td className={c + texto}>{val(t.ano)}</td>
         <td className={c + corDe(t.dAnoRs)}>{fmtRs(t.dAnoRs)}</td>
         <td className={c + corDe(t.dAnoPct)}>{fmtPct(t.dAnoPct)}</td>
@@ -183,9 +194,10 @@ export default function ClientesAtivos() {
         <td className={c}>{val(r.m0)}</td>
         <td className={c}>{val(r.m1)}</td>
         <td className={c}>{val(r.m2)}</td>
+        <td className={c + "italic text-gray-600 bg-gray-50"}>{val(r.media)}</td>
         <td className={c + "font-semibold bg-sky-50/60"}>{val(r.m3)}</td>
-        <td className={c + corDe(r.dMesRs)}>{fmtRs(r.dMesRs)}</td>
-        <td className={c + corDe(r.dMesPct)}>{fmtPct(r.dMesPct)}</td>
+        <td className={c + corDe(r.dMedRs)}>{fmtRs(r.dMedRs)}</td>
+        <td className={c + corDe(r.dMedPct)}>{fmtPct(r.dMedPct)}</td>
         <td className={c + "text-gray-600"}>{val(r.ano)}</td>
         <td className={c + corDe(r.dAnoRs)}>{fmtRs(r.dAnoRs)}</td>
         <td className={c + corDe(r.dAnoPct)}>{fmtPct(r.dAnoPct)}</td>
@@ -201,7 +213,7 @@ export default function ClientesAtivos() {
       <CardHeader>
         <CardTitle className="text-base font-semibold">Variação de Vendas</CardTitle>
         <div className="text-xs text-gray-500 mt-1">
-          Consumo (NF-e de venda) dos 3 últimos meses, do mês atual (até hoje) e do mesmo mês do ano anterior; diferença do mês atual contra o mês anterior e contra o mesmo mês do ano anterior; minigráfico Jan/26 → hoje.
+          Consumo (NF-e de venda) do período contra a média ponderada dos 3 meses anteriores (pesos 1-2-3, o mais recente pesa mais) e contra o mesmo período do ano anterior. Período = filtro de datas; sem filtro, o mês vigente até hoje. Minigráfico Jan/26 → hoje.
         </div>
         <div className="flex flex-wrap items-center gap-3 mt-3">
           <MultiSelect label="Vendedor" options={optVend} selected={fVend} onChange={setFVend} />
@@ -215,7 +227,7 @@ export default function ClientesAtivos() {
             <input type="text" value={qRede} onChange={(e) => setQRede(e.target.value)} placeholder="Buscar rede..." className="text-sm border border-gray-300 rounded-md px-2 py-1.5 w-36 pr-6" />
             {qRede && <button type="button" onClick={() => setQRede("")} className="absolute right-1 text-gray-400 hover:text-red-500 text-base leading-none" title="Limpar" aria-label="Limpar busca de rede">×</button>}
           </span>
-          <DateRangeFilter start={de} end={para} onChange={(s, e) => { setDe(s); setPara(e); }} label="Pedidos entre" />
+          <DateRangeFilter start={de} end={para} onChange={(s, e) => { setDe(s); setPara(e); }} label="Período" />
           <span className="text-xs text-gray-500">{filtered.length} clientes{selCount > 0 ? " - " + selCount + " selecionados" : ""}</span>
           <div className="ml-auto flex items-center gap-2">
             <button type="button" onClick={expandAll} className="text-xs text-gray-500 hover:text-indigo-600">Expandir tudo</button>
@@ -235,12 +247,13 @@ export default function ClientesAtivos() {
                 <SortableTh label={lM0 + " R$"} colKey="m0" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label={lM1 + " R$"} colKey="m1" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label={lM2 + " R$"} colKey="m2" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label={lM3 + " R$ (atual)"} colKey="m3" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center bg-sky-50" />
-                <SortableTh label={"Dif. R$ x " + lM2} colKey="dMesRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label={"Dif. % x " + lM2} colKey="dMesPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label="Média pond. 3m R$" colKey="media" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center bg-gray-100" />
+                <SortableTh label={lM3 + " R$"} colKey="m3" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center bg-sky-50" />
+                <SortableTh label="Dif. R$ x média" colKey="dMedRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label="Dif. % x média" colKey="dMedPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label={lAno + " R$"} colKey="ano" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label={"Dif. R$ x " + lAno} colKey="dAnoRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label={"Dif. % x " + lAno} colKey="dAnoPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label="Dif. R$ x ano ant." colKey="dAnoRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label="Dif. % x ano ant." colKey="dAnoPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <th className="px-2 py-2 text-center text-gray-500 font-medium whitespace-nowrap">Jan/26 → hoje</th>
               </tr>
             </thead>
