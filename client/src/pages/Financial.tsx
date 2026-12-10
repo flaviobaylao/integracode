@@ -1604,6 +1604,7 @@ function ReceivablesTab({ readOnly = false, canBoleto = false }: { readOnly?: bo
 function PayablesTab() {
   const [instanceId, setInstanceId] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [titleSearch, setTitleSearch] = useState('');
   const [statusMulti, setStatusMulti] = useState<string[]>([]);
   const [sourceFilter, setSourceFilter] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -1740,6 +1741,10 @@ function PayablesTab() {
       const q = searchTerm.toLowerCase();
       if (!(p.supplierName || '').toLowerCase().includes(q) && !(p.supplierDocument || '').includes(q)) return false;
     }
+    if (titleSearch) {
+      const tq = titleSearch.toLowerCase();
+      if (!String(p.titleNumber || p.title || '').toLowerCase().includes(tq)) return false;
+    }
     if (statusMulti.length > 0) {
       // Régua por DIA-CALENDÁRIO (BRT): título em aberto (a_vencer/vencida) só conta como
       // vencido se o vencimento já passou. Vence hoje/futuro => a_vencer (mesmo se o flag
@@ -1825,6 +1830,13 @@ function PayablesTab() {
           <div className="relative">
             <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input placeholder="Buscar..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="pl-8 w-[200px]" />
+          </div>
+        </div>
+        <div>
+          <Label className="text-xs">Título</Label>
+          <div className="relative">
+            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input placeholder="Buscar por título..." value={titleSearch} onChange={e => setTitleSearch(e.target.value)} className="pl-8 w-[200px]" data-testid="filter-title-payables" />
           </div>
         </div>
         <div>
