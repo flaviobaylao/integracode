@@ -170,6 +170,30 @@ async function marcarDespedidaNoFone(digits: string): Promise<void> {
   } catch {}
 }
 
+
+// ---------------------------------------------------------------------------
+// Lead de ANÚNCIO (dez/2026): quem chegou pelas páginas /pedir ou /revenda e parou de
+// responder recebe UM lembrete antes de a conversa ser encerrada. Depois do lembrete a
+// conversa ganha mais uma janela de inatividade; se seguir em silêncio, encerra normal.
+// Liga/desliga: ia_lembrete_anuncio_on ('on' padrão).
+// ---------------------------------------------------------------------------
+const LEMBRETE_PF = 'Oi! Ainda quer receber os sucos Honest? 🍊 Me diz os sabores (ou se prefere o Kit 8 Sabores) e o endereço de entrega que eu já monto o seu pedido.';
+const LEMBRETE_PJ = 'Oi! Ficou alguma dúvida sobre a revenda Honest? 🍊 Se quiser, já monto o seu primeiro pedido (mínimo de R$ 200, entrega semanal em Goiânia). É só me dizer os sabores e quantidades.';
+async function tipoLeadAnuncio(convId: string): Promise<'pf' | 'pj' | null> {
+  try {
+    const r: any = await db.execute(sql`
+      SELECT
+        bool_or(content ILIKE 'Olá! Tenho um comércio em Goiânia%') AS pj,
+        bool_or(content ILIKE 'Oi! Vi o anúncio%') AS pf,
+        bool_or(content LIKE '[IA · lembrete]%') AS lembrado
+      FROM chat_messages WHERE conversation_id = ${convId}
+        AND created_at > now() - interval '3 days'`);
+    const row = r.rows?.[0];
+    if (!row || row.lembrado) return null;
+    return row.pj ? 'pj' : (row.pf ? 'pf' : null);
+  } catch { return null; }
+}
+
 // Um "tick" da varredura. Respeita os gates. Retorna um resumo do que fez.
 export async function finalizarTick(force = false): Promise<{ ran: boolean; reason?: string; mode?: string; encerradas: number; enviadas: number; puladasTeste: number; puladasRepetida?: number; detalhes: any[] }> {
   const on = (await getSetting('ia_regra_finalizar_on', 'off')) === 'on';
@@ -216,6 +240,23 @@ export async function finalizarTick(force = false): Promise<{ ran: boolean; reas
       detalhes.push({ conv: row.id, phone: phoneDigits, via: '-', enviado: false, motivo: robo ? 'robo do outro lado' : 'despedida ja enviada' });
       console.log(`[IA-FINALIZAR] conv=${row.id} phone=${phoneDigits} encerrada SEM despedida (ja enviada)`);
       continue;
+    }
+
+    // Lead de anúncio sem lembrete ainda: lembra em vez de encerrar.
+    if ((await getSetting('ia_lembrete_anuncio_on', 'on')) === 'on') {
+      const tipo = await tipoLeadAnuncio(String(row.id));
+      if (tipo) {
+        const texto = tipo === 'pj' ? LEMBRETE_PJ : LEMBRETE_PF;
+        const lem = await sendDespedida(row.id, row.customer_phone, texto);
+        try {
+          await db.execute(sql`INSERT INTO chat_messages (conversation_id, sender_id, sender_type, content, message_type, is_read)
+            VALUES (${row.id}, 'system', 'system', ${'[IA · lembrete] ' + texto}, 'text', true)`);
+          await db.execute(sql`UPDATE chat_conversations SET last_message_time = now(), updated_at = now() WHERE id = ${row.id}`);
+        } catch {}
+        detalhes.push({ conv: row.id, phone: phoneDigits, via: lem.via, enviado: lem.ok, motivo: 'lembrete lead anuncio ' + tipo });
+        console.log(`[IA-FINALIZAR] conv=${row.id} lembrete de lead de anuncio (${tipo}) via=${lem.via} ok=${lem.ok}`);
+        continue;
+      }
     }
 
     const sent = await sendDespedida(row.id, row.customer_phone, despedida);

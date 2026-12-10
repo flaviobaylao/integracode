@@ -17,7 +17,8 @@ function hojeSP(): string {
 
 async function contar(chave: string) {
   try {
-    await db.execute(sql`INSERT INTO system_settings (key, value) VALUES (${chave}, '1')
+    // updated_by é NOT NULL em system_settings: sem ele o INSERT falhava e nada era contado.
+    await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${chave}, '1', 'pagina-pedir')
       ON CONFLICT (key) DO UPDATE SET value = (COALESCE(NULLIF(system_settings.value,''),'0')::int + 1)::text`);
   } catch (e: any) {
     console.error("[PEDIR] contador falhou:", e?.message || e);
@@ -64,6 +65,7 @@ li:before{content:'✓';position:absolute;left:4px;top:7px;color:#fff;background
 <div class="fix"><a class="btn" href="/pedir/ir">Pedir pelo WhatsApp<small>(62) 9498-1841 · resposta na hora</small></a></div>
 <p class="leg">Honest Sucos e Bebidas Naturais · Av. T-63, 4466 - Anhanguera, Goiânia - GO<br>
 Uma marca da PURO INDÚSTRIA E COMÉRCIO DE PRODUTOS NATURAIS LTDA — CNPJ 28.295.493/0001-53</p>
+<script>setTimeout(function(){try{location.href='/pedir/ir?a=1'}catch(e){}},900)</script>
 </div></body></html>`;
 
 
@@ -113,6 +115,7 @@ li:before{content:'✓';position:absolute;left:4px;top:7px;color:#fff;background
 <div class="fix"><a class="btn" href="/revenda/ir">Quero revender Honest<small>WhatsApp (62) 99498-1841 · tabela de revenda na hora</small></a></div>
 <p class="leg">Honest Sucos e Bebidas Naturais · Av. T-63, 4466 - Anhanguera, Goiânia - GO<br>
 Uma marca da PURO INDÚSTRIA E COMÉRCIO DE PRODUTOS NATURAIS LTDA — CNPJ 28.295.493/0001-53</p>
+<script>setTimeout(function(){try{location.href='/revenda/ir?a=1'}catch(e){}},900)</script>
 </div></body></html>`;
 
 export function registerPaginaPedir(app: Express) {
@@ -121,8 +124,8 @@ export function registerPaginaPedir(app: Express) {
     res.setHeader("Cache-Control", "no-store");
     res.type("html").send(HTML);
   });
-  app.get("/pedir/ir", (_req, res) => {
-    void contar("pedir_cliques_" + hojeSP());
+  app.get("/pedir/ir", (req, res) => {
+    void contar((req.query.a ? "pedir_auto_" : "pedir_cliques_") + hojeSP());
     res.redirect(302, `https://wa.me/${NUMERO}?text=${encodeURIComponent(TEXTO)}`);
   });
   app.get(["/revenda", "/revenda/"], (_req, res) => {
@@ -130,8 +133,8 @@ export function registerPaginaPedir(app: Express) {
     res.setHeader("Cache-Control", "no-store");
     res.type("html").send(HTML_REVENDA);
   });
-  app.get("/revenda/ir", (_req, res) => {
-    void contar("revenda_cliques_" + hojeSP());
+  app.get("/revenda/ir", (req, res) => {
+    void contar((req.query.a ? "revenda_auto_" : "revenda_cliques_") + hojeSP());
     res.redirect(302, `https://wa.me/${NUMERO}?text=${encodeURIComponent(TEXTO_REVENDA)}`);
   });
 }
