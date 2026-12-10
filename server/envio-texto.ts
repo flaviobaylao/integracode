@@ -110,12 +110,23 @@ export async function enviarTexto(conversationId: string, toPhone: string, texto
   // sai — e isso e intencional, e a regra da Meta. A saida passa a ser o botao "Retomar
   // contato" (etapa 2), com template aprovado.
   // Rollback: `envio_so_oficial = off` no painel de Regras (MARCO ZERO HONEST).
+  //
+  // DEZ/2026 — a trava vale SO para conversa do canal oficial.
+  // A janela de 24h e do 1841 e so abre com entrada NO 1841 (chat-routes grava
+  // window_open_until quando o webhook traz o canal ajqNf-Vjp4yjcaJf). Numa conversa que
+  // entrou pelo 2630 a janela nunca abre — e o atendente levava "Fora da janela de 24h"
+  // com o cliente tendo escrito dois minutos antes. Pior: o "Retomar contato" mandaria
+  // template pelo 1841, um numero que esse cliente nunca usou.
+  // A trava da TELA (chat_bloqueia_fora_janela, em chat-routes) ja olhava o canal; esta
+  // aqui nao olhava. Agora as duas falam a mesma lingua: 1841 segue a regra da Meta, quem
+  // entrou pelo 2630/7169 continua sendo respondido pelo proprio numero.
   // ------------------------------------------------------------------------
   const soOficial = (await getSetting('envio_so_oficial', 'off')) === 'on';
+  const travaOficial = soOficial && oficial;
 
   const fila: string[] = [];
   const põe = (f: string) => { const d = so(f); if (d && !fila.includes(d)) fila.push(d); };
-  if (soOficial) {
+  if (travaOficial) {
     põe(FONE_1841);
   } else {
     // Ordem: o numero em que o cliente escreveu primeiro (e o que ele reconhece), depois o
@@ -127,9 +138,9 @@ export async function enviarTexto(conversationId: string, toPhone: string, texto
     if (oficial && janelaAberta) { /* ja esta na frente */ } else põe(FONE_1841);
   }
 
-  // Com o modo so-oficial ligado e a janela fechada, nem vale tentar: a Meta recusa e o
-  // atendente perde tempo. Melhor devolver na hora o que ele precisa fazer.
-  if (soOficial && !janelaAberta) {
+  // Conversa do 1841 com a janela fechada: nem vale tentar, a Meta recusa e o atendente
+  // perde tempo. Melhor devolver na hora o que ele precisa fazer.
+  if (travaOficial && !janelaAberta) {
     return {
       success: false, via: FONE_1841, rota: 'so 1841, janela de 24h fechada', tentativas: [],
       error: 'Fora da janela de 24h: o WhatsApp não entrega mensagem livre agora. '
