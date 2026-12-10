@@ -335,15 +335,31 @@ export async function computeDailyThermometer(only?: string, perFilter?: string[
 // Rede via cliente_rede_membros + cliente_redes (Gestao de Carteiras). Filtro de
 // data (de/para) restringe pedidos considerados E a lista de clientes.
 // ============================================================================
-export async function computeClientesAtivos(de?: string, para?: string, only?: string): Promise<{ asOf: string; months: string[]; colMeses: string[]; rows: any[] }> {
+export async function computeClientesAtivos(de?: string, para?: string, only?: string): Promise<{ asOf: string; months: string[]; colMeses: string[]; periodo: any; rows: any[] }> {
   const today = todayBrt();
   const jan = "2026-01-01";
-  // Colunas de consumo mensal (Flavio 10/12/2026): os 3 meses anteriores, o mes atual (ate hoje)
-  // e o mesmo mes do ano anterior — nessa ordem. A busca de NF-e comeca no mais antigo deles.
-  const [Yt, Mt] = today.split("-").map(Number);
+  // PERIODO DE COMPARACAO (Flavio 10/12/2026). Sem filtro: o mes vigente (1o ate hoje).
+  // Com o filtro de datas (de/para): exatamente o periodo filtrado. Colunas: os 3 meses
+  // anteriores ao mes de inicio do periodo, o periodo, e o mesmo periodo do ano anterior
+  // (sem filtro: o mesmo mes inteiro do ano anterior). A media ponderada dos 3 meses e as
+  // diferencas sao calculadas na tela.
   const ymOf = (y: number, m: number) => { while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + "-" + String(m).padStart(2, "0"); };
-  const colMeses = [ymOf(Yt, Mt - 3), ymOf(Yt, Mt - 2), ymOf(Yt, Mt - 1), ymOf(Yt, Mt), ymOf(Yt - 1, Mt)];
-  const inicioNfe = (colMeses[4] + "-01") < jan ? colMeses[4] + "-01" : jan;
+  const fimDoMes = (ym: string) => { const [y, m] = ym.split("-").map(Number); return ym + "-" + String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0"); };
+  const isoOk = (x?: string) => !!x && /^\d{4}-\d{2}-\d{2}$/.test(x);
+  const filtrado = isoOk(de) || isoOk(para);
+  let pIni = today.slice(0, 8) + "01", pFim = today;
+  if (filtrado) {
+    pFim = isoOk(para) ? String(para) : today;
+    pIni = isoOk(de) ? String(de) : pFim.slice(0, 8) + "01";
+    if (pIni > pFim) { const t = pIni; pIni = pFim; pFim = t; }
+  }
+  const [Yp, Mp] = pIni.split("-").map(Number);
+  const colMeses = [ymOf(Yp, Mp - 3), ymOf(Yp, Mp - 2), ymOf(Yp, Mp - 1)];
+  const umAnoAntes = (iso: string) => { const r = (Number(iso.slice(0, 4)) - 1) + iso.slice(4); return r.endsWith("-02-29") ? r.slice(0, 8) + "28" : r; };
+  const aIni = filtrado ? umAnoAntes(pIni) : ymOf(Yp - 1, Mp) + "-01";
+  const aFim = filtrado ? umAnoAntes(pFim) : fimDoMes(ymOf(Yp - 1, Mp));
+  const periodo = { inicio: pIni, fim: pFim, anoInicio: aIni, anoFim: aFim, filtrado };
+  const inicioNfe = [jan, colMeses[0] + "-01", aIni].sort()[0];
   const months: string[] = [];
   {
     const [Y, M] = today.split("-").map(Number);
@@ -373,7 +389,7 @@ export async function computeClientesAtivos(de?: string, para?: string, only?: s
   for (const r of nfe) { const d = String(r.doc); (byDoc[d] = byDoc[d] || []).push({ d: String(r.d).slice(0, 10), v: Number(r.v) || 0 }); }
   for (const k of Object.keys(byDoc)) byDoc[k].sort((a, b) => a.d.localeCompare(b.d));
   const monthIdx: Record<string, number> = {}; months.forEach((m, i) => (monthIdx[m] = i));
-  const useRange = !!(de || para);
+  const useRange = false; // o filtro de datas agora define o periodo de comparacao, nao esconde clientes
   const lo = de || "0000-01-01", hi = para || "9999-12-31";
   const rows: any[] = [];
   for (const c of custs) {
@@ -383,7 +399,10 @@ export async function computeClientesAtivos(de?: string, para?: string, only?: s
     const serie = months.map(() => 0);
     const porMes: Record<string, number> = {};
     for (const o of all) { const ym = o.d.slice(0, 7); porMes[ym] = (porMes[ym] || 0) + o.v; const idx = monthIdx[ym]; if (idx != null) serie[idx] += o.v; }
-    const meses = colMeses.map((m) => Math.round((porMes[m] || 0) * 100) / 100);
+    let atual = 0, anoAnt = 0;
+    for (const o of all) { if (o.d >= pIni && o.d <= pFim) atual += o.v; if (o.d >= aIni && o.d <= aFim) anoAnt += o.v; }
+    // [mes-3, mes-2, mes-1, periodo, mesmo periodo do ano anterior]
+    const meses = [...colMeses.map((m) => porMes[m] || 0), atual, anoAnt].map((x) => Math.round(x * 100) / 100);
     const inRange = useRange ? all.filter((o) => o.d >= lo && o.d <= hi) : all;
     if (useRange && inRange.length === 0) continue;
     const n = inRange.length;
@@ -398,7 +417,7 @@ export async function computeClientesAtivos(de?: string, para?: string, only?: s
       variacao, serie: serie.map((x) => Math.round(x * 100) / 100), meses,
     });
   }
-  return { asOf: today, months, colMeses, rows };
+  return { asOf: today, months, colMeses, periodo, rows };
 }
 
 // Resolve o NOME do vendedor logado (para escopo de carteira) — vazio p/ admin e demais papeis.
