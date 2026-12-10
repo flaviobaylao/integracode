@@ -2422,11 +2422,15 @@ export function registerChatRoutes(app: Express): void {
         isRead: isFromMe
       });
 
-      // 🎤 Transcricao de audio recebido (OpenAI Whisper) — fire-and-forget, atualiza a mensagem
+      // 🎤 Transcricao de audio recebido (OpenAI Whisper) — atualiza a mensagem.
+      // dez/2026: antes era fire-and-forget e a IA era acionada com "[Mídia: audio]" antes do
+      // texto chegar, respondendo "não consigo ouvir". Agora guardamos a promessa e o gatilho
+      // da IA (abaixo) espera a transcricao (ate 25s) e responde ao TEXTO do audio.
+      let audioTranscriptPromise: Promise<string | null> | null = null;
       if (finalMessageType === 'audio' && !isFromMe && savedMsg?.id) {
         const audioSrc = finalMediaUrl;
         const audioMime = mediaInfo.mediaType;
-        (async () => {
+        audioTranscriptPromise = (async () => {
           const transcript = await transcribeAudioSource(audioSrc as string, audioMime);
           if (transcript) {
             await storage.updateChatMessage(savedMsg.id, {
@@ -2435,7 +2439,8 @@ export function registerChatRoutes(app: Express): void {
             } as any);
             console.log(`🎤 [TRANSCRIBE] Audio transcrito (${savedMsg.id}): ${transcript.slice(0, 60)}`);
           }
-        })().catch((e: any) => console.error('[TRANSCRIBE] fire-and-forget erro:', e && e.message ? e.message : String(e)));
+          return transcript || null;
+        })().catch((e: any) => { console.error('[TRANSCRIBE] erro:', e && e.message ? e.message : String(e)); return null; });
       }
 
       // 4. Atualizar Conversa - Forçar lastMessageTime para ordenação
@@ -2480,7 +2485,18 @@ export function registerChatRoutes(app: Express): void {
             }
             // IA reativa oficial = Agentes de IA (Claude), mesmo motor do Instagram (ChatGPT antigo desativado).
             // shouldRespondNow aplica a regra de takeover (espera humano X min); o sweep assume depois.
-            import('./ia-takeover').then(({ reactiveInbound }) => reactiveInbound(conversation.id, normalizedPhone, finalContent)).catch(() => {});
+            // Audio: espera a transcricao (ate 25s) para a IA responder ao que o cliente FALOU.
+            // Sem transcricao (sem chave, falha ou demora), segue com o marcador de midia como antes.
+            const _transcricaoPromise = audioTranscriptPromise;
+            (async () => {
+              let textoIA = finalContent;
+              if (_transcricaoPromise) {
+                const t = await Promise.race([_transcricaoPromise, new Promise<null>(r => setTimeout(() => r(null), 25000))]);
+                if (t && t.trim()) textoIA = '🎤 (áudio transcrito) ' + t.trim();
+              }
+              const { reactiveInbound } = await import('./ia-takeover');
+              await reactiveInbound(conversation.id, normalizedPhone, textoIA);
+            })().catch(() => {});
           }
         } catch (aiErr: any) {
           console.error(`⚠️ [WEBHOOK-AI] Erro no gatilho de IA:`, aiErr.message);
