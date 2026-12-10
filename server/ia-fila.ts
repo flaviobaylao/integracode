@@ -929,6 +929,38 @@ export function registerIaFila(app: any) {
     } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });
 
+  // Cria o cadastro de ATENDENTE (chat_agents) de alguem que ja e usuario do sistema.
+  //
+  // Por que existe (dez/2026): estar listado como atendente no Umbler NAO poe a pessoa no
+  // rodizio — o rodizio corre sobre o cadastro do INTEGRA, e so quem tem chat_agent pode
+  // receber uma conversa. Maria Clara e Maria Elisa eram usuarias ativas sem chat_agent, e
+  // por isso ficavam de fora.
+  //
+  // A tela de "Sincronizar atendentes" resolveria, mas ela APAGA a tabela inteira antes de
+  // recarregar: todo assigned_agent_id das conversas em andamento vira id orfao. Esta aqui
+  // e aditiva — cria o que falta, nao toca em ninguem que ja existe.
+  app.get('/api/admin/ia-atendimento/fila/criar-atendente', async (req: any, res: any) => {
+    if (!guard(req)) return res.status(403).json({ error: 'forbidden' });
+    const email = String(req.query.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) return res.status(400).json({ error: 'informe ?email=' });
+    try {
+      const u: any = await db.execute(sql`SELECT id, coalesce(first_name, '') || ' ' || coalesce(last_name, '') AS n,
+          email, phone, role FROM users WHERE lower(email) = ${email} AND coalesce(is_active, true) = true LIMIT 1`);
+      const user = u.rows?.[0];
+      if (!user) return res.status(404).json({ error: 'usuario nao encontrado ou inativo no INTEGRA', email });
+      const jaTem = await agentDoUsuario(String(user.id));
+      if (jaTem) return res.json({ ok: true, ja_existia: true, atendente: jaTem, papel: user.role });
+      const nome = String(user.n || '').trim() || String(user.email || email);
+      await db.execute(sql`INSERT INTO chat_agents (user_id, name, email, phone, status, is_active)
+        VALUES (${String(user.id)}, ${nome}, ${String(user.email || email)}, ${user.phone || null}, 'offline', true)
+        ON CONFLICT (email) DO NOTHING`);
+      const agora = await agentDoUsuario(String(user.id));
+      console.log(`[IA-FILA] atendente criado: ${nome} <${email}> papel=${user.role}`);
+      res.json({ ok: !!agora, criado: !!agora, atendente: agora, papel: user.role,
+        aviso: user.phone ? null : 'usuario sem telefone: ele entra no rodizio mas NAO recebe o aviso por WhatsApp' });
+    } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
+  });
+
   // Executa 1 varredura de lembrete de finalizacao agora.
   app.get('/api/admin/ia-atendimento/fila/lembrete', async (req: any, res: any) => {
     if (!guard(req)) return res.status(403).json({ error: 'forbidden' });
