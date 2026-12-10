@@ -50,6 +50,11 @@ function brl(n: number): string {
   return (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+const INFO_SPARK = "MINIGRÁFICO — faturamento mensal (NF-e de venda) do cliente de Jan/26 até o mês atual. Cada ponto é um mês; a altura é relativa ao maior mês do próprio cliente. Não muda com o filtro de período.\n\nCOR — compara o último ponto (mês atual) com o mês anterior:\n• Verde: mês atual igual ou maior que o mês anterior.\n• Vermelho: mês atual menor que o mês anterior.\n\nAtenção: o mês atual conta só até hoje (ainda em andamento), então no começo do mês a maioria tende a aparecer em vermelho.";
+const Info = ({ t }: { t: string }) => (
+  <span title={t} className="ml-1 inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-gray-200 text-gray-500 text-[9px] font-bold cursor-help align-[1px]">i</span>
+);
+
 function Spark({ serie }: { serie: number[] }) {
   const w = 120, h = 28, pad = 3;
   const n = serie.length;
@@ -254,7 +259,7 @@ export default function ClientesAtivos() {
                 <SortableTh label={lAno + " R$"} colKey="ano" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label="Dif. R$ x ano ant." colKey="dAnoRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label="Dif. % x ano ant." colKey="dAnoPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <th className="px-2 py-2 text-center text-gray-500 font-medium whitespace-nowrap">Jan/26 → hoje</th>
+                <th className="px-2 py-2 text-center text-gray-500 font-medium whitespace-nowrap">Jan/26 → hoje<Info t={INFO_SPARK} /></th>
               </tr>
             </thead>
             <tbody>
