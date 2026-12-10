@@ -1,6 +1,8 @@
 // client/src/components/ClientesAtivos.tsx
-// Aba "Clientes Ativos": lista de clientes ativos com penúltimo/último pedido (NF-e
-// de venda), periodicidade, variação % e minigráfico Jan/26 -> hoje.
+// Aba "Variação de Vendas": clientes ativos com o consumo (NF-e de venda) dos 3 últimos
+// meses, do mês atual e do mesmo mês do ano anterior, e a diferença (R$ e %) do mês atual
+// contra o mês anterior e contra o mesmo mês do ano anterior (Flavio 10/12/2026), mais
+// periodicidade e minigráfico Jan/26 -> hoje.
 // Filtros: Vendedor, Periodicidade, Município (multi-seleção) e data (de/para).
 // Redes agrupadas (recolher/expandir), cabeçalho fixo, ordenação A-Z por coluna,
 // seleção múltipla de linhas. Consome GET /api/dashboard2/clientes-ativos.
@@ -13,8 +15,27 @@ type Row = {
   id: string; nome: string; municipio: string; vendedor: string; periodicidade: string;
   redeId: string; redeNome: string; ultimo: number; ultimoData: string;
   penultimo: number; penultimoData: string; variacao: number | null; serie: number[];
+  // [mês-3, mês-2, mês-1, mês atual, mesmo mês do ano anterior]
+  meses?: number[];
 };
-type Resp = { asOf: string; months: string[]; rows: Row[] };
+// Linha com os campos derivados (para ordenar por coluna).
+type RowX = Row & { m0: number; m1: number; m2: number; m3: number; ano: number;
+  dMesRs: number; dMesPct: number | null; dAnoRs: number; dAnoPct: number | null };
+type Resp = { asOf: string; months: string[]; colMeses?: string[]; rows: Row[] };
+
+const MES = ["", "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+const rotMes = (ym: string) => (ym ? MES[Number(ym.slice(5, 7))] + "/" + ym.slice(2, 4) : "");
+const pctDe = (atual: number, base: number) => (base > 0 ? Math.round(((atual - base) / base) * 1000) / 10 : null);
+function derivar(r: Row): RowX {
+  const m = r.meses || [0, 0, 0, 0, 0];
+  const [m0, m1, m2, m3, ano] = m.map((v) => Number(v) || 0);
+  return { ...r, m0, m1, m2, m3, ano,
+    dMesRs: Math.round((m3 - m2) * 100) / 100, dMesPct: pctDe(m3, m2),
+    dAnoRs: Math.round((m3 - ano) * 100) / 100, dAnoPct: pctDe(m3, ano) };
+}
+const corDe = (v: number | null) => (v == null || v === 0 ? "text-gray-400" : v > 0 ? "text-emerald-600" : "text-red-600");
+const fmtRs = (v: number) => (v ? (v > 0 ? "+" : "") + brl(v) : "-");
+const fmtPct = (v: number | null) => (v == null ? "-" : (v > 0 ? "+" : "") + v.toLocaleString("pt-BR") + "%");
 
 function brl(n: number): string {
   return (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -44,7 +65,9 @@ export default function ClientesAtivos() {
   const [para, setPara] = useState("");
   const qs = de || para ? "?de=" + encodeURIComponent(de) + "&para=" + encodeURIComponent(para) : "";
   const { data, isLoading } = useQuery<Resp>({ queryKey: ["/api/dashboard2/clientes-ativos" + qs] });
-  const rows: Row[] = (data && data.rows) || [];
+  const rows: RowX[] = useMemo(() => ((data && data.rows) || []).map(derivar), [data]);
+  const colMeses: string[] = (data && data.colMeses) || [];
+  const [lM0, lM1, lM2, lM3, lAno] = [0, 1, 2, 3, 4].map((i) => rotMes(colMeses[i] || ""));
 
   const [fVend, setFVend] = useState<string[]>([]);
   const [fPer, setFPer] = useState<string[]>([]);
@@ -70,8 +93,8 @@ export default function ClientesAtivos() {
   const { sortKey, sortDir, toggleSort, sortRows } = useTableSort("nome", "asc");
 
   const grouped = useMemo(() => {
-    const redes: Record<string, { nome: string; rows: Row[] }> = {};
-    const avulsos: Row[] = [];
+    const redes: Record<string, { nome: string; rows: RowX[] }> = {};
+    const avulsos: RowX[] = [];
     for (const r of filtered) {
       if (r.redeId) (redes[r.redeId] = redes[r.redeId] || { nome: r.redeNome || "Rede", rows: [] }).rows.push(r);
       else avulsos.push(r);
@@ -101,49 +124,45 @@ export default function ClientesAtivos() {
     setOpenRedes(n);
   }
 
-  const colCount = 7;
+  const colCount = 13;
 
-  // Somatorio do grupo (rede ou "sem rede"). Penultimo/Ultimo/Jan->hoje sao somas
-  // simples; a Variacao % NAO se soma -- e recalculada a partir dos dois totais,
-  // e fica "-" quando a base (penultimo) e zero.
-  function totaisDoGrupo(lista: Row[]) {
-    let penultimo = 0, ultimo = 0, periodo = 0;
+  // Somatorio do grupo (rede ou "sem rede"). Meses e Jan->hoje sao somas simples; as
+  // variacoes % NAO se somam -- sao recalculadas a partir dos totais e ficam "-" sem base.
+  function totaisDoGrupo(lista: RowX[]) {
+    const m = [0, 0, 0, 0, 0]; let periodo = 0;
     for (const r of lista) {
-      penultimo += Number(r.penultimo) || 0;
-      ultimo += Number(r.ultimo) || 0;
+      m[0] += r.m0; m[1] += r.m1; m[2] += r.m2; m[3] += r.m3; m[4] += r.ano;
       for (const v of r.serie || []) periodo += Number(v) || 0;
     }
-    penultimo = Math.round(penultimo * 100) / 100;
-    ultimo = Math.round(ultimo * 100) / 100;
-    periodo = Math.round(periodo * 100) / 100;
-    const variacao = penultimo > 0 ? Math.round(((ultimo - penultimo) / penultimo) * 1000) / 10 : null;
-    return { penultimo, ultimo, periodo, variacao };
+    const [m0, m1, m2, m3, ano] = m.map((v) => Math.round(v * 100) / 100);
+    return { m0, m1, m2, m3, ano, periodo: Math.round(periodo * 100) / 100,
+      dMesRs: Math.round((m3 - m2) * 100) / 100, dMesPct: pctDe(m3, m2),
+      dAnoRs: Math.round((m3 - ano) * 100) / 100, dAnoPct: pctDe(m3, ano) };
   }
+  const val = (v: number) => (v > 0 ? brl(v) : "-");
 
-  function GroupRow({ chave, titulo, lista, tom }: { chave: string; titulo: string; lista: Row[]; tom: "rede" | "avulso" }) {
+  function GroupRow({ chave, titulo, lista, tom }: { chave: string; titulo: string; lista: RowX[]; tom: "rede" | "avulso" }) {
     const open = openRedes[chave] !== false;
     const t = totaisDoGrupo(lista);
     const fundo = tom === "rede" ? "bg-indigo-50 border-b border-indigo-100" : "bg-gray-100 border-b border-gray-200";
     const texto = tom === "rede" ? "text-indigo-800" : "text-gray-700";
+    const c = "px-2 py-1 text-center font-medium whitespace-nowrap ";
     return (
       <tr className={fundo + " cursor-pointer"} onClick={() => setOpenRedes((o) => ({ ...o, [chave]: !open }))} data-testid={"grupo-" + chave}>
         <td className="px-2 py-1"></td>
         <td className={"px-2 py-1 font-semibold " + texto}>
           {open ? "▾" : "▸"} {titulo} ({lista.length})
         </td>
-        <td className={"px-2 py-1 text-center font-medium whitespace-nowrap " + texto} data-testid={"grupo-penultimo-" + chave}>
-          {t.penultimo > 0 ? brl(t.penultimo) : "-"}
-        </td>
-        <td className={"px-2 py-1 text-center font-medium whitespace-nowrap " + texto} data-testid={"grupo-ultimo-" + chave}>
-          {t.ultimo > 0 ? brl(t.ultimo) : "-"}
-        </td>
         <td className="px-2 py-1 text-center text-gray-400">-</td>
-        <td
-          className={"px-2 py-1 text-center font-medium whitespace-nowrap " + (t.variacao == null ? "text-gray-400" : t.variacao >= 0 ? "text-emerald-600" : "text-red-600")}
-          data-testid={"grupo-variacao-" + chave}
-        >
-          {t.variacao == null ? "-" : (t.variacao > 0 ? "+" : "") + t.variacao + "%"}
-        </td>
+        <td className={c + texto}>{val(t.m0)}</td>
+        <td className={c + texto}>{val(t.m1)}</td>
+        <td className={c + texto}>{val(t.m2)}</td>
+        <td className={c + texto + " bg-white/50"} data-testid={"grupo-atual-" + chave}>{val(t.m3)}</td>
+        <td className={c + corDe(t.dMesRs)}>{fmtRs(t.dMesRs)}</td>
+        <td className={c + corDe(t.dMesPct)}>{fmtPct(t.dMesPct)}</td>
+        <td className={c + texto}>{val(t.ano)}</td>
+        <td className={c + corDe(t.dAnoRs)}>{fmtRs(t.dAnoRs)}</td>
+        <td className={c + corDe(t.dAnoPct)}>{fmtPct(t.dAnoPct)}</td>
         <td className={"px-2 py-1 text-right font-medium whitespace-nowrap " + texto} data-testid={"grupo-periodo-" + chave}>
           {brl(t.periodo)}
         </td>
@@ -151,7 +170,8 @@ export default function ClientesAtivos() {
     );
   }
 
-  function Rowline({ r, indent }: { r: Row; indent?: boolean }) {
+  function Rowline({ r, indent }: { r: RowX; indent?: boolean }) {
+    const c = "px-2 py-1 text-center whitespace-nowrap ";
     return (
       <tr className="border-b border-gray-100 hover:bg-gray-50">
         <td className="px-2 py-1 align-top"><input type="checkbox" checked={!!sel[r.id]} onChange={() => toggleOne(r.id)} /></td>
@@ -159,12 +179,16 @@ export default function ClientesAtivos() {
           {r.nome}
           <div className="text-[10px] text-gray-500">{r.municipio}{r.vendedor ? " - " + r.vendedor : ""}</div>
         </td>
-        <td className="px-2 py-1 text-center whitespace-nowrap">{r.penultimo > 0 ? brl(r.penultimo) : "-"}</td>
-        <td className="px-2 py-1 text-center whitespace-nowrap">{r.ultimo > 0 ? brl(r.ultimo) : "-"}</td>
-        <td className="px-2 py-1 text-center whitespace-nowrap">{r.periodicidade || "-"}</td>
-        <td className={"px-2 py-1 text-center whitespace-nowrap " + (r.variacao == null ? "text-gray-400" : r.variacao >= 0 ? "text-emerald-600" : "text-red-600")}>
-          {r.variacao == null ? "-" : (r.variacao > 0 ? "+" : "") + r.variacao + "%"}
-        </td>
+        <td className={c + "text-gray-700"}>{r.periodicidade || "-"}</td>
+        <td className={c}>{val(r.m0)}</td>
+        <td className={c}>{val(r.m1)}</td>
+        <td className={c}>{val(r.m2)}</td>
+        <td className={c + "font-semibold bg-sky-50/60"}>{val(r.m3)}</td>
+        <td className={c + corDe(r.dMesRs)}>{fmtRs(r.dMesRs)}</td>
+        <td className={c + corDe(r.dMesPct)}>{fmtPct(r.dMesPct)}</td>
+        <td className={c + "text-gray-600"}>{val(r.ano)}</td>
+        <td className={c + corDe(r.dAnoRs)}>{fmtRs(r.dAnoRs)}</td>
+        <td className={c + corDe(r.dAnoPct)}>{fmtPct(r.dAnoPct)}</td>
         <td className="px-2 py-1 text-center"><Spark serie={r.serie} /></td>
       </tr>
     );
@@ -177,7 +201,7 @@ export default function ClientesAtivos() {
       <CardHeader>
         <CardTitle className="text-base font-semibold">Variação de Vendas</CardTitle>
         <div className="text-xs text-gray-500 mt-1">
-          Penúltimo x último pedido (NF-e de venda), periodicidade, variação e minigráfico Jan/26 → hoje.
+          Consumo (NF-e de venda) dos 3 últimos meses, do mês atual (até hoje) e do mesmo mês do ano anterior; diferença do mês atual contra o mês anterior e contra o mesmo mês do ano anterior; minigráfico Jan/26 → hoje.
         </div>
         <div className="flex flex-wrap items-center gap-3 mt-3">
           <MultiSelect label="Vendedor" options={optVend} selected={fVend} onChange={setFVend} />
@@ -207,10 +231,16 @@ export default function ClientesAtivos() {
               <tr className="border-b border-gray-200 text-left">
                 <th className="px-2 py-2"><input type="checkbox" checked={allSel} onChange={toggleAll} /></th>
                 <SortableTh label="Nome Fantasia" colKey="nome" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="px-2 py-2" />
-                <SortableTh label="Penúltimo R$" colKey="penultimo" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label="Último R$" colKey="ultimo" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label="Periodicidade" colKey="periodicidade" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label="Variação %" colKey="variacao" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={lM0 + " R$"} colKey="m0" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={lM1 + " R$"} colKey="m1" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={lM2 + " R$"} colKey="m2" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={lM3 + " R$ (atual)"} colKey="m3" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center bg-sky-50" />
+                <SortableTh label={"Dif. R$ x " + lM2} colKey="dMesRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={"Dif. % x " + lM2} colKey="dMesPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={lAno + " R$"} colKey="ano" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={"Dif. R$ x " + lAno} colKey="dAnoRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
+                <SortableTh label={"Dif. % x " + lAno} colKey="dAnoPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <th className="px-2 py-2 text-center text-gray-500 font-medium whitespace-nowrap">Jan/26 → hoje</th>
               </tr>
             </thead>
@@ -223,7 +253,7 @@ export default function ClientesAtivos() {
                 return (
                   <Fragment key={"rede-" + rk}>
                     <GroupRow chave={rk} titulo={"Rede: " + g.nome} lista={g.rows} tom="rede" />
-                    {open && sortRows(g.rows, (row, key) => (row as any)[key]).map((r: Row) => <Rowline key={r.id} r={r} indent />)}
+                    {open && sortRows(g.rows, (row, key) => (row as any)[key]).map((r: RowX) => <Rowline key={r.id} r={r} indent />)}
                   </Fragment>
                 );
               })}
@@ -232,7 +262,7 @@ export default function ClientesAtivos() {
                 return (
                   <Fragment key="rede-__sem_rede__">
                     <GroupRow chave="__sem_rede__" titulo="Sem rede" lista={grouped.avulsos} tom="avulso" />
-                    {openAv && sortRows(grouped.avulsos, (row, key) => (row as any)[key]).map((r: Row) => <Rowline key={r.id} r={r} indent />)}
+                    {openAv && sortRows(grouped.avulsos, (row, key) => (row as any)[key]).map((r: RowX) => <Rowline key={r.id} r={r} indent />)}
                   </Fragment>
                 );
               })()}
