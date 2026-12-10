@@ -562,9 +562,13 @@ export function registerViagens(app: Express) {
     const u = await guard(req, res); if (!u) return;
     if (!(await podeAprovarPrestacao(u))) return res.status(403).json({ message: "Só a Lanucy ou um Admin aprova a prestação de contas" });
     const v = await carregar(req.params.id);
-    if (!v || v.status !== "prestado") return res.status(400).json({ message: "Viagem não está com prestação enviada" });
+    // Regularização (só Admin): encerra viagem já paga, anterior à regra de prestação obrigatória
+    const regularizar = !!req.body?.regularizar && String(u?.role || "") === "admin" && v?.status === "pago";
+    if (!v || (v.status !== "prestado" && !regularizar)) return res.status(400).json({ message: "Viagem não está com prestação enviada" });
     await db.execute(sql`UPDATE viagens SET status = 'encerrado', encerrado_por = ${String(u.id)}, encerrado_em = now(), updated_at = now() WHERE id = ${v.id}`);
-    await evento(v.id, nomeDe(u), `Prestação de contas aprovada — viagem encerrada.`);
+    await evento(v.id, nomeDe(u), regularizar
+      ? `Prestação de contas dada como aprovada por regularização (viagem anterior à regra de prestação obrigatória) — viagem encerrada.`
+      : `Prestação de contas aprovada — viagem encerrada.`);
     // fecha todos os chamados da viagem (aprovação, pagamento e prestação)
     await fecharChamados(v.id, "", "✅ Prestação de contas aprovada — viagem encerrada", u);
     res.json(saida(await carregar(v.id)));
