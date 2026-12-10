@@ -181,22 +181,51 @@ async function agentDoUsuario(userId: string): Promise<{ agent_id: string; name:
 // Equipe de atendimento (nov/2026)
 // ---------------------------------------------------------------------------
 // Decisao do Flavio: o pedido de "falar com uma pessoa" NAO vai para quem estiver
-// online nem para o dono da carteira. Vai sempre para a PRIMEIRA LINHA (Leticia e
-// Joao Pedro), UM DE CADA VEZ, alternando (ver `proximoDaVez`). Se em `ia_handoff_min`
-// minutos nenhum dos dois atender, o caso sobe para a ESCALACAO (Cinthia e Flavio, os
-// dois juntos). Ninguem mais entra nesse fluxo — pedido de atendimento nao e assunto de
-// administrativo nem de vendedor de carteira.
+// online nem para o dono da carteira. Vai para a PRIMEIRA LINHA, UM DE CADA VEZ,
+// alternando (ver `proximoDaVez`). Se em `ia_handoff_min` minutos ninguem atender, o
+// caso sobe para a ESCALACAO (Cinthia e Flavio, os dois juntos). Vendedor de carteira
+// externo e administrativo nao entram nesse fluxo.
 //
-// As duas listas sao configuraveis sem deploy (aceitam e-mail ou user_id, separados
-// por virgula): `ia_handoff_equipe` e `ia_handoff_escalacao`.
-const EQUIPE_PADRAO = 'leticia@bebahonest.com.br,joaopedro@bebahonest.com.br';
+// DEZ/2026 — a primeira linha deixou de ser uma dupla fixa. Antes era so a Leticia e o
+// Joao Pedro; agora e TODO O TELEMARKETING (users.role = 'telemarketing', ativo e com
+// chat_agent). O rodizio continua igual: um pedido para cada pessoa, na ordem do nome,
+// e quem esta offline perde a vez. Entra alguem novo no time, entra no rodizio sozinho.
+//
+// As duas listas sao configuraveis sem deploy (aceitam e-mail, user_id, ou a palavra
+// `telemarketing`, que se expande no time inteiro): `ia_handoff_equipe` e
+// `ia_handoff_escalacao`. Misturar vale: 'telemarketing,fulano@...' poe o fulano no fim.
+const EQUIPE_PADRAO = 'telemarketing';
 const ESCALACAO_PADRAO = 'cinthiamarque90@gmail.com,flavio@bebahonest.com.br';
 
 export type MembroEquipe = { user_id: string; agent_id: string | null; name: string; phone: string | null; online: boolean };
 
+/** Monta um membro da equipe (chat_agent, telefone, nome, presenca) a partir do user_id. */
+async function montaMembro(userId: string, rotulo: string): Promise<MembroEquipe> {
+  const a = await agentDoUsuario(userId);
+  let phone = a?.phone || null;
+  let name = a?.name || '';
+  if (!phone || !name) {
+    try {
+      const uu: any = await db.execute(sql`SELECT coalesce(first_name,'') || ' ' || coalesce(last_name,'') AS n, phone, email FROM users WHERE id = ${userId} LIMIT 1`);
+      name = name || String(uu.rows?.[0]?.n || '').trim() || String(uu.rows?.[0]?.email || '');
+      phone = phone || uu.rows?.[0]?.phone || null;
+    } catch { /* sem dados extras, segue com o que tem */ }
+  }
+  return { user_id: userId, agent_id: a?.agent_id ? String(a.agent_id) : null, name: name || rotulo, phone, online: await usuarioOnline(userId) };
+}
+
+/** Todo o telemarketing ativo, em ordem de nome (ordem ESTAVEL — e ela que da a vez). */
+async function usuariosTelemarketing(): Promise<string[]> {
+  try {
+    const r: any = await db.execute(sql`SELECT id FROM users
+      WHERE role = 'telemarketing' AND coalesce(is_active, true) = true
+      ORDER BY lower(coalesce(first_name, '') || ' ' || coalesce(last_name, '')), lower(coalesce(email, '')), id`);
+    return (r.rows || []).map((x: any) => String(x.id));
+  } catch (e: any) { console.error('[IA-FILA] telemarketing:', e?.message || e); return []; }
+}
+
 /**
- * Resolve uma lista de e-mails/ids em pessoas com chat_agent e telefone.
- * Ordena por quem atendeu ha mais tempo (rodizio natural) e marca quem esta online.
+ * Resolve uma lista de e-mails/ids/`telemarketing` em pessoas com chat_agent e telefone.
  * Quem nao for encontrado e simplesmente ignorado — a lista nunca derruba o handoff.
  */
 async function resolverEquipe(chave: string, padrao: string): Promise<MembroEquipe[]> {
@@ -205,23 +234,23 @@ async function resolverEquipe(chave: string, padrao: string): Promise<MembroEqui
   const out: MembroEquipe[] = [];
   for (const item of itens) {
     try {
+      // Palavra-chave: o time de telemarketing inteiro, na ordem do nome.
+      if (/^telemarketing$/i.test(item)) {
+        const ids = await usuariosTelemarketing();
+        if (!ids.length) console.warn(`[IA-FILA] ${chave}: nenhum usuario com role 'telemarketing' ativo`);
+        for (const id of ids) {
+          if (out.some(m => m.user_id === id)) continue;
+          out.push(await montaMembro(id, 'telemarketing'));
+        }
+        continue;
+      }
       const u: any = item.includes('@')
         ? await db.execute(sql`SELECT id FROM users WHERE lower(email) = ${item.toLowerCase()} AND coalesce(is_active, true) = true LIMIT 1`)
         : await db.execute(sql`SELECT id FROM users WHERE id = ${item} AND coalesce(is_active, true) = true LIMIT 1`);
       const userId = u.rows?.[0]?.id ? String(u.rows[0].id) : null;
       if (!userId) { console.warn(`[IA-FILA] ${chave}: "${item}" nao encontrado ou inativo`); continue; }
       if (out.some(m => m.user_id === userId)) continue;
-      const a = await agentDoUsuario(userId);
-      let phone = a?.phone || null;
-      let name = a?.name || '';
-      if (!phone || !name) {
-        try {
-          const uu: any = await db.execute(sql`SELECT coalesce(first_name,'') || ' ' || coalesce(last_name,'') AS n, phone, email FROM users WHERE id = ${userId} LIMIT 1`);
-          name = name || String(uu.rows?.[0]?.n || '').trim() || String(uu.rows?.[0]?.email || '');
-          phone = phone || uu.rows?.[0]?.phone || null;
-        } catch { /* sem dados extras, segue com o que tem */ }
-      }
-      out.push({ user_id: userId, agent_id: a?.agent_id ? String(a.agent_id) : null, name: name || item, phone, online: await usuarioOnline(userId) });
+      out.push(await montaMembro(userId, item));
     } catch (e: any) { console.error(`[IA-FILA] ${chave} "${item}":`, e?.message || e); }
   }
   // A ORDEM DA CONFIGURACAO E PRESERVADA de proposito (nov/2026). Antes esta lista era
@@ -238,22 +267,23 @@ export async function escalacao(): Promise<MembroEquipe[]> { return resolverEqui
 // Rodizio da primeira linha (decisao do Flavio, nov/2026)
 // ---------------------------------------------------------------------------
 //
-// UM DE CADA VEZ, alternando. O primeiro pedido vai para a Leticia, o segundo para o
-// Joao Pedro, o terceiro para a Leticia de novo — e assim por diante. SO UM dos dois e
-// avisado por pedido; antes os dois recebiam todos os avisos e ninguem sabia de quem era
-// a vez. A alternancia e CONTINUA: nao reinicia a cada dia, para a divisao fechar justa
-// no mes.
+// UM DE CADA VEZ, dando a volta no time de telemarketing na ordem do nome: o primeiro
+// pedido para a primeira pessoa, o proximo para a segunda, e quando a lista acaba volta
+// ao começo. SO UMA pessoa e avisada por pedido; antes a dupla inteira recebia todos os
+// avisos e ninguem sabia de quem era a vez. A volta e CONTINUA: nao reinicia a cada dia,
+// para a divisao fechar justa no mes.
 //
 // Quem esta offline PERDE A VEZ: o aviso vai para o proximo online e a vez conta como
-// usada, senao o rodizio travava esperando quem faltou. Quando nenhum dos dois esta
+// usada, senao o rodizio travava esperando quem faltou. Quando NINGUEM do time esta
 // online, ninguem e avisado aqui — a conversa cai na regra de "sem atendente", que
-// reserva o caso ao dono da carteira.
+// reserva o caso ao dono da carteira e, passados `ia_handoff_min`, avisa a coordenacao.
 //
 // A conversa NAO fica trancada: quem nao foi avisado tambem pode assumir se quiser
 // (exclusivo = false). O rodizio decide quem RECEBE O TOQUE, nao quem tem permissao.
 //
 // O ponteiro fica em system_settings['ia_handoff_rodizio'] = user_id de quem levou a
-// ultima. Para forcar o proximo a ser a Leticia, basta gravar ali o id do Joao Pedro.
+// ultima. Gravar ali o id de alguem faz a vez seguinte ser da proxima pessoa da lista;
+// apagar a chave faz o proximo pedido voltar para o primeiro nome do time.
 const CHAVE_RODIZIO = 'ia_handoff_rodizio';
 
 async function proximoDaVez(equipe: MembroEquipe[]): Promise<MembroEquipe | null> {
@@ -585,6 +615,10 @@ export async function handoffParaHumano(conversationId: string, phone: string, m
     // Ninguem online em dia util: a conversa fica reservada ao DONO da carteira e ele
     // e notificado do mesmo jeito (WhatsApp + etiqueta). O cliente ouve que os
     // atendentes estao ocupados e que sera atendido em breve.
+    // DEZ/2026: esta linha tambem ganhou PRAZO. Antes ficava com deadline nulo e nunca
+    // escalava — o pedido sumia num limbo silencioso (foi assim que 10 conversas do
+    // Instagram ficaram dois meses em espera). Agora, se o time todo estiver offline,
+    // a coordenacao e avisada em `ia_handoff_min` igual a qualquer outro caso.
     if (!alvoAgent) {
       let agentId: string | null = null;
       let nomeDono = '';
@@ -602,10 +636,10 @@ export async function handoffParaHumano(conversationId: string, phone: string, m
       }
       if (agentId) await atribuir(conversationId, agentId);
       await db.execute(sql`INSERT INTO ia_handoff (conversation_id, customer_phone, owner_user_id, target_user_id, target_agent_id, exclusivo, motivo, status, notified_at, deadline_at)
-        VALUES (${conversationId}, ${phone}, ${owner}, ${owner}, ${agentId}, false, ${motivo || null}, 'sem_atendente', now(), NULL)
+        VALUES (${conversationId}, ${phone}, ${owner}, ${owner}, ${agentId}, false, ${motivo || null}, 'sem_atendente', now(), now() + make_interval(mins => ${minutos}))
         ON CONFLICT (conversation_id) DO UPDATE SET customer_phone = EXCLUDED.customer_phone, owner_user_id = EXCLUDED.owner_user_id,
           target_user_id = EXCLUDED.target_user_id, target_agent_id = EXCLUDED.target_agent_id, exclusivo = false,
-          motivo = EXCLUDED.motivo, status = 'sem_atendente', notified_at = now(), deadline_at = NULL,
+          motivo = EXCLUDED.motivo, status = 'sem_atendente', notified_at = now(), deadline_at = EXCLUDED.deadline_at,
           answered_at = NULL, updated_at = now()`);
       await marcarTransferida(conversationId);
       await marcarAguardando(conversationId,
@@ -732,7 +766,8 @@ export async function marcarAtendida(conversationId: string, userId?: string): P
   try {
     await db.execute(sql`UPDATE ia_handoff SET status = 'answered', answered_at = now(), updated_at = now(),
       target_user_id = coalesce(${userId || null}, target_user_id)
-      WHERE conversation_id = ${conversationId} AND status IN ('waiting', 'escalado')`);
+      WHERE conversation_id = ${conversationId}
+        AND status IN ('waiting', 'escalado', 'sem_atendente', 'sem_atendente_escalado')`);
   } catch {}
 }
 
@@ -746,18 +781,54 @@ export async function filaTick(): Promise<{ ran: boolean; repassadas: number; de
   try {
     if ((await getSetting('ia_front_line', 'off')) !== 'on') return { ran: false, repassadas: 0, detalhes };
     await ensureFilaTable();
+
+    // 🧹 FAXINA (dez/2026) — pedido de atendimento nao pode ficar em espera para sempre.
+    // O status so virava 'answered' quando a resposta saia do ChatCenter. Quem respondia
+    // pelo Umbler, ou ligava para o cliente no celular, deixava a linha aberta: em
+    // dezembro havia 10 pedidos do Instagram em espera, o mais antigo de 15 de outubro,
+    // todos provavelmente ja atendidos. Duas regras, nesta ordem:
+    //   (a) conversa FINALIZADA, ou com um humano falando depois do aviso -> atendida;
+    //   (b) o que sobrar passado `ia_handoff_expira_h` (padrao 48 h) -> expirado.
+    const EM_ABERTO = sql`status IN ('waiting', 'escalado', 'sem_atendente', 'sem_atendente_escalado')`;
+    try {
+      const baixa: any = await db.execute(sql`UPDATE ia_handoff h
+        SET status = 'answered', answered_at = now(), updated_at = now()
+        WHERE ${EM_ABERTO} AND (
+          EXISTS (SELECT 1 FROM chat_conversations c
+                   WHERE c.id = h.conversation_id AND c.status = 'resolved')
+          OR EXISTS (SELECT 1 FROM chat_messages m
+                   WHERE m.conversation_id = h.conversation_id
+                     AND m.sender_type <> 'customer'
+                     AND coalesce(m.sender_id, '') <> 'system'
+                     AND coalesce(m.sender_id, '') NOT LIKE 'agent:%'
+                     AND m.created_at > h.notified_at))`);
+      const n = Number(baixa?.rowCount ?? 0);
+      if (n) { detalhes.push({ faxina: 'atendidas', n }); console.log(`[IA-FILA] faxina: ${n} pedido(s) ja atendidos, baixados`); }
+    } catch (e: any) { console.error('[IA-FILA] faxina atendidas', e?.message || e); }
+    try {
+      const horas = Math.max(1, parseInt(await getSetting('ia_handoff_expira_h', '48'), 10) || 48);
+      const velhas: any = await db.execute(sql`UPDATE ia_handoff SET status = 'expirado', updated_at = now()
+        WHERE ${EM_ABERTO} AND notified_at < now() - make_interval(hours => ${horas})`);
+      const n = Number(velhas?.rowCount ?? 0);
+      if (n) { detalhes.push({ faxina: 'expiradas', n, horas }); console.log(`[IA-FILA] faxina: ${n} pedido(s) parados ha mais de ${horas}h, expirados`); }
+    } catch (e: any) { console.error('[IA-FILA] faxina expiradas', e?.message || e); }
+
     // ⏫ ESCALACAO (nov/2026) — a primeira linha teve `ia_handoff_min` minutos e ninguem
     // atendeu. O caso sobe para a coordenacao (Cinthia e Flavio). A conversa NAO muda de
     // dono: continua aberta para a primeira linha, so que agora com a coordenacao sabendo.
-    const r: any = await db.execute(sql`SELECT conversation_id, target_agent_id, target_user_id, customer_phone
-      FROM ia_handoff WHERE status = 'waiting' AND deadline_at IS NOT NULL AND deadline_at < now()
+    // `sem_atendente` entra aqui junto (dez/2026): time todo offline tambem precisa
+    // chegar na coordenacao. Ele vira 'sem_atendente_escalado' em vez de 'escalado',
+    // para o sweep de baixo continuar atribuindo a conversa quando alguem logar.
+    const r: any = await db.execute(sql`SELECT conversation_id, target_agent_id, target_user_id, customer_phone, status
+      FROM ia_handoff WHERE status IN ('waiting', 'sem_atendente') AND deadline_at IS NOT NULL AND deadline_at < now()
       ORDER BY deadline_at ASC LIMIT 20`);
     const chefes = (r.rows || []).length ? await escalacao() : [];
     const minutosPrazo = Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15);
     for (const h of (r.rows || []) as any[]) {
       const cli = await nomeDoCliente(String(h.conversation_id));
       const contatoCli = await contatoParaAtendente(String(h.conversation_id), String(h.customer_phone || ''));
-      await db.execute(sql`UPDATE ia_handoff SET status = 'escalado', notified_at = now(),
+      const novoStatus = String(h.status) === 'sem_atendente' ? 'sem_atendente_escalado' : 'escalado';
+      await db.execute(sql`UPDATE ia_handoff SET status = ${novoStatus}, notified_at = now(),
         deadline_at = NULL, updated_at = now() WHERE conversation_id = ${h.conversation_id}`);
       await msgSistema(String(h.conversation_id),
         `[IA] Sem resposta em ${minutosPrazo} min — avisei ${chefes.length ? chefes.map(c => c.name).join(' e ') : 'a coordenacao'}.`);
@@ -773,14 +844,15 @@ export async function filaTick(): Promise<{ ran: boolean; repassadas: number; de
     // online, atribui na hora — dono da carteira; se nao houver dono, o atendente padrao (Leticia N);
     // senao, o primeiro online por rodizio.
     const semAt: any = await db.execute(sql`SELECT conversation_id, owner_user_id, customer_phone
-      FROM ia_handoff WHERE status = 'sem_atendente' ORDER BY updated_at ASC LIMIT 20`);
+      FROM ia_handoff WHERE status IN ('sem_atendente', 'sem_atendente_escalado')
+      ORDER BY updated_at ASC LIMIT 20`);
     for (const h of (semAt.rows || []) as any[]) {
       // Tambem pela PRIMEIRA LINHA: uma conversa que ficou sem atendente nao pode cair
-      // em quem estiver online por acaso. So Leticia e Joao Pedro assumem.
+      // em quem estiver online por acaso. So o time de telemarketing assume.
       let alvo: { agent_id: string; name: string; phone: string | null } | null = null;
       let alvoUser: string | null = null;
       // Mesmo rodizio do handoff: quem esta da vez e online. Nao e "o primeiro da lista",
-      // senao a Leticia pegaria todas as conversas represadas da madrugada.
+      // senao a primeira pessoa pegaria todas as conversas represadas da madrugada.
       const eq = await primeiraLinha();
       const daVez2 = await proximoDaVez(eq);
       if (daVez2 && daVez2.agent_id) {
@@ -827,6 +899,34 @@ export function registerIaFila(app: any) {
       FROM ia_handoff h LEFT JOIN chat_conversations c ON c.id = h.conversation_id
       WHERE h.status = 'waiting' ORDER BY h.notified_at DESC LIMIT 50`);
     res.json({ aguardando: f.rows || [], online: await agentesDisponiveis() });
+  });
+
+  // Diagnostico do RODIZIO: quem esta na primeira linha, em que ordem, quem esta online
+  // e de quem e a proxima vez. Sem isto, "por que o aviso foi para fulano?" so se
+  // responde lendo o banco.
+  app.get('/api/admin/ia-atendimento/fila/equipe', async (req: any, res: any) => {
+    if (!guard(req)) return res.status(403).json({ error: 'forbidden' });
+    try {
+      const eq = await primeiraLinha();
+      const ch = await escalacao();
+      const ultimo = await getSetting(CHAVE_RODIZIO, '');
+      const prox = await proximoDaVez(eq);
+      const resumo = (m: MembroEquipe) => ({
+        nome: m.name, user_id: m.user_id, online: m.online,
+        no_rodizio: !!m.agent_id, tem_whatsapp: !!m.phone,
+      });
+      res.json({
+        configuracao: await getSetting('ia_handoff_equipe', EQUIPE_PADRAO),
+        primeira_linha: eq.map(resumo),
+        no_rodizio: eq.filter(m => m.agent_id).length,
+        fora_do_rodizio: eq.filter(m => !m.agent_id).map(m => m.name),
+        ultimo_avisado: eq.find(m => m.user_id === ultimo)?.name || ultimo || '(ninguem ainda)',
+        proximo_da_vez: prox ? prox.name : '(ninguem online — cai em sem_atendente)',
+        escalacao: ch.map(resumo),
+        prazo_min: parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15,
+        expira_h: parseInt(await getSetting('ia_handoff_expira_h', '48'), 10) || 48,
+      });
+    } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });
 
   // Executa 1 varredura de lembrete de finalizacao agora.

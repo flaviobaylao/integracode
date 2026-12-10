@@ -299,11 +299,29 @@ export async function processIncomingMessage(data: any, originalPhone: string): 
       }
     }
     
+    // 👤 ATENDENTE QUE ESCREVEU PELO UMBLER (dez/2026).
+    // Mensagem de saida era gravada sempre como 'system' — igual ao eco da propria IA.
+    // Como `atendenteAtuando` ignora 'system' de proposito, quem atendia dentro do Umbler
+    // ficava INVISIVEL para a IA, que continuava respondendo por cima da pessoa (caso DU
+    // VALE, 17/11). Agora, quando o membro que enviou NAO e o nosso token de integracao,
+    // a mensagem e gravada como humana e a IA sai da conversa na hora.
+    // Conservador de proposito: sem o nosso member id (API fora do ar) nada muda, senao
+    // as proprias mensagens da IA passariam por atendente e ela se calaria em todo lugar.
+    let _humanoUmbler: string | null = null;
+    if (isFromMe && (data as any).__memberId && !(data as any).__automatica) {
+      try {
+        const nosso = await getUmblerApiMemberId();
+        if (nosso && String((data as any).__memberId) !== String(nosso)) {
+          _humanoUmbler = 'umbler:' + String((data as any).__memberId);
+        }
+      } catch { /* sem leitura, segue como 'system' — o conservador e nao supor humano */ }
+    }
+
     // 6. Salva a mensagem com tipo correto (schema: messageType, mediaUrl, metadata)
     await storage.createChatMessage({
       conversationId: conversation.id,
-      senderId: isFromMe ? 'system' : customer.id,
-      senderType: isFromMe ? 'system' : 'customer',
+      senderId: isFromMe ? (_humanoUmbler || 'system') : customer.id,
+      senderType: isFromMe ? (_humanoUmbler ? 'agent' : 'system') : 'customer',
       content: finalContent,
       messageType: finalMessageType,
       mediaUrl: finalMediaUrl,
@@ -314,6 +332,16 @@ export async function processIncomingMessage(data: any, originalPhone: string): 
       } : undefined,
       externalId: messageId
     });
+
+    // Atendente escreveu pelo Umbler: o pedido de atendimento esta cumprido. Sem isto a
+    // linha ficava em 'waiting' para sempre — havia pedido do Instagram parado desde 15/10.
+    if (_humanoUmbler) {
+      try {
+        const { marcarAtendida } = await import('./ia-fila');
+        await marcarAtendida(conversation.id);
+        console.log(`👤 [UMBLER-HUMANO] atendente ${_humanoUmbler} escreveu na conversa ${conversation.id} — IA fora, espera encerrada`);
+      } catch (e: any) { console.error('[UMBLER-HUMANO]', e?.message || e); }
+    }
 
     // 4. Atualiza a conversa (lastMessage e status são tratados pela camada de storage)
     await storage.updateChatConversation(conversation.id, {
@@ -2051,6 +2079,20 @@ export function registerChatRoutes(app: Express): void {
               (debugInfo as any).umblerTalk = true;
               (data as any).__channelId = (chat.Channel && (chat.Channel.Id || chat.Channel.id)) || null;
               (data as any).__channelPhone = (chat.Channel && (chat.Channel.PhoneNumber || chat.Channel.phoneNumber || chat.Channel.Phone)) || null;
+              // 👤 QUEM ESCREVEU, do lado da Honest (dez/2026). O Umbler diz o membro que
+              // enviou; comparando com o NOSSO membro-integracao da-se para separar o que
+              // saiu do sistema (IA, template, disparo) do que um ATENDENTE digitou dentro
+              // do Umbler. Sem isso, tudo virava 'system' e a IA nao enxergava a pessoa —
+              // foi assim que a Leticia e a IA escreveram juntas para a DU VALE.
+              {
+                const _m = lm.SentByOrganizationMember || lm.sentByOrganizationMember || null;
+                (data as any).__memberId = (_m && (_m.Id || _m.id)) ? String(_m.Id || _m.id) : null;
+                // Disparo/automacao sai pelo mesmo membro, mas vem marcado: nao e gente.
+                (data as any).__automatica = !!(lm.BulkSendSession || lm.bulkSendSession
+                  || lm.ScheduledMessage || lm.scheduledMessage
+                  || lm.TemplateId || lm.templateId
+                  || lm.BotInstance || lm.botInstance);
+              }
               debugInfo.steps.push('umbler-talk-normalized');
             }
           }

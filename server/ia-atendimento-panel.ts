@@ -33,11 +33,13 @@ const KEYS: Record<string, string> = {
   ia_wpp_vendas: 'off',                    // "modo Instagram" no WhatsApp: registrar pedido + PIX
   ia_front_line: 'off',                    // IA atende sozinha; humano so entra quando a IA transferir
   ia_handoff_min: '15',                    // minutos que a primeira linha tem para responder antes de escalar
-  // 👥 Quem atende o pedido de "falar com uma pessoa" (nov/2026). E-mail ou user_id,
-  // separados por virgula. A primeira linha recebe o aviso; passados ia_handoff_min
-  // minutos sem resposta, o caso sobe para a escalacao. Ninguem fora destas listas entra.
-  ia_handoff_equipe: 'leticia@bebahonest.com.br,joaopedro@bebahonest.com.br',
+  // 👥 Quem atende o pedido de "falar com uma pessoa". E-mail, user_id, ou a palavra
+  // `telemarketing` (dez/2026), que se expande em TODO o time de telemarketing ativo,
+  // na ordem do nome. A primeira linha recebe o aviso, um de cada vez pelo rodizio;
+  // passados ia_handoff_min minutos sem resposta, o caso sobe para a escalacao.
+  ia_handoff_equipe: 'telemarketing',
   ia_handoff_escalacao: 'cinthiamarque90@gmail.com,flavio@bebahonest.com.br',
+  ia_handoff_expira_h: '48',               // horas ate um pedido parado ser dado como expirado
   ia_notifica_wa: 'on',                    // avisa o atendente por WhatsApp ao receber a conversa
   ia_trava_admin: 'off',                   // 'on' = nem admin escreve por cima da IA
   ia_carteira_padrao: '58f7ba0b-dcd1-4d0e-abc2-458cdddb2794', // Honest 1: dono do cliente novo
@@ -62,7 +64,7 @@ const KEYS: Record<string, string> = {
 const MODES = ['agents_runtime_mode', 'agents_ig_mode'];
 const TOGGLES = ['ia_regra_responder_novas', 'ia_regra_timeout_on', 'ia_regra_finalizar_on', 'ia_canal_2630', 'ia_canal_1841', 'ia_wpp_vendas', 'ia_front_line', 'ia_notifica_wa', 'ia_trava_admin', 'ia_lembrete_on', 'ia_respeita_atendente',
   'chat_mostra_janela', 'chat_bloqueia_fora_janela', 'envio_so_oficial'];
-const NUMS = ['ia_timeout_min', 'ia_finalizar_min', 'ia_pausa_horas', 'chat_auto_close_min', 'ia_handoff_min', 'ia_lembrete_min', 'ia_lembrete_repete_h', 'chat_close_atendente_min', 'ia_respeita_atendente_min'];
+const NUMS = ['ia_timeout_min', 'ia_finalizar_min', 'ia_pausa_horas', 'chat_auto_close_min', 'ia_handoff_min', 'ia_lembrete_min', 'ia_lembrete_repete_h', 'chat_close_atendente_min', 'ia_respeita_atendente_min', 'ia_handoff_expira_h'];
 
 export function registerIaAtendimento(app: any) {
   const guard = (req: any) => !process.env.OFICIAL_ADMIN_KEY || req.query.k === process.env.OFICIAL_ADMIN_KEY;
@@ -204,10 +206,15 @@ const PAGE_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"
       <div class="desc">⚠️ INCOMPATÍVEL com "Assumir após X min" — ligar esta DESLIGA aquela. A conversa não entra na fila enquanto a IA atende; ela é distribuída quando a IA chamar transferir_humano.</div></div>
     <div id="t_ia_front_line"></div></div>
 
-  <div class="row"><div>Prazo do dono da carteira
-      <div class="desc">Depois que a IA transfere, a conversa fica reservada ao dono da carteira por este tempo. Se ele nao responder, passa para outro atendente online.</div></div>
+  <div class="row"><div>Prazo ate escalar para a coordenacao
+      <div class="desc">A IA transfere e avisa UMA pessoa do telemarketing (rodizio). Se ninguem responder neste tempo, Cinthia e Flavio sao avisados juntos.</div></div>
     <div style="display:flex;align-items:center;gap:8px">
       <input type="number" id="n_ia_handoff_min" min="1" onchange="setNum('ia_handoff_min', this.value)"> min</div></div>
+
+  <div class="row"><div>Expirar pedido parado
+      <div class="desc">Pedido de atendimento que ficou parado por mais que este tempo sai da fila como "expirado". Evita a fila encher de conversa velha ja resolvida fora da Central.</div></div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <input type="number" id="n_ia_handoff_expira_h" min="1" onchange="setNum('ia_handoff_expira_h', this.value)"> h</div></div>
 
   <div class="row"><div>Avisar o atendente por WhatsApp
       <div class="desc">Manda "cliente aguardando atendimento" no WhatsApp de quem recebeu a conversa.</div></div>
@@ -305,6 +312,7 @@ async function load(){
     document.getElementById('n_ia_pausa_horas').value=d.ia_pausa_horas;
     document.getElementById('n_chat_auto_close_min').value=d.chat_auto_close_min;
     document.getElementById('n_ia_handoff_min').value=d.ia_handoff_min;
+    document.getElementById('n_ia_handoff_expira_h').value=d.ia_handoff_expira_h;
     document.getElementById('n_ia_lembrete_min').value=d.ia_lembrete_min;
     document.getElementById('n_ia_respeita_atendente_min').value=d.ia_respeita_atendente_min;
     document.getElementById('n_chat_close_atendente_min').value=d.chat_close_atendente_min;
