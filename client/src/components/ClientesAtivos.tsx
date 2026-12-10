@@ -7,8 +7,8 @@
 // Filtros: Vendedor, Periodicidade, Município (multi-seleção) e data (de/para).
 // Redes agrupadas (recolher/expandir), cabeçalho fixo, ordenação A-Z por coluna,
 // seleção múltipla de linhas. Consome GET /api/dashboard2/clientes-ativos.
-import { Fragment, useMemo, useState } from "react";
-import { useQuery } from "@/lib/queryClient";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { useQuery, apiRequest, queryClient } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MultiSelect, multiMatch, DateRangeFilter, useTableSort, SortableTh } from "@/lib/tableTools";
 
@@ -51,6 +51,7 @@ function brl(n: number): string {
 }
 
 const INFO_SPARK = "MINIGRÁFICO — faturamento mensal (NF-e de venda) do cliente de Jan/26 até o mês atual. Cada ponto é um mês; a altura é relativa ao maior mês do próprio cliente. Não muda com o filtro de período.\n\nCOR — compara o último ponto (mês atual) com o mês anterior:\n• Verde: mês atual igual ou maior que o mês anterior.\n• Vermelho: mês atual menor que o mês anterior.\n\nAtenção: o mês atual conta só até hoje (ainda em andamento), então no começo do mês a maioria tende a aparecer em vermelho.";
+const INFO_OBS = "OBSERVAÇÕES — motivo de redução ou aumento registrado pela equipe, com período de referência, autor e data.\n\nClique no balão para ver o histórico e incluir. Na linha da rede, o número soma as observações da rede e as das lojas dela.\n\nSó quem escreveu pode editar ou apagar.";
 const Info = ({ t }: { t: string }) => (
   <span title={t} className="ml-1 inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-gray-200 text-gray-500 text-[9px] font-bold cursor-help align-[1px]">i</span>
 );
@@ -74,6 +75,163 @@ function Spark({ serie }: { serie: number[] }) {
   );
 }
 
+// ── Observacoes (motivo da variacao) por cliente e por rede ──────────────────
+type TipoObs = "reducao" | "aumento" | "neutra";
+type Obs = { id: number; alvo_tipo: "cliente" | "rede"; alvo_id: string; tipo: TipoObs; motivo: string;
+  periodo_ini: string | null; periodo_fim: string | null; texto: string | null; autor_nome: string;
+  created_at: string; updated_at: string | null; loja?: string | null; meu?: boolean };
+type ObsResumo = { alvo_tipo: string; alvo_id: string; tipo: TipoObs; motivo: string; texto: string | null;
+  autor_nome: string; created_at: string; n: number };
+const MOT_RED = ["Perda para concorrente", "Sazonalidade / férias", "Troca de comprador", "Problema de entrega", "Problema de qualidade", "Preço", "Estoque alto no cliente", "Cliente fechou"];
+const MOT_AUM = ["Promoção", "Novo ponto de venda", "Ampliação de mix"];
+const MOTIVOS: Record<TipoObs, string[]> = { reducao: [...MOT_RED, "Outro"], aumento: [...MOT_AUM, "Outro"], neutra: [...MOT_RED, ...MOT_AUM, "Outro"] };
+const TIPO_ROT: Record<TipoObs, string> = { reducao: "Redução", aumento: "Aumento", neutra: "Neutra" };
+const TIPO_COR: Record<TipoObs, string> = {
+  reducao: "bg-red-50 text-red-700 border-red-200",
+  aumento: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  neutra: "bg-gray-100 text-gray-600 border-gray-200",
+};
+const OBS_KEY = "/api/dashboard2/variacao-obs";
+const invalidarObs = () => queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0] || "").startsWith(OBS_KEY) });
+const ultimoDia = (ym: string) => { const [y, m] = ym.split("-").map(Number); return ym + "-" + String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0"); };
+function rotPeriodo(ini: string | null, fim: string | null) {
+  if (ini && fim && ini.slice(8) === "01" && ini.slice(0, 7) === fim.slice(0, 7) && fim === ultimoDia(fim.slice(0, 7))) return rotMes(ini.slice(0, 7));
+  if (ini && fim) return ddmmaa(ini) + " a " + ddmmaa(fim);
+  return ddmmaa(ini || fim || "");
+}
+const dataHora = (s: string) => new Date(s).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+function erroMsg(e: any) {
+  const m = String((e && e.message) || e); const i = m.indexOf("{");
+  if (i >= 0) { try { const j = JSON.parse(m.slice(i)); return j.error || j.message || m; } catch { /* texto puro */ } }
+  return m;
+}
+const tituloObs = (o?: ObsResumo) => !o ? "Incluir observação"
+  : o.n + (o.n > 1 ? " observações" : " observação") + ". Última: " + TIPO_ROT[o.tipo] + " · " + o.motivo
+    + (o.texto ? " — " + o.texto.slice(0, 140) : "") + " (" + o.autor_nome + ", " + dataHora(o.created_at) + ")";
+
+function ObsBtn({ n, title, onClick }: { n: number; title: string; onClick: () => void }) {
+  return (
+    <button type="button" title={title} onClick={(e) => { e.stopPropagation(); onClick(); }}
+      className={n ? "inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 hover:bg-amber-200"
+        : "inline-flex items-center gap-0.5 text-xs px-1.5 py-0.5 rounded-full text-gray-300 hover:text-indigo-600 hover:bg-indigo-50"}>
+      <i className={(n ? "fas" : "far") + " fa-comment"} />{n ? <span className="tabular-nums">{n}</span> : <span className="leading-none">+</span>}
+    </button>
+  );
+}
+
+type Alvo = { tipo: "cliente" | "rede"; id: string; nome: string };
+function ObsPanel({ alvo, perIni, perFim, onClose }: { alvo: Alvo; perIni: string; perFim: string; onClose: () => void }) {
+  const key = OBS_KEY + "?tipo=" + alvo.tipo + "&id=" + encodeURIComponent(alvo.id);
+  const { data, isLoading } = useQuery<{ itens: Obs[] }>({ queryKey: [key] });
+  const vazio = { tipo: "reducao" as TipoObs, motivo: "", ini: perIni, fim: perFim, texto: "" };
+  const [f, setF] = useState(vazio);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [apagarId, setApagarId] = useState<number | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
+  function limpar() { setF(vazio); setEditId(null); setErro(""); }
+  async function salvar() {
+    if (!f.motivo) { setErro("Escolha o motivo."); return; }
+    setSalvando(true); setErro("");
+    try {
+      const body = { alvoTipo: alvo.tipo, alvoId: alvo.id, tipo: f.tipo, motivo: f.motivo, periodoIni: f.ini, periodoFim: f.fim, texto: f.texto };
+      if (editId) await apiRequest("PUT", OBS_KEY + "/" + editId, body);
+      else await apiRequest("POST", OBS_KEY, body);
+      limpar();
+      await invalidarObs();
+    } catch (e) { setErro(erroMsg(e)); } finally { setSalvando(false); }
+  }
+  async function apagar(id: number) {
+    try {
+      await apiRequest("DELETE", OBS_KEY + "/" + id);
+      setApagarId(null);
+      if (editId === id) limpar();
+      await invalidarObs();
+    } catch (e) { setErro(erroMsg(e)); }
+  }
+  function editar(o: Obs) {
+    setEditId(o.id); setApagarId(null); setErro("");
+    setF({ tipo: o.tipo, motivo: o.motivo, ini: o.periodo_ini || "", fim: o.periodo_fim || "", texto: o.texto || "" });
+  }
+  const itens = (data && data.itens) || [];
+  const opMotivos = MOTIVOS[f.tipo].includes(f.motivo) || !f.motivo ? MOTIVOS[f.tipo] : [f.motivo, ...MOTIVOS[f.tipo]];
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end" onClick={onClose}>
+      <div className="absolute inset-0 bg-black/20" />
+      <aside className="relative h-full w-full max-w-md bg-white shadow-xl flex flex-col" onClick={(e) => e.stopPropagation()} data-testid="painel-obs">
+        <header className="px-4 py-3 border-b border-gray-200 flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] uppercase tracking-wide text-gray-500">Observações · {alvo.tipo === "rede" ? "Rede" : "Cliente"}</div>
+            <div className="font-semibold text-gray-900 truncate" title={alvo.nome}>{alvo.nome}</div>
+            {alvo.tipo === "rede" && <div className="text-[11px] text-gray-500">Mostra as observações da rede e as de cada loja dela.</div>}
+          </div>
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-700 text-2xl leading-none" aria-label="Fechar">×</button>
+        </header>
+        <div className="p-4 border-b border-gray-200 bg-gray-50 space-y-2.5">
+          {editId && <div className="text-xs text-indigo-700">Editando observação · <button type="button" className="underline" onClick={limpar}>cancelar</button></div>}
+          <div className="flex gap-1.5">
+            {(["reducao", "aumento", "neutra"] as TipoObs[]).map((t) => (
+              <button key={t} type="button" onClick={() => setF((s) => ({ ...s, tipo: t, motivo: MOTIVOS[t].includes(s.motivo) ? s.motivo : "" }))}
+                className={"flex-1 text-xs py-1.5 rounded-md border " + (f.tipo === t ? TIPO_COR[t] + " font-semibold" : "bg-white text-gray-500 border-gray-200 hover:bg-gray-100")}>
+                {TIPO_ROT[t]}
+              </button>
+            ))}
+          </div>
+          <select value={f.motivo} onChange={(e) => setF((s) => ({ ...s, motivo: e.target.value }))} className="w-full text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white">
+            <option value="">Motivo...</option>
+            {opMotivos.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+            <span>Período de referência</span>
+            <input type="date" value={f.ini} onChange={(e) => setF((s) => ({ ...s, ini: e.target.value }))} className="border border-gray-300 rounded-md px-1.5 py-1 text-xs bg-white" />
+            <span>a</span>
+            <input type="date" value={f.fim} onChange={(e) => setF((s) => ({ ...s, fim: e.target.value }))} className="border border-gray-300 rounded-md px-1.5 py-1 text-xs bg-white" />
+          </div>
+          <textarea value={f.texto} onChange={(e) => setF((s) => ({ ...s, texto: e.target.value }))} rows={3} maxLength={2000}
+            placeholder="Detalhe (opcional): o que aconteceu, combinado com o cliente, próximos passos..."
+            className="w-full text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white" />
+          {erro && <div className="text-xs text-red-600">{erro}</div>}
+          <div className="flex justify-end">
+            <button type="button" disabled={salvando} onClick={salvar} className="text-sm px-3 py-1.5 rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
+              {salvando ? "Salvando..." : editId ? "Salvar alteração" : "Incluir observação"}
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 overflow-auto p-4 space-y-3">
+          {isLoading && <div className="text-sm text-gray-500">Carregando...</div>}
+          {!isLoading && itens.length === 0 && <div className="text-sm text-gray-500">Nenhuma observação ainda.</div>}
+          {itens.map((o) => (
+            <div key={o.id} className={"border rounded-lg p-3 " + (editId === o.id ? "border-indigo-300 bg-indigo-50/40" : "border-gray-200")}>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className={"px-1.5 py-0.5 rounded border " + TIPO_COR[o.tipo]}>{TIPO_ROT[o.tipo]}</span>
+                <span className="font-semibold text-gray-800">{o.motivo}</span>
+                {(o.periodo_ini || o.periodo_fim) && <span className="text-gray-500">· {rotPeriodo(o.periodo_ini, o.periodo_fim)}</span>}
+              </div>
+              {alvo.tipo === "rede" && <div className="text-[11px] mt-1 text-indigo-700">{o.alvo_tipo === "rede" ? "Rede (geral)" : "Loja: " + (o.loja || o.alvo_id)}</div>}
+              {o.texto && <div className="text-sm text-gray-700 mt-1.5 whitespace-pre-wrap break-words">{o.texto}</div>}
+              <div className="flex items-center gap-2 mt-2 text-[11px] text-gray-400">
+                <span>{o.autor_nome} · {dataHora(o.created_at)}{o.updated_at ? " (editada)" : ""}</span>
+                {o.meu && (
+                  <span className="ml-auto flex gap-2">
+                    {apagarId === o.id
+                      ? <><span className="text-red-600">Apagar?</span><button type="button" className="text-red-600 font-semibold" onClick={() => apagar(o.id)}>Sim</button><button type="button" onClick={() => setApagarId(null)}>Não</button></>
+                      : <><button type="button" className="hover:text-indigo-600" onClick={() => editar(o)}>Editar</button><button type="button" className="hover:text-red-600" onClick={() => setApagarId(o.id)}>Apagar</button></>}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
 export default function ClientesAtivos() {
   const [de, setDe] = useState("");
   const [para, setPara] = useState("");
@@ -92,6 +250,13 @@ export default function ClientesAtivos() {
   const [qCli, setQCli] = useState("");
   const [qRede, setQRede] = useState("");
   const [sel, setSel] = useState<Record<string, boolean>>({});
+  const { data: obsResumo } = useQuery<{ itens: ObsResumo[] }>({ queryKey: [OBS_KEY + "/resumo"] });
+  const obsMap = useMemo(() => {
+    const m: Record<string, ObsResumo> = {};
+    for (const i of (obsResumo && obsResumo.itens) || []) m[i.alvo_tipo + ":" + i.alvo_id] = i;
+    return m;
+  }, [obsResumo]);
+  const [obsAlvo, setObsAlvo] = useState<Alvo | null>(null);
   const [openRedes, setOpenRedes] = useState<Record<string, boolean>>({});
 
   const optVend = useMemo(() => [...new Set(rows.map((r) => r.vendedor).filter(Boolean))].sort(), [rows]);
@@ -141,7 +306,7 @@ export default function ClientesAtivos() {
     setOpenRedes(n);
   }
 
-  const colCount = 14;
+  const colCount = 15;
 
   // Somatorio do grupo (rede ou "sem rede"). Meses e Jan->hoje sao somas simples; as
   // variacoes % NAO se somam -- sao recalculadas a partir dos totais e ficam "-" sem base.
@@ -168,6 +333,12 @@ export default function ClientesAtivos() {
         <td className={"px-2 py-1 font-semibold " + texto}>
           {open ? "▾" : "▸"} {titulo} ({lista.length})
         </td>
+        <td className="px-1 py-1 text-center">{tom === "rede" && (() => {
+          const own = obsMap["rede:" + chave];
+          const lojas = lista.reduce((s, r) => s + ((obsMap["cliente:" + r.id] && obsMap["cliente:" + r.id].n) || 0), 0);
+          const tit = (own ? tituloObs(own) : "Incluir observação da rede") + (lojas ? "\n+ " + lojas + (lojas > 1 ? " observações" : " observação") + " das lojas" : "");
+          return <ObsBtn n={((own && own.n) || 0) + lojas} title={tit} onClick={() => setObsAlvo({ tipo: "rede", id: chave, nome: titulo.replace(/^Rede: /, "") })} />;
+        })()}</td>
         <td className="px-2 py-1 text-center text-gray-400">-</td>
         <td className={c + texto}>{val(t.m0)}</td>
         <td className={c + texto}>{val(t.m1)}</td>
@@ -195,6 +366,10 @@ export default function ClientesAtivos() {
           {r.nome}
           <div className="text-[10px] text-gray-500">{r.municipio}{r.vendedor ? " - " + r.vendedor : ""}</div>
         </td>
+        <td className="px-1 py-1 text-center">
+          <ObsBtn n={(obsMap["cliente:" + r.id] && obsMap["cliente:" + r.id].n) || 0} title={tituloObs(obsMap["cliente:" + r.id])}
+            onClick={() => setObsAlvo({ tipo: "cliente", id: r.id, nome: r.nome })} />
+        </td>
         <td className={c + "text-gray-700"}>{r.periodicidade || "-"}</td>
         <td className={c}>{val(r.m0)}</td>
         <td className={c}>{val(r.m1)}</td>
@@ -218,7 +393,7 @@ export default function ClientesAtivos() {
       <CardHeader>
         <CardTitle className="text-base font-semibold">Variação de Vendas</CardTitle>
         <div className="text-xs text-gray-500 mt-1">
-          Consumo (NF-e de venda) do período contra a média ponderada dos 3 meses anteriores (pesos 1-2-3, o mais recente pesa mais) e contra o mesmo período do ano anterior. Período = filtro de datas; sem filtro, o mês vigente até hoje. Minigráfico Jan/26 → hoje.
+          Consumo (NF-e de venda) do período contra a média ponderada dos 3 meses anteriores (pesos 1-2-3, o mais recente pesa mais) e contra o mesmo período do ano anterior. Período = filtro de datas; sem filtro, o mês vigente até hoje. Minigráfico Jan/26 → hoje. Clique no balão (coluna Obs.) para registrar o motivo da variação, por cliente ou por rede.
         </div>
         <div className="flex flex-wrap items-center gap-3 mt-3">
           <MultiSelect label="Vendedor" options={optVend} selected={fVend} onChange={setFVend} />
@@ -248,6 +423,7 @@ export default function ClientesAtivos() {
               <tr className="border-b border-gray-200 text-left">
                 <th className="px-2 py-2"><input type="checkbox" checked={allSel} onChange={toggleAll} /></th>
                 <SortableTh label="Nome Fantasia" colKey="nome" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="px-2 py-2" />
+                <th className="px-1 py-2 text-center text-gray-500 font-medium whitespace-nowrap">Obs.<Info t={INFO_OBS} /></th>
                 <SortableTh label="Periodicidade" colKey="periodicidade" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label={lM0 + " R$"} colKey="m0" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label={lM1 + " R$"} colKey="m1" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
@@ -288,6 +464,7 @@ export default function ClientesAtivos() {
           </table>
         </div>
       </CardContent>
+      {obsAlvo && <ObsPanel key={obsAlvo.tipo + ":" + obsAlvo.id} alvo={obsAlvo} perIni={(per && per.inicio) || ""} perFim={(per && per.fim) || ""} onClose={() => setObsAlvo(null)} />}
     </Card>
   );
 }
