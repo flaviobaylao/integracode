@@ -99,7 +99,8 @@ function rotPeriodo(ini: string | null, fim: string | null) {
   if (ini && fim) return ddmmaa(ini) + " a " + ddmmaa(fim);
   return ddmmaa(ini || fim || "");
 }
-const dataHora = (s: string) => new Date(s).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+// Postgres devolve "2026-12-10 15:56:15.68+00"; o Safari (iPhone) nao entende sem o "T" e o ":00".
+const dataHora = (s: string) => new Date(String(s).replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 function erroMsg(e: any) {
   const m = String((e && e.message) || e); const i = m.indexOf("{");
   if (i >= 0) { try { const j = JSON.parse(m.slice(i)); return j.error || j.message || m; } catch { /* texto puro */ } }
