@@ -17,7 +17,6 @@ import { useAuth } from "@/hooks/useAuth";
 import ProducaoFaturamento from "./ProducaoFaturamento";
 import DashboardHistory from "./DashboardHistory";
 import DailyHistory from "./DailyHistory";
-import ClientesAtivos from "./ClientesAtivos";
 import CampanhaOutubro from "./CampanhaOutubro";
 import EntregasSemanais from "./EntregasSemanais";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -486,7 +485,7 @@ export default function Dashboard() {
         <button type="button" onClick={() => setHistView("painel")} className={tabCls("painel", histView)}>Painel</button>
         <button type="button" onClick={() => setHistView("historico")} className={tabCls("historico", histView)}>Histórico</button>
         <button type="button" onClick={() => setHistView("diario")} className={tabCls("diario", histView)}>Histórico Diário</button>
-        <button type="button" onClick={() => setHistView("clientes")} className={tabCls("clientes", histView)}>Variação de Vendas</button>
+        {/* Variação de Vendas saiu daqui em 10/12/2026: virou aba da Gestão de Carteiras. */}
         {/* A campanha saiu daqui em 31/out/2026: virou aba de Metas de Vendas, com
             seletor de mês. O caso "campanha" fica no estado só para não quebrar um
             link antigo que abra o painel nesse modo. */}
@@ -494,7 +493,7 @@ export default function Dashboard() {
         {/* Calculadora de Margem retirada do painel em 24/11/2026 (Flavio). O componente
             CalculadoraMargem.tsx e a rota /api/industria/precificacao continuam no codigo. */}
       </div>
-      {histView === "producao" ? (isAdmin ? <ProducaoFaturamento /> : null) : histView === "campanha" ? <CampanhaOutubro /> : histView === "historico" ? <DashboardHistory /> : histView === "diario" ? <DailyHistory /> : histView === "clientes" ? <ClientesAtivos /> : <>
+      {histView === "producao" ? (isAdmin ? <ProducaoFaturamento /> : null) : histView === "campanha" ? <CampanhaOutubro /> : histView === "historico" ? <DashboardHistory /> : histView === "diario" ? <DailyHistory /> : <>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <Card>
           <CardHeader className="pb-2"><div className="flex items-start justify-between gap-2"><CardTitle className="text-sm font-medium text-gray-500">Faturamento Efetivo (Hoje)</CardTitle><InfoDot text="Faturamento efetivo de hoje: NF-e de VENDA autorizadas hoje (nota fiscal real emitida pelo Integra 2.0), ja excluindo devolucao, troca, transferencia, remessa, bonificacao e amostra. A variacao % compara com o mesmo dia da semana passada." /></div></CardHeader>
