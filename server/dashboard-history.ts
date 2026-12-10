@@ -511,10 +511,17 @@ export function registerDashboardHistoryRoutes(app: Express): void {
       deleted_at timestamptz
     )`);
     await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_vvo_alvo ON variacao_vendas_obs (alvo_tipo, alvo_id)`);
+    // Proxima acao combinada com o cliente (separada do motivo) e origem (ex.: planilha importada).
+    await db.execute(sql`ALTER TABLE variacao_vendas_obs ADD COLUMN IF NOT EXISTS acao text`);
+    await db.execute(sql`ALTER TABLE variacao_vendas_obs ADD COLUMN IF NOT EXISTS acao_data date`);
+    await db.execute(sql`ALTER TABLE variacao_vendas_obs ADD COLUMN IF NOT EXISTS origem varchar`);
+    await db.execute(sql`ALTER TABLE variacao_vendas_obs ADD COLUMN IF NOT EXISTS origem_chave varchar`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_vvo_origem ON variacao_vendas_obs (origem_chave)`);
   })().catch((e) => { obsPronto = null; throw e; }));
   const obsAutor = (req: any) => {
     const u: any = req.realUser || req.currentUser || {};
-    return { id: String(u.id || ""), nome: [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email || "—" };
+    const admin = (req.currentUser && req.currentUser.role === "admin") || (req.realUser && req.realUser.role === "admin");
+    return { id: String(u.id || ""), nome: [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email || "—", admin: !!admin };
   };
   const isoD = (x: any) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || "")) ? String(x) : null);
   const obsBody = (b: any) => {
@@ -524,15 +531,16 @@ export function registerDashboardHistoryRoutes(app: Express): void {
     if (!motivo) throw new Error("Informe o motivo");
     let ini = isoD(b.periodoIni), fim = isoD(b.periodoFim);
     if (ini && fim && ini > fim) { const t = ini; ini = fim; fim = t; }
-    return { tipo, motivo, ini, fim, texto: String(b.texto || "").trim().slice(0, 2000) || null };
+    return { tipo, motivo, ini, fim, texto: String(b.texto || "").trim().slice(0, 2000) || null,
+      acao: String(b.acao || "").trim().slice(0, 500) || null, acaoData: isoD(b.acaoData) };
   };
-  const obsCols = sql.raw("o.id, o.alvo_tipo, o.alvo_id, o.tipo, o.motivo, to_char(o.periodo_ini,'YYYY-MM-DD') AS periodo_ini, to_char(o.periodo_fim,'YYYY-MM-DD') AS periodo_fim, o.texto, o.autor_id, o.autor_nome, o.created_at, o.updated_at");
+  const obsCols = sql.raw("o.id, o.alvo_tipo, o.alvo_id, o.tipo, o.motivo, to_char(o.periodo_ini,'YYYY-MM-DD') AS periodo_ini, to_char(o.periodo_fim,'YYYY-MM-DD') AS periodo_fim, o.texto, o.acao, to_char(o.acao_data,'YYYY-MM-DD') AS acao_data, o.origem, o.autor_id, o.autor_nome, o.created_at, o.updated_at");
 
   // Resumo para os baloes da tabela: quantidade + ultima observacao de cada cliente/rede.
   app.get("/api/dashboard2/variacao-obs/resumo", authenticateUser, async (_req, res) => {
     try {
       await obsTabela();
-      const r = (await db.execute(sql`SELECT DISTINCT ON (o.alvo_tipo, o.alvo_id) o.alvo_tipo, o.alvo_id, o.tipo, o.motivo, o.texto, o.autor_nome, o.created_at,
+      const r = (await db.execute(sql`SELECT DISTINCT ON (o.alvo_tipo, o.alvo_id) o.alvo_tipo, o.alvo_id, o.tipo, o.motivo, o.texto, o.acao, to_char(o.acao_data,'YYYY-MM-DD') AS acao_data, o.autor_nome, o.created_at,
           (COUNT(*) OVER (PARTITION BY o.alvo_tipo, o.alvo_id))::int AS n
         FROM variacao_vendas_obs o WHERE o.deleted_at IS NULL
         ORDER BY o.alvo_tipo, o.alvo_id, o.created_at DESC`)).rows;
@@ -546,7 +554,7 @@ export function registerDashboardHistoryRoutes(app: Express): void {
       await obsTabela();
       const tipo = String(req.query.tipo || ""), id = String(req.query.id || "");
       if (!["cliente", "rede"].includes(tipo) || !id) return res.status(400).json({ error: "Parâmetros inválidos" });
-      const eu = obsAutor(req).id;
+      const quem = obsAutor(req), eu = quem.id;
       const rows = (tipo === "cliente"
         ? (await db.execute(sql`SELECT ${obsCols}, NULL::text AS loja FROM variacao_vendas_obs o
             WHERE o.deleted_at IS NULL AND o.alvo_tipo = 'cliente' AND o.alvo_id = ${id} ORDER BY o.created_at DESC`)).rows
@@ -557,7 +565,7 @@ export function registerDashboardHistoryRoutes(app: Express): void {
             WHERE o.deleted_at IS NULL AND ((o.alvo_tipo = 'rede' AND o.alvo_id = ${id})
               OR (o.alvo_tipo = 'cliente' AND o.alvo_id IN (SELECT m.customer_id FROM cliente_rede_membros m WHERE m.rede_id = ${id})))
             ORDER BY o.created_at DESC`)).rows) as any[];
-      res.json({ itens: rows.map((r) => { const { autor_id, ...x } = r; return { ...x, meu: !!eu && autor_id === eu }; }) });
+      res.json({ itens: rows.map((r) => { const { autor_id, ...x } = r; return { ...x, meu: quem.admin || (!!eu && autor_id === eu) }; }) });
     } catch (e: any) { res.status(500).json({ error: (e && e.message) ? e.message : String(e) }); }
   });
 
@@ -568,8 +576,8 @@ export function registerDashboardHistoryRoutes(app: Express): void {
       const alvoTipo = String(b.alvoTipo || ""), alvoId = String(b.alvoId || "").slice(0, 80);
       if (!["cliente", "rede"].includes(alvoTipo) || !alvoId) return res.status(400).json({ error: "Cliente/rede inválido" });
       const d = obsBody(b), a = obsAutor(req);
-      const r = (await db.execute(sql`INSERT INTO variacao_vendas_obs (alvo_tipo, alvo_id, tipo, motivo, periodo_ini, periodo_fim, texto, autor_id, autor_nome)
-        VALUES (${alvoTipo}, ${alvoId}, ${d.tipo}, ${d.motivo}, ${d.ini}::date, ${d.fim}::date, ${d.texto}, ${a.id || null}, ${a.nome}) RETURNING id`)).rows as any[];
+      const r = (await db.execute(sql`INSERT INTO variacao_vendas_obs (alvo_tipo, alvo_id, tipo, motivo, periodo_ini, periodo_fim, texto, acao, acao_data, autor_id, autor_nome)
+        VALUES (${alvoTipo}, ${alvoId}, ${d.tipo}, ${d.motivo}, ${d.ini}::date, ${d.fim}::date, ${d.texto}, ${d.acao}, ${d.acaoData}::date, ${a.id || null}, ${a.nome}) RETURNING id`)).rows as any[];
       res.json({ ok: true, id: r[0] && r[0].id });
     } catch (e: any) { res.status(400).json({ error: (e && e.message) ? e.message : String(e) }); }
   });
@@ -579,8 +587,8 @@ export function registerDashboardHistoryRoutes(app: Express): void {
       await obsTabela();
       const id = Number(req.params.id) || 0, d = obsBody(req.body || {}), a = obsAutor(req);
       const r = (await db.execute(sql`UPDATE variacao_vendas_obs SET tipo = ${d.tipo}, motivo = ${d.motivo}, periodo_ini = ${d.ini}::date,
-          periodo_fim = ${d.fim}::date, texto = ${d.texto}, updated_at = now()
-        WHERE id = ${id} AND deleted_at IS NULL AND autor_id = ${a.id} RETURNING id`)).rows;
+          periodo_fim = ${d.fim}::date, texto = ${d.texto}, acao = ${d.acao}, acao_data = ${d.acaoData}::date, updated_at = now()
+        WHERE id = ${id} AND deleted_at IS NULL AND (autor_id = ${a.id} OR ${a.admin}) RETURNING id`)).rows;
       if (!r.length) return res.status(403).json({ error: "Só quem escreveu a observação pode alterá-la." });
       res.json({ ok: true });
     } catch (e: any) { res.status(400).json({ error: (e && e.message) ? e.message : String(e) }); }
@@ -591,9 +599,57 @@ export function registerDashboardHistoryRoutes(app: Express): void {
       await obsTabela();
       const id = Number(req.params.id) || 0, a = obsAutor(req);
       const r = (await db.execute(sql`UPDATE variacao_vendas_obs SET deleted_at = now()
-        WHERE id = ${id} AND deleted_at IS NULL AND autor_id = ${a.id} RETURNING id`)).rows;
+        WHERE id = ${id} AND deleted_at IS NULL AND (autor_id = ${a.id} OR ${a.admin}) RETURNING id`)).rows;
       if (!r.length) return res.status(403).json({ error: "Só quem escreveu a observação pode apagá-la." });
       res.json({ ok: true });
+    } catch (e: any) { res.status(500).json({ error: (e && e.message) ? e.message : String(e) }); }
+  });
+
+  // Importacao em lote (so' admin): liga cada item ao cliente pelo CNPJ/CPF (sem zeros a
+  // esquerda) e atribui a autoria ao vendedor que deu a informacao. Idempotente pela
+  // "chave": rodar de novo nao duplica. simular=true so' mostra o casamento, sem gravar.
+  app.post("/api/dashboard2/variacao-obs/importar", authenticateUser, async (req: any, res) => {
+    try {
+      await obsTabela();
+      if (!obsAutor(req).admin) return res.status(403).json({ error: "Só administrador importa observações." });
+      const b = req.body || {}, simular = b.simular !== false;
+      const itens: any[] = Array.isArray(b.itens) ? b.itens.slice(0, 1000) : [];
+      const tr = "ÁÀÉÍÓÚÃÕÂÊÔÇáàéíóúãõâêôç", to = "AAEIOUAOAEOCaaeiouaoaeoc";
+      const vendCache: Record<string, { id: string | null; nome: string }> = {};
+      const out: any[] = [];
+      for (const it of itens) {
+        const chave = String(it.chave || "").slice(0, 120);
+        const doc = String(it.doc || "").replace(/[^0-9]/g, "").replace(/^0+/, "");
+        const res1: any = { chave, cliente: it.nomeCliente || "" };
+        try {
+          const d = obsBody(it);
+          if (!chave || !doc) { out.push({ ...res1, status: "sem_chave_ou_doc" }); continue; }
+          const cs = (await db.execute(sql`SELECT c.id, COALESCE(NULLIF(c.fantasy_name,''), c.name) AS nome,
+              (c.is_active IS TRUE AND EXISTS (SELECT 1 FROM active_customers ac WHERE ac.customer_id = c.id AND ac.is_active IS TRUE)) AS ativo
+            FROM customers c
+            WHERE ltrim(regexp_replace(COALESCE(NULLIF(c.cnpj,''), NULLIF(c.cpf,''), ''), '[^0-9]', '', 'g'), '0') = ${doc}
+            ORDER BY 3 DESC, c.is_active DESC NULLS LAST LIMIT 1`)).rows as any[];
+          if (!cs.length) { out.push({ ...res1, status: "cliente_nao_encontrado" }); continue; }
+          const v = String(it.vendedor || "").trim();
+          if (v && !vendCache[v]) {
+            const us = (await db.execute(sql`SELECT id, NULLIF(TRIM(COALESCE(first_name,'')||' '||COALESCE(last_name,'')),'') AS nome FROM users
+              WHERE is_active IS NOT FALSE AND lower(translate(COALESCE(first_name,''), ${tr}, ${to})) = lower(translate(${v}, ${tr}, ${to}))`)).rows as any[];
+            vendCache[v] = us.length === 1 ? { id: String(us[0].id), nome: us[0].nome || v } : { id: null, nome: v };
+          }
+          const autor = vendCache[v] || { id: null, nome: v || "—" };
+          const ja = (await db.execute(sql`SELECT id FROM variacao_vendas_obs WHERE origem_chave = ${chave} AND deleted_at IS NULL LIMIT 1`)).rows as any[];
+          const base = { ...res1, clienteId: cs[0].id, clienteNome: cs[0].nome, ativo: !!cs[0].ativo, autor: autor.nome, autorAchado: !!autor.id };
+          if (ja.length) { out.push({ ...base, status: "ja_existia" }); continue; }
+          if (simular) { out.push({ ...base, status: "simulado" }); continue; }
+          await db.execute(sql`INSERT INTO variacao_vendas_obs (alvo_tipo, alvo_id, tipo, motivo, periodo_ini, periodo_fim, texto, acao, acao_data, autor_id, autor_nome, origem, origem_chave)
+            VALUES ('cliente', ${String(cs[0].id)}, ${d.tipo}, ${d.motivo}, ${d.ini}::date, ${d.fim}::date, ${d.texto}, ${d.acao}, ${d.acaoData}::date,
+              ${autor.id}, ${autor.nome}, ${String(it.origem || "").slice(0, 200) || null}, ${chave})`);
+          out.push({ ...base, status: "inserido" });
+        } catch (e: any) { out.push({ ...res1, status: "erro", erro: (e && e.message) || String(e) }); }
+      }
+      const cont: Record<string, number> = {};
+      for (const o of out) cont[o.status] = (cont[o.status] || 0) + 1;
+      res.json({ ok: true, simular, contagem: cont, itens: out });
     } catch (e: any) { res.status(500).json({ error: (e && e.message) ? e.message : String(e) }); }
   });
 
