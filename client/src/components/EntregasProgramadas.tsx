@@ -1,0 +1,337 @@
+// ============================================================================
+// ENTREGAS PROGRAMADAS (Dashboard, 11/12/2026 — pedido do Flavio)
+// ----------------------------------------------------------------------------
+// 1) Calendario de entregas por cidade: rotas montadas pela Logistica de hoje
+//    em diante + resumo "Fora de rota". Todos os perfis veem tudo.
+// 2) Pedidos por cliente: cliente, vendedor, NF (abre os produtos), valor,
+//    entrega, cidade e status do pipeline. Gestor ve todos; vendedor ve so os seus
+//    (o filtro e aplicado no servidor).
+// Fonte: GET /api/dashboard/entregas-programadas
+// ============================================================================
+
+import { useMemo, useState } from "react";
+import { useQuery } from "@/lib/queryClient";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CalendarDays, Search, X } from "lucide-react";
+
+interface Produto { nome: string; qtd: number; unit: number; total: number }
+interface Pedido {
+  id: string; cliente: string; vendedorId: string | null; vendedor: string;
+  nf: string | null; pedido: string | null; valor: number; stage: string; cidade: string;
+  grupo: "hoje" | "programado" | "fora"; rotaData: string | null; motorista: string | null;
+  parada: number | null; paradaStatus: string | null; produtos: Produto[];
+}
+interface Dia { data: string; hoje: boolean; motoristas: string[]; criadaEm: string | null; cidades: { cidade: string; clientes: number }[] }
+interface Resposta {
+  hoje: string; gestor: boolean; calendario: Dia[];
+  fora: { pedidos: number; valor: number; cidades: { cidade: string; pedidos: number }[] };
+  pedidos: Pedido[];
+}
+
+const brl = (n: any) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(n) || 0);
+const num = (n: number) => (Number(n) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const SEM = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+// Data pura (YYYY-MM-DD): meio-dia evita o fuso puxar para o dia anterior.
+const diaCurto = (d: string) => {
+  const x = new Date(`${d.slice(0, 10)}T12:00:00`);
+  return `${SEM[x.getDay()]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
+};
+const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+const horaCriada = (iso: string | null) => {
+  if (!iso) return "";
+  const x = new Date(iso);
+  if (isNaN(x.getTime())) return "";
+  return x.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(",", "");
+};
+const norm = (s: string) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+const STATUS: Record<string, { label: string; cls: string }> = {
+  pedido: { label: "Pedido", cls: "bg-gray-100 text-gray-700" },
+  a_faturar: { label: "A faturar", cls: "bg-amber-100 text-amber-800" },
+  faturado: { label: "Faturado", cls: "bg-violet-100 text-violet-800" },
+  impresso: { label: "Impresso", cls: "bg-violet-100 text-violet-800" },
+  outras_cidades: { label: "Outras cidades", cls: "bg-orange-100 text-orange-800" },
+  em_rota: { label: "Em rota", cls: "bg-blue-100 text-blue-800" },
+  em_rota_bsb: { label: "Em rota BSB", cls: "bg-blue-100 text-blue-800" },
+  entregue: { label: "Entregue", cls: "bg-green-100 text-green-800" },
+  devolvido: { label: "Devolvido", cls: "bg-red-100 text-red-800" },
+  devolvida: { label: "Devolvido", cls: "bg-red-100 text-red-800" },
+};
+const ORDEM_GRUPO: Record<string, number> = { hoje: 0, programado: 1, fora: 2 };
+
+type Filtro = "todos" | "hoje" | "programado" | "fora";
+
+export default function EntregasProgramadas() {
+  const { data, isLoading, error } = useQuery<Resposta>({
+    queryKey: ["entregas-programadas"],
+    queryFn: async () => {
+      const r = await fetch(`/api/dashboard/entregas-programadas`, { credentials: "include" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.message || `Erro ${r.status}`);
+      return r.json();
+    },
+    refetchInterval: 5 * 60 * 1000,
+  });
+
+  const [filtro, setFiltro] = useState<Filtro>("todos");
+  const [dia, setDia] = useState<string | null>(null);
+  const [cidade, setCidade] = useState("");
+  const [vendedor, setVendedor] = useState("");
+  const [busca, setBusca] = useState("");
+  const [limite, setLimite] = useState(50);
+  const [aberto, setAberto] = useState<Pedido | null>(null);
+
+  const pedidos = data?.pedidos || [];
+  const gestor = !!data?.gestor;
+
+  const vendedores = useMemo(() => Array.from(new Set(pedidos.map((p) => p.vendedor).filter(Boolean))).sort(), [pedidos]);
+  const cidades = useMemo(() => Array.from(new Set(pedidos.map((p) => p.cidade).filter(Boolean))).sort(), [pedidos]);
+
+  // Filtros que valem para os contadores (vendedor, cidade, busca), sem o filtro de grupo/dia.
+  const base = useMemo(() => {
+    const q = norm(busca.trim());
+    const qDig = busca.replace(/\D/g, "");
+    return pedidos.filter((p) => {
+      if (vendedor && p.vendedor !== vendedor) return false;
+      if (cidade && p.cidade !== cidade) return false;
+      if (q) {
+        const okNome = norm(p.cliente).includes(q);
+        const okNf = norm(`${p.nf || ""} ${p.pedido || ""}`).includes(q) || (qDig.length >= 3 && String(p.nf || "").replace(/\D/g, "").includes(qDig));
+        if (!okNome && !okNf) return false;
+      }
+      return true;
+    });
+  }, [pedidos, vendedor, cidade, busca]);
+
+  const contagem = useMemo(() => ({
+    todos: base.length,
+    hoje: base.filter((p) => p.grupo === "hoje").length,
+    programado: base.filter((p) => p.grupo === "programado").length,
+    fora: base.filter((p) => p.grupo === "fora").length,
+  }), [base]);
+
+  const lista = useMemo(() => {
+    let l = base;
+    if (dia) l = l.filter((p) => p.grupo !== "fora" && p.rotaData === dia);
+    else if (filtro !== "todos") l = l.filter((p) => p.grupo === filtro);
+    return [...l].sort((a, b) =>
+      (ORDEM_GRUPO[a.grupo] - ORDEM_GRUPO[b.grupo]) ||
+      String(a.rotaData || "").localeCompare(String(b.rotaData || "")) ||
+      a.cidade.localeCompare(b.cidade) ||
+      a.cliente.localeCompare(b.cliente));
+  }, [base, filtro, dia]);
+
+  const escolherCidadeDia = (d: string | null, c: string) => {
+    setCidade(c);
+    if (d) { setDia(d); setFiltro("todos"); } else { setDia(null); setFiltro("fora"); }
+    setLimite(50);
+  };
+  const limparFiltros = () => { setDia(null); setCidade(""); setVendedor(""); setBusca(""); setFiltro("todos"); setLimite(50); };
+
+  const entregaTexto = (p: Pedido) => {
+    if (p.grupo === "hoje") return <span><strong>Hoje</strong>{p.motorista ? ` · ${p.motorista}` : ""}{p.parada ? ` · parada ${p.parada}` : ""}</span>;
+    if (p.grupo === "programado" && p.rotaData) return <span>{diaCurto(p.rotaData)}{p.motorista ? ` · ${p.motorista}` : ""}</span>;
+    if (p.rotaData) return <span className="text-amber-700 font-medium">Rota de {ddmm(p.rotaData)}{p.motorista ? ` · ${p.motorista}` : ""}</span>;
+    return <span className="text-red-700 font-semibold">Sem rota</span>;
+  };
+
+  const tabCls = (ativo: boolean) =>
+    `h-9 px-3 text-sm border-l first:border-l-0 border-gray-300 ${ativo ? "bg-gray-900 text-white font-semibold" : "bg-white text-gray-700 hover:bg-gray-50"}`;
+  const temFiltro = !!(dia || cidade || vendedor || busca || filtro !== "todos");
+
+  return (
+    <Card className="border-blue-300" data-testid="card-entregas-programadas">
+      <CardHeader className="pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2"><CalendarDays className="h-4 w-4 text-blue-600" />Entregas programadas</CardTitle>
+            <div className="text-xs text-gray-500">Onde a Logística programou entregar, por dia e cidade, e a situação de cada pedido.</div>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            {gestor && (
+              <label className="flex flex-col text-[11px] text-gray-500">Vendedor
+                <select value={vendedor} onChange={(e) => { setVendedor(e.target.value); setLimite(50); }} className="h-9 border rounded-md px-2 text-sm text-gray-900 bg-white min-w-[140px]" data-testid="ep-vendedor">
+                  <option value="">Todos</option>
+                  {vendedores.map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="flex flex-col text-[11px] text-gray-500">Cidade
+              <select value={cidade} onChange={(e) => { setCidade(e.target.value); setLimite(50); }} className="h-9 border rounded-md px-2 text-sm text-gray-900 bg-white min-w-[160px]" data-testid="ep-cidade">
+                <option value="">Todas</option>
+                {cidades.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col text-[11px] text-gray-500">Buscar
+              <span className="relative">
+                <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                <input value={busca} onChange={(e) => { setBusca(e.target.value); setLimite(50); }} placeholder="Cliente ou NF" className="h-9 border rounded-md pl-7 pr-2 text-sm w-44" data-testid="ep-busca" />
+              </span>
+            </label>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {isLoading ? (
+          <div className="text-sm text-gray-500">Carregando entregas…</div>
+        ) : error ? (
+          <div className="text-sm text-red-600">Erro ao carregar: {(error as any)?.message}</div>
+        ) : (
+          <>
+            {/* Calendario por cidade (todos veem tudo) */}
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-sm font-semibold text-gray-700">Calendário de entregas por cidade</span>
+                <span className="text-[11px] font-semibold text-green-800 bg-green-100 rounded-full px-2 py-0.5">Todos veem tudo</span>
+              </div>
+              <div className="flex gap-3 overflow-x-auto pb-1">
+                {(data?.calendario || []).map((d) => (
+                  <div key={d.data} className={`min-w-[220px] flex-1 rounded-lg p-3 flex flex-col gap-2 ${d.hoje ? "border-2 border-gray-900" : "border border-gray-200"} ${dia === d.data ? "ring-2 ring-blue-500" : ""}`}>
+                    <div className="flex items-center justify-between">
+                      <button type="button" className="font-bold text-[15px] hover:underline" onClick={() => { setDia(dia === d.data ? null : d.data); setCidade(""); setFiltro("todos"); }}>{diaCurto(d.data)}</button>
+                      {d.hoje && <span className="text-[10px] font-bold text-white bg-gray-900 rounded-full px-2 py-0.5">HOJE</span>}
+                    </div>
+                    <div className="flex flex-col gap-1 text-sm">
+                      {d.cidades.map((c, i) => (
+                        <button key={c.cidade} type="button" onClick={() => escolherCidadeDia(d.data, c.cidade)}
+                          className={`flex justify-between gap-2 text-left rounded px-1 -mx-1 hover:bg-blue-50 ${dia === d.data && cidade === c.cidade ? "bg-blue-50" : ""}`}>
+                          <span className="font-semibold">{c.cidade}</span>
+                          <span className="text-gray-500">{c.clientes}{i === 0 ? (c.clientes === 1 ? " cliente" : " clientes") : ""}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="text-[11px] text-gray-500 border-t pt-1.5 mt-auto">
+                      {d.motoristas.join(" · ") || "Sem motorista"}{d.criadaEm ? ` · programado ${horaCriada(d.criadaEm)}` : ""}
+                    </div>
+                  </div>
+                ))}
+                {(data?.calendario || []).length === 0 && (
+                  <div className="min-w-[220px] flex-1 rounded-lg border border-gray-200 p-3 text-sm text-gray-500">Nenhuma rota programada de hoje em diante.</div>
+                )}
+                <div className="min-w-[220px] flex-1 rounded-lg border border-red-300 bg-red-50 p-3 flex flex-col gap-2">
+                  <button type="button" className="font-bold text-[15px] text-red-800 text-left hover:underline" onClick={() => { setDia(null); setCidade(""); setFiltro("fora"); }}>Fora de rota</button>
+                  <div className="flex flex-col gap-1 text-sm text-red-900">
+                    {(data?.fora.cidades || []).slice(0, 6).map((c) => (
+                      <button key={c.cidade} type="button" onClick={() => escolherCidadeDia(null, c.cidade)} className="flex justify-between gap-2 text-left rounded px-1 -mx-1 hover:bg-red-100">
+                        <span className="font-semibold">{c.cidade}</span><span>{c.pedidos}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="text-[11px] text-red-800 border-t border-red-200 pt-1.5 mt-auto">{data?.fora.pedidos || 0} pedidos sem rota · {brl(data?.fora.valor)}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Pedidos por cliente (vendedor ve so os seus) */}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-gray-700">Pedidos por cliente</span>
+                  <span className="text-[11px] font-semibold text-amber-800 bg-amber-100 rounded-full px-2 py-0.5">{gestor ? "Todos os vendedores" : "Somente os seus clientes"}</span>
+                  {dia && <span className="text-[11px] font-semibold text-blue-800 bg-blue-100 rounded-full px-2 py-0.5">{diaCurto(dia)}{cidade ? ` · ${cidade}` : ""}</span>}
+                  {temFiltro && <button type="button" onClick={limparFiltros} className="text-xs text-blue-700 hover:underline flex items-center gap-0.5"><X className="h-3 w-3" />limpar filtros</button>}
+                </div>
+                <div role="group" aria-label="Filtro de entrega" className="flex flex-wrap border border-gray-300 rounded-md overflow-hidden">
+                  {([["todos", "Todos"], ["hoje", "Hoje"], ["programado", "Programados"], ["fora", "Fora de rota"]] as [Filtro, string][]).map(([k, l]) => (
+                    <button key={k} type="button" className={tabCls(!dia && filtro === k)} onClick={() => { setDia(null); setFiltro(k); setLimite(50); }} data-testid={`ep-tab-${k}`}>
+                      {l} · {contagem[k]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="border rounded-lg overflow-x-auto">
+                <table className="w-full text-sm min-w-[980px]">
+                  <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-600">
+                    <tr>
+                      <th className="text-left px-3 py-2 w-[24%]">Cliente</th>
+                      {gestor && <th className="text-left px-3 py-2">Vendedor</th>}
+                      <th className="text-left px-3 py-2">NF</th>
+                      <th className="text-right px-3 py-2">Valor</th>
+                      <th className="text-left px-3 py-2">Entrega</th>
+                      <th className="text-left px-3 py-2">Cidade</th>
+                      <th className="text-left px-3 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lista.slice(0, limite).map((p) => {
+                      const st = STATUS[p.stage] || { label: p.stage, cls: "bg-gray-100 text-gray-700" };
+                      const doc = p.nf || p.pedido || "—";
+                      return (
+                        <tr key={p.id} className="border-t hover:bg-gray-50">
+                          <td className="px-3 py-2 font-semibold">{p.cliente}</td>
+                          {gestor && <td className="px-3 py-2">{p.vendedor || "—"}</td>}
+                          <td className="px-3 py-2">
+                            <button type="button" onClick={() => setAberto(p)} className="font-semibold text-blue-700 hover:underline" title="Ver produtos desta entrega" data-testid={`ep-nf-${p.id}`}>{doc}</button>
+                          </td>
+                          <td className="px-3 py-2 text-right whitespace-nowrap">{brl(p.valor)}</td>
+                          <td className="px-3 py-2 whitespace-nowrap">{entregaTexto(p)}</td>
+                          <td className="px-3 py-2">{p.cidade}</td>
+                          <td className="px-3 py-2"><span className={`rounded px-2 py-0.5 text-xs font-bold whitespace-nowrap ${st.cls}`}>{st.label}</span></td>
+                        </tr>
+                      );
+                    })}
+                    {lista.length === 0 && (
+                      <tr><td colSpan={gestor ? 7 : 6} className="px-3 py-6 text-center text-gray-500">Nenhum pedido neste filtro.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex flex-wrap justify-between gap-2 mt-2 text-xs text-gray-500">
+                <span>{Math.min(limite, lista.length)} de {lista.length} pedidos · {brl(lista.reduce((s, p) => s + p.valor, 0))} · ordem: hoje → próximos dias → fora de rota. Sem NF, aparece o nº do pedido.</span>
+                {lista.length > limite && <button type="button" onClick={() => setLimite(lista.length)} className="font-semibold text-blue-700 hover:underline">Ver todos</button>}
+              </div>
+            </div>
+          </>
+        )}
+      </CardContent>
+
+      <Dialog open={!!aberto} onOpenChange={(o) => { if (!o) setAberto(null); }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-auto">
+          {aberto && (() => {
+            const q350 = aberto.produtos.filter((p) => /350/.test(p.nome)).reduce((s, p) => s + p.qtd, 0);
+            const q900 = aberto.produtos.filter((p) => /900/.test(p.nome)).reduce((s, p) => s + p.qtd, 0);
+            const qtd = aberto.produtos.reduce((s, p) => s + p.qtd, 0);
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle>{aberto.nf || aberto.pedido || "Pedido"} · {aberto.cliente}</DialogTitle>
+                  <div className="text-sm text-gray-500">
+                    {aberto.vendedor || "—"} · {aberto.cidade} · {aberto.grupo === "hoje" ? "Hoje" : aberto.rotaData ? diaCurto(aberto.rotaData) : "Sem rota"}
+                    {aberto.motorista ? ` com ${aberto.motorista}` : ""}{aberto.parada ? ` (parada ${aberto.parada})` : ""}
+                  </div>
+                </DialogHeader>
+                {aberto.produtos.length === 0 ? (
+                  <div className="text-sm text-gray-500">Este pedido não tem produtos registrados.</div>
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead className="bg-gray-50 text-[11px] uppercase text-gray-600">
+                      <tr><th className="text-left px-2 py-1.5">Produto</th><th className="text-right px-2 py-1.5">Qtd</th><th className="text-right px-2 py-1.5">Unit.</th><th className="text-right px-2 py-1.5">Total</th></tr>
+                    </thead>
+                    <tbody>
+                      {aberto.produtos.map((p, i) => (
+                        <tr key={i} className="border-t">
+                          <td className="px-2 py-1.5">{p.nome.replace(/^SUCO MISTO DE FRUTA\s*-\s*/i, "")}</td>
+                          <td className="px-2 py-1.5 text-right">{p.qtd}</td>
+                          <td className="px-2 py-1.5 text-right">{num(p.unit)}</td>
+                          <td className="px-2 py-1.5 text-right">{num(p.total)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-gray-50 border-t-2">
+                      <tr>
+                        <td className="px-2 py-1.5 text-gray-600">{[q350 ? `${q350} × 350 ml` : "", q900 ? `${q900} × 900 ml` : ""].filter(Boolean).join(" · ") || "Total"}</td>
+                        <td className="px-2 py-1.5 text-right font-bold">{qtd}</td>
+                        <td />
+                        <td className="px-2 py-1.5 text-right font-bold">{brl(aberto.valor)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                )}
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+    </Card>
+  );
+}

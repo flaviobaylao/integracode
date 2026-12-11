@@ -18,7 +18,7 @@ import ProducaoFaturamento from "./ProducaoFaturamento";
 import DashboardHistory from "./DashboardHistory";
 import DailyHistory from "./DailyHistory";
 import CampanhaOutubro from "./CampanhaOutubro";
-import EntregasSemanais from "./EntregasSemanais";
+import EntregasProgramadas from "./EntregasProgramadas";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
@@ -191,7 +191,6 @@ export default function Dashboard() {
   const [histView, setHistView] = useState<"painel" | "historico" | "diario" | "clientes" | "campanha" | "producao" | "precificacao">("painel");
   const { user } = useAuth();
   const isAdmin = (user as any)?.role === "admin";
-  const podeVerEntregas = ["admin", "coordinator", "administrative", "industria"].includes(String((user as any)?.role || ""));
 
   const stats = data?.stats || {};
   const ov = data?.ordersOverview || {};
@@ -584,7 +583,7 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {podeVerEntregas && <EntregasSemanais modo="gestao" />}
+      {/* "Valor entregue por semana" saiu do Dashboard em 11/12/2026: agora fica em Logistica > Fluxo de Entregas. */}
 
       <div className="relative rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 flex items-center justify-between gap-4">
         <div className="absolute top-2 right-2"><InfoDot text="Projeção de faturamento do mês = faturamento já realizado + previsão dos pedidos que ainda devem entrar até o fim do mês. A previsão é por cliente da carteira: para cada cliente com histórico, calculamos a periodicidade de compra (intervalo médio entre pedidos, ponderado por recência), o dia da semana mais frequente e o ticket médio (ponderado por recência) dos últimos ~3 meses, e projetamos os próximos pedidos nos dias previstos, creditando ao dono da carteira. O botão Previsões liga/desliga a exibição desses valores nas células (em lilás); somados ao realizado, compõem a projeção. Abaixo, a linha 'Linear (dias úteis seg-sex)' é uma segunda estimativa, mais simples: extrapola o realizado pelo ritmo médio dos dias úteis (seg-sex) já decorridos no mês — realizado dividido pelos dias úteis decorridos, multiplicado pelo total de dias úteis do mês. Serve de referência rápida; a projeção principal (por carteira) tende a ser mais precisa por somar pedido a pedido previsto por cliente." /></div>
@@ -722,6 +721,9 @@ export default function Dashboard() {
           <div className="text-[10px] text-gray-400 mt-1">Faturamento diario (seg a dom) por semana do mes vigente, domingos inclusos. Colunas de dia em R$ sem centavos; subtotais e mensal em R$. A projecao linear usa o realizado do mes inteiro (com domingos) sobre a contagem de dias uteis seg-sex.</div>
         </CardContent>
       </Card>
+
+      {/* Entregas programadas (11/12/2026): entre "Comparativo por Vendedor" e "Pedidos e Notas Fiscais". */}
+      <EntregasProgramadas />
 
       {/* Box de qualidade do cadastro (telefone) removido do Dashboard em 22/10/2026. */}
       <Card>
