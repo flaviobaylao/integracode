@@ -544,6 +544,7 @@ export default function IntegraChat() {
     { icone: Users, rotulo: "Atendentes", rota: "/telemarketing/agentes" },
     { icone: Bot, rotulo: "Agentes de IA", rota: "/admin/agentes" },
     { icone: BarChart3, rotulo: "Relatórios", rota: "/relatorios" },
+    { icone: Phone, rotulo: "Conexões do WhatsApp", rota: "/chat/conexoes" },
     { icone: Settings, rotulo: "Configurações", rota: "/admin/system" },
   ];
 
