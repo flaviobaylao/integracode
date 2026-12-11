@@ -103,10 +103,21 @@ export function registerWaCloud(app: Express) {
     if (!waba || !token) return res.status(400).json({ error: "Falta WABA ou token" });
     try {
       const h = { Authorization: `Bearer ${token}` };
-      const r = await fetch(`https://graph.facebook.com/${GV()}/${waba}/subscribed_apps`, { method: "POST", headers: h, signal: AbortSignal.timeout(15000) });
+      const r = await fetch(`https://graph.facebook.com/${GV()}/${waba}/subscribed_apps`, { method: "POST", headers: h, signal: AbortSignal.timeout(60000) });
       const d = await r.json().catch(() => ({}));
-      const l = await fetch(`https://graph.facebook.com/${GV()}/${waba}/subscribed_apps`, { headers: h, signal: AbortSignal.timeout(15000) });
+      const l = await fetch(`https://graph.facebook.com/${GV()}/${waba}/subscribed_apps`, { headers: h, signal: AbortSignal.timeout(30000) });
       res.status(r.ok ? 200 : 502).json({ inscricao: d, appsInscritos: await l.json().catch(() => null) });
+    } catch (e: any) { res.status(502).json({ error: e?.message || String(e) }); }
+  });
+
+  app.get("/api/wa/apps-inscritos", authenticateUser, async (req: Request, res: Response) => {
+    const u = (req as any).currentUser;
+    if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
+    const waba = process.env.WA_WABA_ID || process.env.META_WABA_ID, token = process.env.WA_CLOUD_TOKEN;
+    if (!waba || !token) return res.status(400).json({ error: "Falta WABA ou token" });
+    try {
+      const l = await fetch(`https://graph.facebook.com/${GV()}/${waba}/subscribed_apps`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
+      res.json(await l.json().catch(() => null));
     } catch (e: any) { res.status(502).json({ error: e?.message || String(e) }); }
   });
 
