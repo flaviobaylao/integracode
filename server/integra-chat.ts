@@ -4,12 +4,63 @@ import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
 
 // Integra Chat (tela no estilo Umbler).
-// A lista de conversas do Umbler mostra a previa da ultima mensagem, quem mandou e o
-// status de entrega. A rota /api/chat/conversations nao traz isso, e mexer nela afeta o
-// chat antigo; por isso a previa vem desta rota separada, consultada junto com a lista.
+//
+// Abas como no Umbler:
+//  - Entrada     = toda conversa aberta;
+//  - Esperando   = aberta e com a ultima mensagem do cliente (esperando resposta nossa);
+//  - Finalizados = finalizada por um atendente no Integra Chat.
+// O status do chat antigo (chat_conversations.status) e mudado sozinho por rotinas da IA
+// e nao serve para isso; por isso o estado fica numa tabela propria. Mensagem do cliente
+// depois da finalizacao reabre a conversa (como no Umbler).
+//
+// Notas internas ficam em tabela propria, fora de chat_messages: varias rotinas da IA leem
+// chat_messages para saber quem respondeu por ultimo, e uma nota nao e resposta ao cliente.
+
+let pronto: Promise<void> | null = null;
+function garantirTabelas() {
+  if (!pronto) {
+    pronto = (async () => {
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_estado (
+        conversation_id varchar PRIMARY KEY,
+        finalizada_em timestamptz NOT NULL DEFAULT now(),
+        finalizada_por varchar
+      )`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_notas (
+        id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+        conversation_id varchar NOT NULL,
+        autor_id varchar,
+        autor_nome varchar,
+        texto text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS integra_chat_notas_conv ON integra_chat_notas (conversation_id, created_at)`);
+      // Carga inicial, uma vez so: conversa sem movimento ha mais de 7 dias comeca finalizada,
+      // para a Entrada nao abrir com todo o historico.
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_meta (chave varchar PRIMARY KEY, valor text)`);
+      const ja: any = await db.execute(sql`SELECT 1 FROM integra_chat_meta WHERE chave = 'carga_inicial'`);
+      if (!ja?.rows?.length) {
+        await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por)
+          SELECT id, COALESCE(last_message_time, created_at, now()), 'carga-inicial'
+            FROM chat_conversations
+           WHERE COALESCE(last_message_time, created_at) < now() - interval '7 days'
+          ON CONFLICT (conversation_id) DO NOTHING`);
+        await db.execute(sql`INSERT INTO integra_chat_meta (chave, valor) VALUES ('carga_inicial', now()::text) ON CONFLICT DO NOTHING`);
+      }
+    })().catch((e) => { pronto = null; throw e; });
+  }
+  return pronto;
+}
+
+function nomeUsuario(u: any) {
+  return (`${u?.firstName || ""} ${u?.lastName || ""}`.trim()) || u?.name || u?.username || u?.email || "Atendente";
+}
+
 export function registerIntegraChat(app: Express): void {
+  garantirTabelas().catch((e) => console.error("[INTEGRA-CHAT] tabelas:", e?.message || e));
+
   app.get("/api/integra-chat/previews", authenticateUser, async (req, res) => {
     try {
+      await garantirTabelas();
       const dias = Math.min(Math.max(parseInt(String(req.query.dias || "120"), 10) || 120, 1), 730);
       const r: any = await db.execute(sql`
         SELECT DISTINCT ON (conversation_id)
@@ -22,19 +73,68 @@ export function registerIntegraChat(app: Express): void {
       const out: Record<string, any> = {};
       for (const m of (r?.rows || [])) {
         out[m.conversation_id] = {
-          senderType: m.sender_type,
-          senderId: m.sender_id,
-          messageType: m.message_type,
-          ack: m.ack ?? 0,
-          createdAt: m.created_at,
-          content: m.content || "",
-          filename: m.filename || "",
+          senderType: m.sender_type, senderId: m.sender_id, messageType: m.message_type,
+          ack: m.ack ?? 0, createdAt: m.created_at, content: m.content || "", filename: m.filename || "",
         };
       }
-      res.json({ previews: out });
+      const e: any = await db.execute(sql`SELECT conversation_id, finalizada_em FROM integra_chat_estado`);
+      const finalizadas: Record<string, string> = {};
+      for (const x of (e?.rows || [])) finalizadas[x.conversation_id] = x.finalizada_em;
+      res.json({ previews: out, finalizadas });
     } catch (e: any) {
       console.error("[INTEGRA-CHAT] previews:", e?.message || e);
       res.status(500).json({ error: "Erro ao carregar prévias" });
+    }
+  });
+
+  // Finalizar / reabrir (botao do topo da conversa)
+  app.post("/api/integra-chat/conversations/:id/finalizar", authenticateUser, async (req, res) => {
+    try {
+      await garantirTabelas();
+      const id = String(req.params.id);
+      const user = (req as any).currentUser || (req as any).user;
+      const finalizar = req.body?.finalizar !== false;
+      if (finalizar) {
+        await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por)
+          VALUES (${id}, now(), ${user?.id || null})
+          ON CONFLICT (conversation_id) DO UPDATE SET finalizada_em = now(), finalizada_por = EXCLUDED.finalizada_por`);
+        await db.execute(sql`UPDATE chat_conversations SET status = 'resolved', updated_at = now() WHERE id = ${id}`);
+      } else {
+        await db.execute(sql`DELETE FROM integra_chat_estado WHERE conversation_id = ${id}`);
+        await db.execute(sql`UPDATE chat_conversations SET status = 'in-progress', updated_at = now() WHERE id = ${id} AND status = 'resolved'`);
+      }
+      res.json({ success: true, finalizada: finalizar });
+    } catch (e: any) {
+      console.error("[INTEGRA-CHAT] finalizar:", e?.message || e);
+      res.status(500).json({ error: "Não foi possível alterar a conversa" });
+    }
+  });
+
+  // Notas internas (aba "Notas" do campo de envio). Nao vao para o cliente.
+  app.get("/api/integra-chat/conversations/:id/notas", authenticateUser, async (req, res) => {
+    try {
+      await garantirTabelas();
+      const r: any = await db.execute(sql`SELECT id, autor_id, autor_nome, texto, created_at FROM integra_chat_notas
+        WHERE conversation_id = ${String(req.params.id)} ORDER BY created_at`);
+      res.json({ notas: (r?.rows || []).map((n: any) => ({ id: n.id, autorId: n.autor_id, autorNome: n.autor_nome, texto: n.texto, createdAt: n.created_at })) });
+    } catch (e: any) {
+      res.status(500).json({ error: "Erro ao carregar notas" });
+    }
+  });
+  app.post("/api/integra-chat/conversations/:id/notas", authenticateUser, async (req, res) => {
+    try {
+      await garantirTabelas();
+      const texto = String(req.body?.texto || "").trim();
+      if (!texto) return res.status(400).json({ error: "Escreva a nota" });
+      if (texto.length > 5000) return res.status(400).json({ error: "Nota muito longa" });
+      const user = (req as any).currentUser || (req as any).user;
+      const r: any = await db.execute(sql`INSERT INTO integra_chat_notas (conversation_id, autor_id, autor_nome, texto)
+        VALUES (${String(req.params.id)}, ${user?.id || null}, ${nomeUsuario(user)}, ${texto})
+        RETURNING id, created_at`);
+      res.json({ success: true, id: r?.rows?.[0]?.id });
+    } catch (e: any) {
+      console.error("[INTEGRA-CHAT] nota:", e?.message || e);
+      res.status(500).json({ error: "Nota não salva" });
     }
   });
 }
