@@ -260,17 +260,18 @@ export default function EntregasProgramadas() {
                   ))}
                 </div>
               </div>
-              <div className="border rounded-lg overflow-x-auto">
+              {/* Lista rola dentro da caixa; o cabecalho da tabela fica congelado no topo. */}
+              <div className="border rounded-lg overflow-auto max-h-[65vh]" data-testid="ep-lista">
                 <table className="w-full text-sm min-w-[980px]">
-                  <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-600">
+                  <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-600 sticky top-0 z-10 shadow-[0_1px_0_0_#e5e7eb]">
                     <tr>
-                      <th className="text-left px-3 py-2 w-[24%]">Cliente</th>
-                      {gestor && <th className="text-left px-3 py-2">Vendedor</th>}
-                      <th className="text-left px-3 py-2">NF</th>
-                      <th className="text-right px-3 py-2">Valor</th>
-                      <th className="text-left px-3 py-2">Entrega</th>
-                      <th className="text-left px-3 py-2">Cidade</th>
-                      <th className="text-left px-3 py-2">Status</th>
+                      <th className="text-left px-3 py-2 w-[24%] bg-gray-50">Cliente</th>
+                      {gestor && <th className="text-left px-3 py-2 bg-gray-50">Vendedor</th>}
+                      <th className="text-left px-3 py-2 bg-gray-50">NF</th>
+                      <th className="text-right px-3 py-2 bg-gray-50">Valor</th>
+                      <th className="text-left px-3 py-2 bg-gray-50">Entrega</th>
+                      <th className="text-left px-3 py-2 bg-gray-50">Cidade</th>
+                      <th className="text-left px-3 py-2 bg-gray-50">Status</th>
                     </tr>
                   </thead>
                   <tbody>
