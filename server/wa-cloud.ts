@@ -3,7 +3,7 @@
 // Variaveis (Railway):
 //   WA_CLOUD_TOKEN        token permanente do usuario do sistema (o Flavio cola; nunca vai para o codigo)
 //   WA_PHONE_NUMBER_ID    id do numero 1841 na Meta
-//   WA_APP_SECRET         segredo do app da Meta (valida a assinatura do webhook)
+//   WA_APP_SECRET         segredo do app da Meta (valida a assinatura do webhook); sem ele usa IG_APP_SECRET (mesmo app)
 //   WA_VERIFY_TOKEN       texto combinado na configuracao do webhook
 //   WA_GRAPH_VERSION      opcional (padrao v21.0)
 //
@@ -21,7 +21,8 @@ const GV = () => process.env.WA_GRAPH_VERSION || "v21.0";
 const ultimos: any[] = [];
 
 function assinaturaValida(req: Request, raw: string) {
-  const segredo = process.env.WA_APP_SECRET;
+  // O WhatsApp foi adicionado ao app "Honest Atendimento", o mesmo do Instagram: mesmo segredo.
+  const segredo = process.env.WA_APP_SECRET || process.env.IG_APP_SECRET;
   if (!segredo) return false;
   const h = String(req.headers["x-hub-signature-256"] || "");
   if (!h.startsWith("sha256=")) return false;
@@ -99,7 +100,7 @@ export function registerWaCloud(app: Express) {
     if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
     const cfg = {
       token: !!process.env.WA_CLOUD_TOKEN, phoneNumberId: process.env.WA_PHONE_NUMBER_ID || null,
-      appSecret: !!process.env.WA_APP_SECRET, verifyToken: !!process.env.WA_VERIFY_TOKEN, versao: GV(),
+      appSecret: !!(process.env.WA_APP_SECRET || process.env.IG_APP_SECRET), verifyToken: !!process.env.WA_VERIFY_TOKEN, versao: GV(),
     };
     let numero: any = null;
     if (cfg.token && cfg.phoneNumberId) {
