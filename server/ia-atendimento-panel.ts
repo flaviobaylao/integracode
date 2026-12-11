@@ -55,6 +55,7 @@ const KEYS: Record<string, string> = {
   chat_close_atendente_min: '60',          // prazo proprio da conversa em andamento com atendente
   ia_respeita_atendente: 'on',             // atendente atuando na conversa: a IA nao interfere
   ia_respeita_atendente_min: '60',         // minutos desde a ultima fala do humano p/ considerar "atuando"
+  ia_sai_quando_humano_entra: 'on',        // humano escreveu: a IA sai da conversa ate a finalizacao
   // Migracao "atender so pelo 1841" — ver RESTAURACAO_MARCO_ZERO_HONEST.md.
   // Cada etapa tem a sua chave para que o rollback seja configuracao, nao deploy.
   chat_mostra_janela: 'on',                // etapa 1: indicador da janela de 24h na tela
@@ -62,7 +63,7 @@ const KEYS: Record<string, string> = {
   envio_so_oficial: 'off',                 // etapa 3: corta a escada de canais (so 1841)
 };
 const MODES = ['agents_runtime_mode', 'agents_ig_mode'];
-const TOGGLES = ['ia_regra_responder_novas', 'ia_regra_timeout_on', 'ia_regra_finalizar_on', 'ia_canal_2630', 'ia_canal_1841', 'ia_wpp_vendas', 'ia_front_line', 'ia_notifica_wa', 'ia_trava_admin', 'ia_lembrete_on', 'ia_respeita_atendente',
+const TOGGLES = ['ia_regra_responder_novas', 'ia_regra_timeout_on', 'ia_regra_finalizar_on', 'ia_canal_2630', 'ia_canal_1841', 'ia_wpp_vendas', 'ia_front_line', 'ia_notifica_wa', 'ia_trava_admin', 'ia_lembrete_on', 'ia_respeita_atendente', 'ia_sai_quando_humano_entra',
   'chat_mostra_janela', 'chat_bloqueia_fora_janela', 'envio_so_oficial'];
 const NUMS = ['ia_timeout_min', 'ia_finalizar_min', 'ia_pausa_horas', 'chat_auto_close_min', 'ia_handoff_min', 'ia_lembrete_min', 'ia_lembrete_repete_h', 'chat_close_atendente_min', 'ia_respeita_atendente_min', 'ia_handoff_expira_h'];
 
@@ -236,6 +237,10 @@ const PAGE_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"
       <input type="number" id="n_ia_respeita_atendente_min" min="5" onchange="setNum('ia_respeita_atendente_min', this.value)"> min
       <span id="t_ia_respeita_atendente"></span></div></div>
 
+  <div class="row"><div>Humano entrou: a IA sai da conversa
+      <div class="desc">Assim que uma pessoa escreve, a conversa passa a ser dela ate ser FINALIZADA — sem cronometro. Evita a IA voltar a responder no meio do atendimento e o cliente receber duas respostas. Desligado, vale so a janela de minutos acima.</div></div>
+    <div id="t_ia_sai_quando_humano_entra"></div></div>
+
   <div class="row"><div>Fechar conversa do atendente depois de
       <div class="desc">Conversa em andamento com atendente so e finalizada pela IA depois desse tempo sem ninguem falar — ou quando o atendente finalizar na mao.</div></div>
     <div><input type="number" id="n_chat_close_atendente_min" min="5" onchange="setNum('chat_close_atendente_min', this.value)"> min</div></div>
@@ -306,7 +311,7 @@ async function load(){
   try{
     const d = await (await fetch('/api/admin/ia-atendimento/estado'+q(''))).json();
     for(const m of ['agents_runtime_mode','agents_ig_mode']){ const b=document.getElementById('b_'+m); b.textContent=d[m]; b.className='badge m-'+d[m]; }
-    for(const t of ['ia_regra_responder_novas','ia_regra_timeout_on','ia_regra_finalizar_on','ia_canal_2630','ia_canal_1841','ia_wpp_vendas','ia_front_line','ia_notifica_wa','ia_trava_admin','ia_lembrete_on','ia_respeita_atendente','chat_mostra_janela','chat_bloqueia_fora_janela','envio_so_oficial']) document.getElementById('t_'+t).innerHTML=tglHtml(t, d[t]==='on');
+    for(const t of ['ia_regra_responder_novas','ia_regra_timeout_on','ia_regra_finalizar_on','ia_canal_2630','ia_canal_1841','ia_wpp_vendas','ia_front_line','ia_notifica_wa','ia_trava_admin','ia_lembrete_on','ia_respeita_atendente','ia_sai_quando_humano_entra','chat_mostra_janela','chat_bloqueia_fora_janela','envio_so_oficial']) document.getElementById('t_'+t).innerHTML=tglHtml(t, d[t]==='on');
     document.getElementById('n_ia_timeout_min').value=d.ia_timeout_min;
     document.getElementById('n_ia_finalizar_min').value=d.ia_finalizar_min;
     document.getElementById('n_ia_pausa_horas').value=d.ia_pausa_horas;

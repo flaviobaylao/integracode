@@ -814,6 +814,43 @@ export async function marcarAtendida(conversationId: string, userId?: string): P
   } catch {}
 }
 
+/**
+ * 👤 HUMANO ENTROU NA CONVERSA — a IA sai e nao volta neste atendimento.
+ *
+ * Regra do Flavio (dez/2026): "assim que um humano entrar na conversa, a IA deve parar,
+ * para nao haver duplicidade de atendimento".
+ *
+ * Antes a IA so respeitava o atendente por uma JANELA DE TEMPO
+ * (`ia_respeita_atendente_min`, hoje 10 min): a pessoa escrevia, demorava 12 minutos para
+ * responder de novo, e a IA se achava livre e falava por cima — dois atendimentos na mesma
+ * conversa. Agora a entrada do humano deixa uma marca na conversa, nao um cronometro.
+ *
+ * A marca e a MESMA da transferencia (`ia_transferida:<id>`), de proposito: todo o resto do
+ * sistema ja a respeita — `atendenteAtuando` trata como definitiva, o sweep de takeover nao
+ * captura a conversa, e o lembrete de finalizacao passa a cobrar a pessoa, nao a IA.
+ *
+ * E ela nao prende para sempre: `liberarIA` apaga a marca quando a conversa e FINALIZADA
+ * (pelo atendente, pela inatividade de `chat_close_atendente_min`, ou pelo botao de
+ * encerramento) e quando o cliente volta e a conversa e reaberta como entrada nova. No
+ * ciclo seguinte a IA atende normalmente.
+ *
+ * Desligavel sem deploy: `ia_sai_quando_humano_entra = off` volta ao comportamento de
+ * janela de tempo.
+ */
+export async function humanoAssumiu(conversationId: string, userId?: string): Promise<void> {
+  if (!conversationId) return;
+  await marcarAtendida(conversationId, userId);
+  try {
+    if ((await getSetting('ia_sai_quando_humano_entra', 'on')) !== 'on') return;
+    // Ja marcada (transferencia ou entrada anterior): nao reescreve, para o horario da
+    // marca continuar sendo o do PRIMEIRO humano que entrou.
+    const j: any = await db.execute(sql`SELECT 1 FROM system_settings WHERE key = ${'ia_transferida:' + conversationId} LIMIT 1`);
+    if (j.rows?.length) return;
+    await marcarTransferida(conversationId);
+    console.log(`👤 [IA-FILA] humano entrou na conversa ${conversationId} — IA fora ate a finalizacao`);
+  } catch (e: any) { console.error('[IA-FILA] humanoAssumiu', e?.message || e); }
+}
+
 // ---------------------------------------------------------------------------
 // Sweep: dono notificado que nao respondeu no prazo perde a vez
 // ---------------------------------------------------------------------------

@@ -339,8 +339,8 @@ export async function processIncomingMessage(data: any, originalPhone: string): 
     // linha ficava em 'waiting' para sempre — havia pedido do Instagram parado desde 15/10.
     if (_humanoUmbler) {
       try {
-        const { marcarAtendida } = await import('./ia-fila');
-        await marcarAtendida(conversation.id);
+        const { humanoAssumiu } = await import('./ia-fila');
+        await humanoAssumiu(conversation.id);
         console.log(`👤 [UMBLER-HUMANO] atendente ${_humanoUmbler} escreveu na conversa ${conversation.id} — IA fora, espera encerrada`);
       } catch (e: any) { console.error('[UMBLER-HUMANO]', e?.message || e); }
     }
@@ -2758,7 +2758,8 @@ export function registerChatRoutes(app: Express): void {
               console.log(`👤 [WHATSAPP-SEND] Conversa ${conversation.id} atribuida a ${_meu.name || _meu.id}`);
             }
             await storage.updateChatConversation(conversation.id, { status: 'in-progress', lastAttendedAt: nowBrazil() } as any);
-            try { const { marcarAtendida } = await import('./ia-fila'); await marcarAtendida(conversation.id, _uid); } catch {}
+            // Humano escreveu (inclusive mensagem pronta): a IA sai desta conversa.
+            try { const { humanoAssumiu } = await import('./ia-fila'); await humanoAssumiu(conversation.id, _uid); } catch {}
           }
         } catch (e: any) { console.error('[WHATSAPP-SEND] atribuicao', e?.message || e); }
       } catch (err) {
@@ -4623,8 +4624,9 @@ export function registerChatRoutes(app: Express): void {
 
       console.log(`💬 [SEND-MESSAGE] Mensagem salva: ${message.id} na conversa ${conversation.id}`);
 
-      // Atendente respondeu: encerra a espera da fila da IA (o sweep de 5 min nao repassa mais).
-      try { const { marcarAtendida } = await import('./ia-fila'); await marcarAtendida(conversation.id, userId); } catch {}
+      // Atendente respondeu: encerra a espera da fila E tira a IA desta conversa ate a
+      // finalizacao (nada de dois atendimentos na mesma conversa).
+      try { const { humanoAssumiu } = await import('./ia-fila'); await humanoAssumiu(conversation.id, userId); } catch {}
 
       // 🟢 Atualizar status para em-progresso e atribuir ao atendente que enviou a mensagem
       if (storage.updateChatConversation) {

@@ -120,6 +120,14 @@ async function humanoFalouPorUltimo(conversationId: string): Promise<boolean> {
 // captura — nunca, em nenhum minuto. A IA so trabalha o que ENTROU pelo cliente. Nao ha
 // janela de tempo que solte essa conversa: ela e do atendente do inicio ao fim, e quem a
 // encerra e ele (ou a finalizacao por inatividade, depois de chat_close_atendente_min).
+//
+// HUMANO ENTROU, IA SAI (Flavio, dez/2026): a janela `ia_respeita_atendente_min` deixou de
+// ser o que segura a IA. Assim que um humano escreve — pelo ChatCenter, por mensagem pronta
+// ou de dentro do Umbler — `humanoAssumiu` (ia-fila) grava a marca `ia_transferida:<id>`,
+// e e ela que vale aqui, no ramo (a), ate a conversa ser FINALIZADA. Antes a pessoa escrevia,
+// demorava mais que a janela para responder de novo, e a IA falava por cima: duplicidade de
+// atendimento. A janela abaixo fica como rede de seguranca para conversa que ja tinha humano
+// falando antes dessa marca existir.
 // ---------------------------------------------------------------------------
 async function atendenteAtuando(conversationId: string): Promise<boolean> {
   try {
