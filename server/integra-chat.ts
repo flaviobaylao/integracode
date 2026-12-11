@@ -34,6 +34,19 @@ function garantirTabelas() {
         created_at timestamptz NOT NULL DEFAULT now()
       )`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS integra_chat_notas_conv ON integra_chat_notas (conversation_id, created_at)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_agendadas (
+        id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+        conversation_id varchar NOT NULL,
+        texto text NOT NULL,
+        enviar_em timestamptz NOT NULL,
+        criado_por varchar,
+        criado_por_nome varchar,
+        status varchar NOT NULL DEFAULT 'pendente',
+        erro text,
+        enviada_em timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS integra_chat_agendadas_pend ON integra_chat_agendadas (status, enviar_em)`);
       // Carga inicial, uma vez so: conversa sem movimento ha mais de 30 dias comeca finalizada,
       // para a Entrada nao abrir com todo o historico.
       await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_meta (chave varchar PRIMARY KEY, valor text)`);
@@ -78,8 +91,79 @@ function nomeUsuario(u: any) {
   return (`${u?.firstName || ""} ${u?.lastName || ""}`.trim()) || u?.name || u?.username || u?.email || "Atendente";
 }
 
+// Envia as mensagens agendadas que venceram. Usa o mesmo caminho de envio do chat
+// (enviarTexto) e grava a mensagem como enviada pelo atendente que agendou.
+let rodando = false;
+async function enviarAgendadas() {
+  if (rodando) return; rodando = true;
+  try {
+    await garantirTabelas();
+    // Envio interrompido (servidor reiniciou no meio): nao reenvia sozinho para nao duplicar.
+    await db.execute(sql`UPDATE integra_chat_agendadas SET status = 'erro', erro = 'Envio interrompido; confira a conversa antes de reagendar'
+      WHERE status = 'enviando' AND enviar_em < now() - interval '10 minutes'`);
+    const r: any = await db.execute(sql`UPDATE integra_chat_agendadas SET status = 'enviando'
+      WHERE id IN (SELECT id FROM integra_chat_agendadas WHERE status = 'pendente' AND enviar_em <= now() ORDER BY enviar_em LIMIT 10 FOR UPDATE SKIP LOCKED)
+      RETURNING id, conversation_id, texto, criado_por`);
+    for (const a of (r?.rows || [])) {
+      try {
+        const c: any = await db.execute(sql`SELECT customer_phone FROM chat_conversations WHERE id = ${a.conversation_id} LIMIT 1`);
+        const fone = c?.rows?.[0]?.customer_phone;
+        if (!fone) throw new Error("Conversa sem telefone");
+        const { enviarTexto } = await import("./envio-texto");
+        const res: any = await enviarTexto(String(a.conversation_id), String(fone), String(a.texto));
+        if (!res?.success) throw new Error(res?.error || "Envio recusado");
+        const { storage } = await import("./storage");
+        await storage.createChatMessage({ conversationId: a.conversation_id, senderId: a.criado_por || "system", senderType: "agent", content: a.texto, messageType: "text" } as any);
+        await db.execute(sql`UPDATE chat_conversations SET last_message_time = now(), updated_at = now() WHERE id = ${a.conversation_id}`);
+        await db.execute(sql`UPDATE integra_chat_agendadas SET status = 'enviada', enviada_em = now(), erro = NULL WHERE id = ${a.id}`);
+      } catch (e: any) {
+        console.error("[INTEGRA-CHAT] agendada", a.id, e?.message || e);
+        await db.execute(sql`UPDATE integra_chat_agendadas SET status = 'erro', erro = ${String(e?.message || e).slice(0, 500)} WHERE id = ${a.id}`);
+      }
+    }
+  } catch (e: any) {
+    console.error("[INTEGRA-CHAT] agendadas:", e?.message || e);
+  } finally { rodando = false; }
+}
+
 export function registerIntegraChat(app: Express): void {
   garantirTabelas().catch((e) => console.error("[INTEGRA-CHAT] tabelas:", e?.message || e));
+  setInterval(() => { enviarAgendadas(); }, 30000);
+
+  app.get("/api/integra-chat/conversations/:id/agendadas", authenticateUser, async (req, res) => {
+    try {
+      await garantirTabelas();
+      const r: any = await db.execute(sql`SELECT id, texto, enviar_em, criado_por_nome, status, erro, enviada_em FROM integra_chat_agendadas
+        WHERE conversation_id = ${String(req.params.id)} AND (status IN ('pendente','enviando','erro') OR enviada_em > now() - interval '1 day')
+        ORDER BY enviar_em`);
+      res.json({ agendadas: (r?.rows || []).map((x: any) => ({ id: x.id, texto: x.texto, enviarEm: isoUtc(x.enviar_em), autor: x.criado_por_nome, status: x.status, erro: x.erro, enviadaEm: isoUtc(x.enviada_em) })) });
+    } catch (e: any) { res.status(500).json({ error: "Erro ao carregar agendadas" }); }
+  });
+  app.post("/api/integra-chat/conversations/:id/agendadas", authenticateUser, async (req, res) => {
+    try {
+      await garantirTabelas();
+      const texto = String(req.body?.texto || "").trim();
+      const quando = new Date(String(req.body?.enviarEm || ""));
+      if (!texto) return res.status(400).json({ error: "Escreva a mensagem" });
+      if (isNaN(quando.getTime())) return res.status(400).json({ error: "Data e hora inválidas" });
+      if (quando.getTime() < Date.now() + 60000) return res.status(400).json({ error: "Escolha um horário pelo menos 1 minuto à frente" });
+      if (quando.getTime() > Date.now() + 90 * 864e5) return res.status(400).json({ error: "Agende para no máximo 90 dias" });
+      const user = (req as any).currentUser || (req as any).user;
+      await db.execute(sql`INSERT INTO integra_chat_agendadas (conversation_id, texto, enviar_em, criado_por, criado_por_nome)
+        VALUES (${String(req.params.id)}, ${texto}, ${quando.toISOString()}::timestamptz, ${user?.id || null}, ${nomeUsuario(user)})`);
+      res.json({ success: true });
+    } catch (e: any) {
+      console.error("[INTEGRA-CHAT] agendar:", e?.message || e);
+      res.status(500).json({ error: "Não foi possível agendar" });
+    }
+  });
+  app.delete("/api/integra-chat/agendadas/:id", authenticateUser, async (req, res) => {
+    try {
+      const r: any = await db.execute(sql`DELETE FROM integra_chat_agendadas WHERE id = ${String(req.params.id)} AND status IN ('pendente','erro') RETURNING id`);
+      if (!r?.rows?.length) return res.status(409).json({ error: "Essa mensagem já foi enviada" });
+      res.json({ success: true });
+    } catch (e: any) { res.status(500).json({ error: "Não foi possível cancelar" }); }
+  });
 
   app.get("/api/integra-chat/previews", authenticateUser, async (req, res) => {
     try {
@@ -100,10 +184,20 @@ export function registerIntegraChat(app: Express): void {
           ack: m.ack ?? 0, createdAt: isoUtc(m.created_at), content: m.content || "", filename: m.filename || "",
         };
       }
+      // Esperando (como no Umbler): a ultima mensagem que conta e do cliente. Avisos automaticos
+      // ("[Mensagem automática ...]", "[IA · ...]") nao sao resposta ao cliente e ficam de fora.
+      const u: any = await db.execute(sql`
+        SELECT DISTINCT ON (conversation_id) conversation_id, sender_type
+          FROM chat_messages
+         WHERE created_at > now() - make_interval(days => ${dias})
+           AND NOT (sender_type <> 'customer' AND (content LIKE '[Mensagem autom%' OR content LIKE '[IA ·%' OR content LIKE '[IA -%'))
+         ORDER BY conversation_id, created_at DESC`);
+      const esperando: Record<string, boolean> = {};
+      for (const x of (u?.rows || [])) if (x.sender_type === 'customer') esperando[x.conversation_id] = true;
       const e: any = await db.execute(sql`SELECT conversation_id, finalizada_em FROM integra_chat_estado`);
       const finalizadas: Record<string, string> = {};
       for (const x of (e?.rows || [])) finalizadas[x.conversation_id] = isoUtc(x.finalizada_em) as string;
-      res.json({ previews: out, finalizadas });
+      res.json({ previews: out, finalizadas, esperando });
     } catch (e: any) {
       console.error("[INTEGRA-CHAT] previews:", e?.message || e);
       res.status(500).json({ error: "Erro ao carregar prévias" });
