@@ -523,10 +523,11 @@ export default function ActiveCustomers() {
       toast({ variant: "destructive", title: "Telefone inválido", description: "Telefone inválido. Use celular (DDD) 9XXXX-XXXX ou fixo (DDD) XXXX-XXXX — números de preenchimento como 99999-9999 não são aceitos." });
       return;
     }
-    // 👤 Responsável pelo telefone: obrigatório (nov/2026).
+    // 👤 Responsável pelo telefone: obrigatório (nov/2026) — dez/2026: só para vendedor/telemarketing/motorista.
     {
       const resp = String(phoneEditData.newContact || '').replace(/\s+/g, ' ').trim();
-      if (resp.length < 2 || !/[A-Za-zÀ-ÿ]/.test(resp)) {
+      const exigeResp = ['vendedor', 'telemarketing', 'motorista'].includes((user as any)?.role || '');
+      if (exigeResp && (resp.length < 2 || !/[A-Za-zÀ-ÿ]/.test(resp))) {
         toast({ variant: "destructive", title: "Responsável obrigatório", description: "Informe o nome do responsável pelo telefone." });
         return;
       }
