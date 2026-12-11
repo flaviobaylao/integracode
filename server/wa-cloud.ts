@@ -121,6 +121,34 @@ export function registerWaCloud(app: Express) {
     } catch (e: any) { res.status(502).json({ error: e?.message || String(e) }); }
   });
 
+  // Teste de envio direto pela Cloud API (so admin, um numero por vez). Nao grava no chat:
+  // serve para conferir que o Integra envia sem o Umbler antes da virada.
+  app.post("/api/wa/teste-envio", authenticateUser, async (req: Request, res: Response) => {
+    const u = (req as any).currentUser;
+    if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
+    const para = String(req.body?.para || "").replace(/\D/g, "");
+    if (para.length < 12 || para.length > 13) return res.status(400).json({ error: "Telefone inválido (use 55 + DDD + número)" });
+    const tipo = String(req.body?.tipo || "texto");
+    let msg: any;
+    if (tipo === "texto") msg = { type: "text", text: { body: String(req.body?.texto || "Teste Integra — envio direto pela API oficial") } };
+    else if (tipo === "reacao") msg = { type: "reaction", reaction: { message_id: String(req.body?.wamid || ""), emoji: String(req.body?.emoji || "👍") } };
+    else if (tipo === "citacao") msg = { type: "text", context: { message_id: String(req.body?.wamid || "") }, text: { body: String(req.body?.texto || "Respondendo citando sua mensagem") } };
+    else if (tipo === "template") msg = { type: "template", template: { name: String(req.body?.template || ""), language: { code: String(req.body?.idioma || "pt_BR") } } };
+    else return res.status(400).json({ error: "tipo: texto | reacao | citacao | template" });
+    const r = await enviarCloud(para, msg);
+    console.log("[WA-CLOUD] teste-envio", tipo, para.slice(-4), r.ok ? r.wamid : r.erro);
+    res.status(r.ok ? 200 : 502).json(r);
+  });
+
+  // Ultimas mensagens recebidas pela Cloud API (so admin) — para pegar o wamid de um teste.
+  app.get("/api/wa/eventos", authenticateUser, async (req: Request, res: Response) => {
+    const u = (req as any).currentUser;
+    if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
+    await garantirTabela().catch(() => {});
+    const r: any = await db.execute(sql`SELECT tipo, wamid, telefone, status, corpo, created_at FROM wa_cloud_eventos ORDER BY created_at DESC LIMIT 30`);
+    res.json({ eventos: r?.rows || [] });
+  });
+
   // Diagnostico (so admin): configuracao, dados do numero na Meta e ultimos eventos.
   app.get("/api/wa/diagnostico", authenticateUser, async (req: Request, res: Response) => {
     const u = (req as any).currentUser;
