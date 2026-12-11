@@ -13,7 +13,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { CalendarDays, Search, X } from "lucide-react";
+import { CalendarDays, Search, X, ChevronDown, ChevronUp } from "lucide-react";
 
 interface Produto { nome: string; qtd: number; unit: number; total: number }
 interface Pedido {
@@ -80,6 +80,8 @@ export default function EntregasProgramadas() {
   const [busca, setBusca] = useState("");
   const [limite, setLimite] = useState(50);
   const [aberto, setAberto] = useState<Pedido | null>(null);
+  // Recolhido por padrao: mostra so o cabecalho e um resumo de uma linha.
+  const [expandido, setExpandido] = useState(false);
 
   const pedidos = data?.pedidos || [];
   const gestor = !!data?.gestor;
@@ -148,7 +150,7 @@ export default function EntregasProgramadas() {
             <div className="text-xs text-gray-500">Onde a Logística programou entregar, por dia e cidade, e a situação de cada pedido.</div>
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            {gestor && (
+            {expandido && gestor && (
               <label className="flex flex-col text-[11px] text-gray-500">Vendedor
                 <select value={vendedor} onChange={(e) => { setVendedor(e.target.value); setLimite(50); }} className="h-9 border rounded-md px-2 text-sm text-gray-900 bg-white min-w-[140px]" data-testid="ep-vendedor">
                   <option value="">Todos</option>
@@ -156,22 +158,41 @@ export default function EntregasProgramadas() {
                 </select>
               </label>
             )}
-            <label className="flex flex-col text-[11px] text-gray-500">Cidade
+            {expandido && <label className="flex flex-col text-[11px] text-gray-500">Cidade
               <select value={cidade} onChange={(e) => { setCidade(e.target.value); setLimite(50); }} className="h-9 border rounded-md px-2 text-sm text-gray-900 bg-white min-w-[160px]" data-testid="ep-cidade">
                 <option value="">Todas</option>
                 {cidades.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
-            </label>
-            <label className="flex flex-col text-[11px] text-gray-500">Buscar
+            </label>}
+            {expandido && <label className="flex flex-col text-[11px] text-gray-500">Buscar
               <span className="relative">
                 <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2" />
                 <input value={busca} onChange={(e) => { setBusca(e.target.value); setLimite(50); }} placeholder="Cliente ou NF" className="h-9 border rounded-md pl-7 pr-2 text-sm w-44" data-testid="ep-busca" />
               </span>
-            </label>
+            </label>}
+            <button type="button" onClick={() => setExpandido((v) => !v)} className="h-9 px-3 border rounded-md text-sm bg-white hover:bg-gray-50 flex items-center gap-1" aria-expanded={expandido} data-testid="ep-toggle">
+              {expandido ? <><ChevronUp className="h-4 w-4" />Recolher</> : <><ChevronDown className="h-4 w-4" />Expandir</>}
+            </button>
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-5">
+      {!expandido && (
+        <CardContent className="pt-0">
+          <button type="button" onClick={() => setExpandido(true)} className="w-full text-left text-sm text-gray-600 hover:text-gray-900">
+            {isLoading ? "Carregando entregas…" : error ? "Erro ao carregar entregas." : (() => {
+              const h = (data?.calendario || []).find((d) => d.hoje);
+              const prox = (data?.calendario || []).find((d) => !d.hoje);
+              const partes: string[] = [];
+              partes.push(h ? `Hoje: ${h.cidades.map((c) => c.cidade).join(", ")}` : "Hoje: sem rota");
+              if (prox) partes.push(`${diaCurto(prox.data)}: ${prox.cidades.map((c) => c.cidade).join(", ")}`);
+              partes.push(`${data?.fora.pedidos || 0} fora de rota`);
+              partes.push(gestor ? `${contagem.todos} pedidos` : `${contagem.todos} pedidos seus`);
+              return partes.join(" · ");
+            })()}
+          </button>
+        </CardContent>
+      )}
+      {expandido && <CardContent className="space-y-5">
         {isLoading ? (
           <div className="text-sm text-gray-500">Carregando entregas…</div>
         ) : error ? (
@@ -283,7 +304,7 @@ export default function EntregasProgramadas() {
             </div>
           </>
         )}
-      </CardContent>
+      </CardContent>}
 
       <Dialog open={!!aberto} onOpenChange={(o) => { if (!o) setAberto(null); }}>
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-auto">
