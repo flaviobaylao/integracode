@@ -110,12 +110,22 @@ export function registerWaCloud(app: Express) {
         numero = await r.json();
       } catch (e: any) { numero = { erro: e?.message || String(e) }; }
     }
+    // Sem WA_PHONE_NUMBER_ID: lista os numeros da conta (META_WABA_ID / WA_WABA_ID) para achar o id do 1841.
+    let numerosDaConta: any = null;
+    const waba = process.env.WA_WABA_ID || process.env.META_WABA_ID;
+    if (cfg.token && waba) {
+      try {
+        const r = await fetch(`https://graph.facebook.com/${GV()}/${waba}/phone_numbers?fields=id,display_phone_number,verified_name,name_status,quality_rating`,
+          { headers: { Authorization: `Bearer ${process.env.WA_CLOUD_TOKEN}` }, signal: AbortSignal.timeout(15000) });
+        numerosDaConta = await r.json();
+      } catch (e: any) { numerosDaConta = { erro: e?.message || String(e) }; }
+    }
     let contagem: any = null;
     try {
       await garantirTabela();
       const c: any = await db.execute(sql`SELECT tipo, count(*)::int AS n, max(created_at) AS ultimo FROM wa_cloud_eventos WHERE created_at > now() - interval '24 hours' GROUP BY tipo`);
       contagem = c?.rows || [];
     } catch { }
-    res.json({ cfg, numero, eventos24h: contagem, ultimosWebhooks: ultimos.slice(0, 10) });
+    res.json({ cfg, waba: waba || null, numero, numerosDaConta, eventos24h: contagem, ultimosWebhooks: ultimos.slice(0, 10) });
   });
 }
