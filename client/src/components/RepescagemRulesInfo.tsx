@@ -44,6 +44,7 @@ export default function RepescagemRulesInfo({ className = '' }: { className?: st
               <ul className="list-disc pl-5 space-y-1">
                 <li>Clientes <b>ativos</b> (inativos não entram).</li>
                 <li>Carteiras de <b>vendedor externo</b> e de <b>telemarketing</b> (Letícia/Robson). Carteiras de canal/sistema (Honest 1/2/3, HOTSITE, INSTAGRAM) e sem dono ficam de fora.</li>
+                <li><b>Cliente novo:</b> a visita do <b>dia do cadastro</b> ou do <b>início do fornecimento</b> não conta — ele só cai se perder a <b>visita seguinte</b>.</li>
                 <li><b>Pedido no ciclo:</b> cliente que fez <b>pedido de venda dentro do ciclo</b> (mês do mensal, quinzena do quinzenal, semana do semanal — qualquer dia, inclusive fim de semana) <b>não cai em repescagem</b> por nenhum caminho: nem pelo sorteio, nem pelo botão "Repescagem" do Inbox, nem pela devolução do report das 18h. Se já estava na repescagem do dia, sai.</li>
                 <li><b>Bloqueados pelo Admin:</b> carteiras, redes de clientes, municípios e clientes marcados no painel <b>"Bloqueados da repescagem"</b> nunca entram — nem pelo sorteio, nem pelo botão "Repescagem" do Inbox. Rede ou município bloqueado vale também para os clientes que entrarem nele depois.</li>
                 <li><b>Rede de clientes:</b> as unidades da rede entram. A unidade <b>presencial</b> cai <b>só para vendedores externos</b>; a unidade <b>virtual</b> cai para <b>internos e externos</b>, como os demais clientes.</li>
