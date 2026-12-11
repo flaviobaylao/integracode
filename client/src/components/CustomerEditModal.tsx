@@ -54,6 +54,8 @@ export default function CustomerEditModal({
 }: CustomerEditModalProps) {
   const { toast } = useToast();
   const { user } = useAuth();
+  // dez/2026: telefone e responsável obrigatórios só para vendedor externo, interno (telemarketing) e motorista.
+  const exigeContatoTelefone = ['vendedor', 'telemarketing', 'motorista'].includes((user as any)?.role || '');
   const [isInActiveList, setIsInActiveList] = useState(false);
 
   // 🔓 Dias/Periodicidade/Semana de visita: liberados para TODOS os usuários (02/12/2026).
@@ -350,10 +352,10 @@ export default function CustomerEditModal({
       if (!at.valido) { toast({ title: "Telefone inválido", description: "Telefone inválido. Use celular (DDD) 9XXXX-XXXX ou fixo (DDD) XXXX-XXXX — números de preenchimento como 99999-9999 não são aceitos.", variant: "destructive" }); return; }
       if (at.situacao === "corrigir") (formData as any).phone = at.novo;
     }
-    // 👤 RESPONSÁVEL pelo telefone: obrigatório (nov/2026) — vai para customers.contact.
+    // 👤 RESPONSÁVEL pelo telefone: obrigatório (nov/2026) — dez/2026: só para vendedor/telemarketing/motorista.
     {
       const resp = String((formData as any).contact || "").replace(/\s+/g, " ").trim();
-      if (resp.length < 2 || !/[A-Za-zÀ-ÿ]/.test(resp)) {
+      if (exigeContatoTelefone && (resp.length < 2 || !/[A-Za-zÀ-ÿ]/.test(resp))) {
         toast({ title: "Responsável obrigatório", description: "Informe o nome do responsável pelo telefone (ao lado do telefone).", variant: "destructive" });
         return;
       }
@@ -907,7 +909,7 @@ export default function CustomerEditModal({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <Label htmlFor="phone">Telefone do Comprador *</Label>
+                <Label htmlFor="phone">Telefone do Comprador{exigeContatoTelefone ? " *" : ""}</Label>
                 {phoneStatus.data && (
                   phoneStatus.data.confirmed ? (
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-600 text-white">
@@ -927,7 +929,7 @@ export default function CustomerEditModal({
                   value={formData.phone}
                   onChange={(e) => setFormData((prev) => ({ ...prev, phone: formatPhone(e.target.value) }))}
                   maxLength={15}
-                  required
+                  required={exigeContatoTelefone}
                   data-testid="input-customer-phone"
                 />
                 <div>
@@ -936,13 +938,13 @@ export default function CustomerEditModal({
                     name="contact"
                     value={(formData as any).contact || ""}
                     onChange={(e) => setFormData((prev) => ({ ...prev, contact: e.target.value }))}
-                    placeholder="Responsável (comprador) *"
-                    title="Nome do responsável por este telefone (obrigatório)"
+                    placeholder={exigeContatoTelefone ? "Responsável (comprador) *" : "Responsável (comprador)"}
+                    title={exigeContatoTelefone ? "Nome do responsável por este telefone (obrigatório)" : "Nome do responsável por este telefone"}
                     maxLength={120}
-                    required
+                    required={exigeContatoTelefone}
                     data-testid="input-customer-contact"
                   />
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Responsável pelo telefone *</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Responsável pelo telefone{exigeContatoTelefone ? " *" : ""}</p>
                 </div>
               </div>
               <div className="mt-1">

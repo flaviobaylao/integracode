@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/useAuth";
 
 // 👤 nov/2026: ao editar o telefone, o RESPONSÁVEL (customers.contact) vem ao lado e é
 // obrigatório — é com esse nome que a IA fala no WhatsApp para confirmar o número.
@@ -26,6 +27,8 @@ export default function EditablePhoneField({
   contact?: string | null;
   onUpdate?: (newPhone: string, newContact?: string) => void
 }) {
+  const { user } = useAuth();
+  const exigeResp = ['vendedor', 'telemarketing', 'motorista'].includes((user as any)?.role || '');
   const [isEditing, setIsEditing] = useState(false);
   const [newPhone, setNewPhone] = useState(phone);
   const [newContact, setNewContact] = useState<string>(contact || "");
@@ -57,7 +60,8 @@ export default function EditablePhoneField({
       toast({ title: "Telefone inválido", description: "Telefone inválido. Use celular (DDD) 9XXXX-XXXX ou fixo (DDD) XXXX-XXXX — números de preenchimento como 99999-9999 não são aceitos.", variant: "destructive" });
       return;
     }
-    if (!responsavelValido(newContact)) {
+    // dez/2026: responsável obrigatório só para vendedor/telemarketing/motorista.
+    if (exigeResp && !responsavelValido(newContact)) {
       toast({ title: "Responsável obrigatório", description: "Informe o nome do responsável por este telefone.", variant: "destructive" });
       return;
     }
@@ -93,7 +97,7 @@ export default function EditablePhoneField({
           value={newContact}
           onChange={(e) => setNewContact(e.target.value)}
           className="h-8 text-sm w-44"
-          placeholder="Responsável *"
+          placeholder={exigeResp ? "Responsável *" : "Responsável"}
           title="Nome do responsável por este telefone (obrigatório)"
           maxLength={120}
           data-testid={`input-contact-edit-${customerId}`}

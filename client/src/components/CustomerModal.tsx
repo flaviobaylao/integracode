@@ -142,6 +142,8 @@ export default function CustomerModal({ isOpen, onClose, customer, initialData, 
   // 🏢 VISITA PRESENCIAL MENSAL (cliente virtual híbrido): o toggle é de gestor; o DIA fixo é do Admin.
   const canManagePresentialMonthly = ['admin', 'coordinator', 'administrative'].includes(user?.role || '');
   const isAdminUser = user?.role === 'admin';
+  // dez/2026: telefone e responsável obrigatórios só para vendedor externo, interno (telemarketing) e motorista.
+  const exigeContatoTelefone = ['vendedor', 'telemarketing', 'motorista'].includes(user?.role || '');
   const [pmEnabled, setPmEnabled] = useState<boolean>(false);
   const [pmWeekday, setPmWeekday] = useState<string>(''); // '' = automático pela região; 'Seg'..'Sex' = fixo
 
@@ -639,10 +641,16 @@ export default function CustomerModal({ isOpen, onClose, customer, initialData, 
       }
       if (at.situacao === 'corrigir') (data as any).phone = at.novo;
     }
-    // 👤 RESPONSÁVEL pelo telefone: obrigatório (nov/2026). Vai para customers.contact.
+    // 📞 Telefone obrigatório só para vendedor/telemarketing/motorista (dez/2026).
+    if (exigeContatoTelefone && !String((data as any).phone || '').replace(/\D/g, '')) {
+      form.setError('phone' as any, { type: 'manual', message: 'Informe o telefone do comprador' });
+      toast({ title: 'Telefone obrigatório', description: 'Informe o telefone do comprador.', variant: 'destructive' });
+      return;
+    }
+    // 👤 RESPONSÁVEL pelo telefone: obrigatório (nov/2026) — dez/2026: só para vendedor/telemarketing/motorista.
     {
       const resp = String((data as any).contact || '').replace(/\s+/g, ' ').trim();
-      if (resp.length < 2 || !/[A-Za-zÀ-ÿ]/.test(resp)) {
+      if (exigeContatoTelefone && (resp.length < 2 || !/[A-Za-zÀ-ÿ]/.test(resp))) {
         form.setError('contact' as any, { type: 'manual', message: 'Informe o nome do responsável pelo telefone' });
         toast({ title: 'Responsável obrigatório', description: 'Informe o nome do responsável pelo telefone (ao lado do telefone).', variant: 'destructive' });
         return;
@@ -1060,7 +1068,7 @@ export default function CustomerModal({ isOpen, onClose, customer, initialData, 
                         <FormItem>
                           <FormLabel className="flex items-center space-x-1">
                             <Phone className="h-4 w-4" />
-                            <span>Telefone do Comprador *</span>
+                            <span>Telefone do Comprador{exigeContatoTelefone ? ' *' : ''}</span>
                           </FormLabel>
                           <FormControl>
                             <Input
@@ -1084,7 +1092,7 @@ export default function CustomerModal({ isOpen, onClose, customer, initialData, 
                         <FormItem>
                           <FormLabel className="flex items-center space-x-1">
                             <UserIcon className="h-4 w-4" />
-                            <span>Responsável (comprador) *</span>
+                            <span>Responsável (comprador){exigeContatoTelefone ? ' *' : ''}</span>
                           </FormLabel>
                           <FormControl>
                             <Input {...field} value={(field.value as any) || ''} placeholder="Nome de quem atende neste telefone" maxLength={120} data-testid="input-customer-contact" />
