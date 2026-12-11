@@ -2948,7 +2948,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // 👤 RESPONSÁVEL PELO TELEFONE obrigatório quando o payload grava telefone (nov/2026).
       // 📞 TELEFONE: número de preenchimento/formato inválido não é salvo; fora do padrão é corrigido (nov/2026).
       { const { validarTelefoneCadastro } = await import('./responsavel-telefone'); const __errTel = validarTelefoneCadastro(req.body, 'phone'); if (__errTel) return res.status(400).json({ message: __errTel, code: 'TELEFONE_INVALIDO' }); }
-      { const { validarResponsavel } = await import('./responsavel-telefone'); const __errResp = await validarResponsavel(req.body, String(id)); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); }
+      { const { validarResponsavel, exigeContatoTelefone } = await import('./responsavel-telefone'); if (exigeContatoTelefone(req.currentUser)) { const __errResp = await validarResponsavel(req.body, String(id)); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); } } // dez/2026: só vendedor/telemarketing/motorista
       // 🏢 VISITA PRESENCIAL MENSAL: captura/persiste à parte (fora do schema) e valida permissão.
       const _pmRes = await __applyPresentialMonthly(req, String(id), user, _isManager, _isAdmin);
       if (!_pmRes.ok) return res.status(_pmRes.status || 403).json({ message: _pmRes.message });
@@ -3468,7 +3468,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // 👤 RESPONSÁVEL PELO TELEFONE obrigatório quando o payload grava telefone (nov/2026).
       // 📞 TELEFONE: número de preenchimento/formato inválido não é salvo; fora do padrão é corrigido (nov/2026).
       { const { validarTelefoneCadastro } = await import('./responsavel-telefone'); const __errTel = validarTelefoneCadastro(req.body, 'phone'); if (__errTel) return res.status(400).json({ message: __errTel, code: 'TELEFONE_INVALIDO' }); }
-      { const { validarResponsavel } = await import('./responsavel-telefone'); const __errResp = await validarResponsavel(req.body, null); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); }
+      { const { validarResponsavel, exigeContatoTelefone } = await import('./responsavel-telefone'); if (exigeContatoTelefone(req.currentUser)) { const __errResp = await validarResponsavel(req.body, null); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); } } // dez/2026: só vendedor/telemarketing/motorista
       // 🔍 LOG 1: Payload recebido do frontend
       console.log('📝 [CREATE CUSTOMER] Payload recebido:', {
         weekdays: req.body.weekdays,
@@ -3784,7 +3784,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // 👤 RESPONSÁVEL PELO TELEFONE obrigatório quando o payload grava telefone (nov/2026).
       // 📞 TELEFONE: número de preenchimento/formato inválido não é salvo; fora do padrão é corrigido (nov/2026).
       { const { validarTelefoneCadastro } = await import('./responsavel-telefone'); const __errTel = validarTelefoneCadastro(req.body, 'phone'); if (__errTel) return res.status(400).json({ message: __errTel, code: 'TELEFONE_INVALIDO' }); }
-      { const { validarResponsavel } = await import('./responsavel-telefone'); const __errResp = await validarResponsavel(req.body, String(id)); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); }
+      { const { validarResponsavel, exigeContatoTelefone } = await import('./responsavel-telefone'); if (exigeContatoTelefone(req.currentUser)) { const __errResp = await validarResponsavel(req.body, String(id)); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); } } // dez/2026: só vendedor/telemarketing/motorista
       // 🏢 VISITA PRESENCIAL MENSAL: captura/persiste à parte (fora do schema) e valida permissão.
       const _pmRes = await __applyPresentialMonthly(req, String(id), user, _isManager, _isAdmin);
       if (!_pmRes.ok) return res.status(_pmRes.status || 403).json({ message: _pmRes.message });
@@ -4136,7 +4136,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // 👤 RESPONSÁVEL PELO TELEFONE obrigatório quando o payload grava telefone (nov/2026).
       // 📞 TELEFONE: número de preenchimento/formato inválido não é salvo; fora do padrão é corrigido (nov/2026).
       { const { validarTelefoneCadastro } = await import('./responsavel-telefone'); const __errTel = validarTelefoneCadastro(req.body, 'phone'); if (__errTel) return res.status(400).json({ message: __errTel, code: 'TELEFONE_INVALIDO' }); }
-      { const { validarResponsavel } = await import('./responsavel-telefone'); const __errResp = await validarResponsavel(req.body, String(id)); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); }
+      { const { validarResponsavel, exigeContatoTelefone } = await import('./responsavel-telefone'); if (exigeContatoTelefone(req.currentUser)) { const __errResp = await validarResponsavel(req.body, String(id)); if (__errResp) return res.status(400).json({ message: __errResp, code: 'RESPONSAVEL_OBRIGATORIO' }); } } // dez/2026: só vendedor/telemarketing/motorista
       
       const updateData: { phone: string; contact?: string } = { phone: req.body.phone };
       if (contact !== undefined) {
@@ -27376,9 +27376,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } catch (_kmErr: any) { console.error('⚠️ [LEAD-KM] erro ao registrar km na conversao:', _kmErr?.message); }
 
       // Validar dados obrigatórios
-      if (!name || !customerType || !phone || !address) {
+      // dez/2026: telefone obrigatório só para vendedor/telemarketing/motorista (admin e demais podem converter sem).
+      const { exigeContatoTelefone: __exigeCT } = await import('./responsavel-telefone');
+      const __exige = __exigeCT(req.currentUser);
+      if (!name || !customerType || (__exige && !phone) || !address) {
         return res.status(400).json({
-          message: 'Nome, tipo de cliente, telefone e endereço são obrigatórios'
+          message: __exige ? 'Nome, tipo de cliente, telefone e endereço são obrigatórios' : 'Nome, tipo de cliente e endereço são obrigatórios'
         });
       }
       // 📞 Telefone no padrão (nov/2026): inválido não vira cliente; fora do padrão é corrigido.
@@ -27386,7 +27389,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // 👤 Responsável pelo telefone (nov/2026): o informado na conversão, senão o contato do lead.
       const { limparResponsavel: __limpResp, MSG_RESPONSAVEL_OBRIGATORIO: __msgResp } = await import('./responsavel-telefone');
       const __contato = __limpResp(req.body?.contact) || __limpResp((lead as any)?.contact);
-      if (!__contato) return res.status(400).json({ message: __msgResp, code: 'RESPONSAVEL_OBRIGATORIO' });
+      if (!__contato && __exige) return res.status(400).json({ message: __msgResp, code: 'RESPONSAVEL_OBRIGATORIO' });
 
       // Normaliza documentos: só grava se tiver dígitos (evita colisão na unique de cpf/cnpj com valor vazio).
       const _cpf = (String(cpf ?? '').replace(/\D/g, '').length ? cpf : null);
@@ -27423,8 +27426,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         companyName: companyName || null,
         stateRegistration: stateRegistration,
         fantasyName: lead.fantasyName,
-        phone: req.body.phone,
-        contact: __contato,
+        phone: req.body.phone || '',
+        contact: __contato || null,
         email: email || null,
         address,
         city: city || null,
@@ -27446,8 +27449,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         companyName: companyName || null,
         stateRegistration: stateRegistration,
         fantasyName: lead.fantasyName,
-        phone: req.body.phone,
-        contact: __contato,
+        phone: req.body.phone || '',
+        contact: __contato || null,
         email: email || null,
         address,
         city: city || null,

@@ -35,6 +35,16 @@ export function validarTelefoneCadastro(body: any, key: string = "phone"): strin
   }
 }
 
+/**
+ * dez/2026 (Flavio): a obrigação de informar TELEFONE e NOME DO CONTATO no cadastro (novo ou edição)
+ * vale só para vendedores externos (vendedor), internos (telemarketing) e motoristas. Admin e
+ * demais perfis (coordenação, administrativo…) podem salvar sem esses campos.
+ */
+export const PAPEIS_EXIGEM_CONTATO = ["vendedor", "telemarketing", "motorista"];
+export function exigeContatoTelefone(user: any): boolean {
+  return PAPEIS_EXIGEM_CONTATO.includes(String(user?.role || ""));
+}
+
 export const MSG_RESPONSAVEL_OBRIGATORIO =
   "Informe o nome do responsável pelo telefone (campo obrigatório ao lado do telefone).";
 
