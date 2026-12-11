@@ -34,7 +34,7 @@ function garantirTabelas() {
         created_at timestamptz NOT NULL DEFAULT now()
       )`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS integra_chat_notas_conv ON integra_chat_notas (conversation_id, created_at)`);
-      // Carga inicial, uma vez so: conversa sem movimento ha mais de 7 dias comeca finalizada,
+      // Carga inicial, uma vez so: conversa sem movimento ha mais de 30 dias comeca finalizada,
       // para a Entrada nao abrir com todo o historico.
       await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_meta (chave varchar PRIMARY KEY, valor text)`);
       const ja: any = await db.execute(sql`SELECT 1 FROM integra_chat_meta WHERE chave = 'carga_inicial'`);
@@ -42,7 +42,7 @@ function garantirTabelas() {
         await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por)
           SELECT id, COALESCE(last_message_time, created_at, now()), 'carga-inicial'
             FROM chat_conversations
-           WHERE COALESCE(last_message_time, created_at) < now() - interval '7 days'
+           WHERE COALESCE(last_message_time, created_at) < now() - interval '30 days'
           ON CONFLICT (conversation_id) DO NOTHING`);
         await db.execute(sql`INSERT INTO integra_chat_meta (chave, valor) VALUES ('carga_inicial', now()::text) ON CONFLICT DO NOTHING`);
       }
