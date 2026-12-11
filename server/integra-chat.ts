@@ -40,15 +40,38 @@ function garantirTabelas() {
       const ja: any = await db.execute(sql`SELECT 1 FROM integra_chat_meta WHERE chave = 'carga_inicial'`);
       if (!ja?.rows?.length) {
         await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por)
-          SELECT id, COALESCE(last_message_time, created_at, now()), 'carga-inicial'
+          SELECT id, now(), 'carga-inicial'
             FROM chat_conversations
            WHERE COALESCE(last_message_time, created_at) < now() - interval '30 days'
           ON CONFLICT (conversation_id) DO NOTHING`);
         await db.execute(sql`INSERT INTO integra_chat_meta (chave, valor) VALUES ('carga_inicial', now()::text) ON CONFLICT DO NOTHING`);
       }
+      // Correcao unica: a primeira carga gravou a hora da ultima mensagem de chat_conversations,
+      // que fica 3h atras do horario real; com isso conversas finalizadas pareciam reabertas.
+      // A marca passa a ser o momento da carga.
+      const fix: any = await db.execute(sql`SELECT 1 FROM integra_chat_meta WHERE chave = 'fix_carga_hora'`);
+      if (!fix?.rows?.length) {
+        await db.execute(sql`UPDATE integra_chat_estado SET finalizada_em = COALESCE((SELECT valor::timestamptz FROM integra_chat_meta WHERE chave = 'carga_inicial'), now())
+          WHERE finalizada_por = 'carga-inicial'`);
+        await db.execute(sql`INSERT INTO integra_chat_meta (chave, valor) VALUES ('fix_carga_hora', now()::text) ON CONFLICT DO NOTHING`);
+      }
     })().catch((e) => { pronto = null; throw e; });
   }
   return pronto;
+}
+
+// chat_messages.created_at e "timestamp sem fuso" gravado em UTC; o driver devolve
+// "2026-12-11 18:00:03" e o navegador leria como hora local (3h no futuro). Sai sempre em ISO UTC.
+function isoUtc(v: any): string | null {
+  if (!v) return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v.toISOString();
+  let t = String(v).trim().replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
+  const m = t.match(/([+-]\d{2})(:?(\d{2}))?$/);
+  if (/[zZ]$/.test(t)) { /* ja e UTC */ }
+  else if (m && t.indexOf("T") > 0 && t.lastIndexOf(m[0]) > t.indexOf("T")) t = t.slice(0, -m[0].length) + m[1] + ":" + (m[3] || "00");
+  else t += "Z";
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? String(v) : d.toISOString();
 }
 
 function nomeUsuario(u: any) {
@@ -74,12 +97,12 @@ export function registerIntegraChat(app: Express): void {
       for (const m of (r?.rows || [])) {
         out[m.conversation_id] = {
           senderType: m.sender_type, senderId: m.sender_id, messageType: m.message_type,
-          ack: m.ack ?? 0, createdAt: m.created_at, content: m.content || "", filename: m.filename || "",
+          ack: m.ack ?? 0, createdAt: isoUtc(m.created_at), content: m.content || "", filename: m.filename || "",
         };
       }
       const e: any = await db.execute(sql`SELECT conversation_id, finalizada_em FROM integra_chat_estado`);
       const finalizadas: Record<string, string> = {};
-      for (const x of (e?.rows || [])) finalizadas[x.conversation_id] = x.finalizada_em;
+      for (const x of (e?.rows || [])) finalizadas[x.conversation_id] = isoUtc(x.finalizada_em) as string;
       res.json({ previews: out, finalizadas });
     } catch (e: any) {
       console.error("[INTEGRA-CHAT] previews:", e?.message || e);
@@ -116,7 +139,7 @@ export function registerIntegraChat(app: Express): void {
       await garantirTabelas();
       const r: any = await db.execute(sql`SELECT id, autor_id, autor_nome, texto, created_at FROM integra_chat_notas
         WHERE conversation_id = ${String(req.params.id)} ORDER BY created_at`);
-      res.json({ notas: (r?.rows || []).map((n: any) => ({ id: n.id, autorId: n.autor_id, autorNome: n.autor_nome, texto: n.texto, createdAt: n.created_at })) });
+      res.json({ notas: (r?.rows || []).map((n: any) => ({ id: n.id, autorId: n.autor_id, autorNome: n.autor_nome, texto: n.texto, createdAt: isoUtc(n.created_at) })) });
     } catch (e: any) {
       res.status(500).json({ error: "Erro ao carregar notas" });
     }

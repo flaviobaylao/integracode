@@ -176,6 +176,8 @@ export default function IntegraChat() {
     const c = canais.find((x: any) => String(x.phone).replace(/\D/g, "") === String(fone).replace(/\D/g, ""));
     return c?.nome || `…${String(fone).slice(-4)}`;
   };
+  // chat_conversations.last_message_time vem 3h deslocado; a previa da ultima mensagem tem a hora certa.
+  const horaConversa = (c: any) => previews[c.id]?.createdAt || c.lastMessageTime || c.createdAt;
   const nomeConversa = (c: any) => c?.contactName || c?.customerName || formatarFone(c?.customerPhone);
 
   // Como no Umbler: Finalizados = finalizada por um atendente (qualquer mensagem nova depois
@@ -183,7 +185,7 @@ export default function IntegraChat() {
   // mensagem do cliente, ou seja, esperando resposta nossa.
   const finalizada = (c: any) => {
     const f = finalizadas[c.id]; if (!f) return false;
-    const ultima = new Date(previews[c.id]?.createdAt || c.lastMessageTime || 0).getTime();
+    const ultima = new Date(horaConversa(c) || 0).getTime();
     return ultima <= new Date(f).getTime() + 1000;
   };
   const esperando = (c: any) => previews[c.id]?.senderType === "customer";
@@ -225,7 +227,7 @@ export default function IntegraChat() {
 
   const lista = useMemo(() => {
     const arr = filtradasSemAba.filter((c: any) => naAba(c, aba));
-    const t = (c: any) => new Date(c.lastMessageTime || c.createdAt || 0).getTime();
+    const t = (c: any) => new Date(horaConversa(c) || 0).getTime();
     arr.sort((a: any, b: any) => (maisAntigas ? t(a) - t(b) : t(b) - t(a)));
     return arr;
   }, [filtradasSemAba, aba, maisAntigas, previews, finalizadas]);
@@ -619,7 +621,7 @@ export default function IntegraChat() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className={`truncate flex-1 ${naoLidas ? "font-semibold" : "font-medium"}`}>{nome}</span>
-                      <span className={`text-[11px] shrink-0 ${naoLidas ? "text-[#3b5bdb] font-semibold" : "text-gray-400"}`}>{horaLista(c.lastMessageTime)}</span>
+                      <span className={`text-[11px] shrink-0 ${naoLidas ? "text-[#3b5bdb] font-semibold" : "text-gray-400"}`}>{horaLista(horaConversa(c))}</span>
                     </div>
                     <div className="flex items-center gap-1 mt-0.5">
                       {p && p.senderType !== "customer" && <Ticks ack={p.ack} em={p.createdAt} />}
@@ -947,7 +949,7 @@ function AcoesMensagem({ m, conversas, nomeConversa, atual, onEncaminhar, onCopi
     const t = q.trim().toLowerCase(), d = t.replace(/\D/g, "");
     return (conversas || []).filter((c: any) => c.id !== atual && (!t
       || String(nomeConversa(c)).toLowerCase().includes(t) || (d.length >= 3 && String(c.customerPhone || "").includes(d))))
-      .sort((a: any, b: any) => new Date(b.lastMessageTime || 0).getTime() - new Date(a.lastMessageTime || 0).getTime())
+      .sort((a: any, b: any) => new Date(b.lastMessageTime || 0).getTime() - new Date(a.lastMessageTime || 0).getTime()) /* so ordem relativa */
       .slice(0, 40);
   }, [conversas, q, atual]);
   return (
