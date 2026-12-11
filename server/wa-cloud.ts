@@ -59,7 +59,12 @@ export async function enviarCloud(para: string, msg: Record<string, any>) {
     signal: AbortSignal.timeout(20000),
   });
   const d: any = await r.json().catch(() => ({}));
-  if (!r.ok) return { ok: false, erro: d?.error?.message || `HTTP ${r.status}`, codigo: d?.error?.code };
+  if (!r.ok) {
+    // Detalhe completo da Meta (subcodigo, error_data, fbtrace_id) para diagnostico.
+    const e = d?.error || {};
+    return { ok: false, erro: e.message || `HTTP ${r.status}`, codigo: e.code, subcodigo: e.error_subcode, tipo: e.type,
+      detalhe: e.error_data?.details || e.error_user_msg || null, titulo: e.error_user_title || null, fbtrace: e.fbtrace_id || null };
+  }
   return { ok: true, wamid: d?.messages?.[0]?.id };
 }
 
