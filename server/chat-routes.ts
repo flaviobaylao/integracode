@@ -3,6 +3,7 @@ import { registerEntregaAvisos } from './entrega-avisos';
 import { registerRotaRespostas } from './rota-respostas';
 import { registerEnvioTexto, enviarTexto } from './envio-texto';
 import { registerRetomada } from './retomada';
+import { registerIntegraChat } from './integra-chat';
 import { registerPromessaPagamento } from './promessa-pagamento';
 import { authenticateUser, requireRole } from "./authMiddleware";
 import { planilhaPadrao, enviarPlanilha } from "./excel-export";
@@ -1000,6 +1001,8 @@ export function registerChatRoutes(app: Express): void {
   catch (e: any) { console.error('[ENTREGA-AVISOS] nao registrado:', e?.message || e); }
   try { registerRotaRespostas(app); }
   catch (e: any) { console.error('[ROTA-RESPOSTAS] nao registrado:', e?.message || e); }
+  try { registerIntegraChat(app); }
+  catch (e: any) { console.error('[INTEGRA-CHAT] nao registrado:', e?.message || e); }
   try { registerPromessaPagamento(app); }
   catch (e: any) { console.error('[PROMESSA-PGTO] nao registrado:', e?.message || e); }
   // Reenvio de mensagem que nao chegou + diagnostico de envios falhos.

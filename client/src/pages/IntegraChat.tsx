@@ -1,0 +1,877 @@
+// Integra Chat — tela de atendimento no mesmo formato do Umbler Talk.
+// Etapa 1: menu lateral, lista com Entrada / Esperando / Finalizados, filtros,
+// conversa com barra de acoes, dados do contato e campo de envio.
+// Usa as mesmas rotas do chat antigo (/telemarketing/atendimento), que continua no ar.
+import { useEffect, useMemo, useRef, useState, Fragment } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { useLocation } from "wouter";
+import { format, isToday, isYesterday, differenceInDays } from "date-fns";
+import { ptBR } from "date-fns/locale";
+import {
+  MessageSquare, Users, Plus, Filter, Search, X, ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronLeft,
+  ChevronRight, User, ArrowRightLeft, Check, CheckCheck, Clock, RotateCcw, Paperclip, Smile, Send,
+  MessageSquareText, MapPin, Tag, Home, Bot, BarChart3, Settings, Headphones, FileText, Loader2,
+  Lock, Hourglass, Download, Phone,
+} from "lucide-react";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+
+// ---------- cores (mesma paleta do Umbler: azul, lavanda clara, verde da mensagem enviada)
+const AZUL = "#3b5bdb";
+const FUNDO = "#eef1fb";
+
+type Aba = "entrada" | "esperando" | "finalizados";
+type Periodo = "qualquer" | "hoje" | "7" | "30";
+interface Filtros { etiquetas: string[]; semEtiqueta: boolean; atendentes: string[]; semAtendente: boolean; canais: string[]; periodo: Periodo; }
+const FILTRO_VAZIO: Filtros = { etiquetas: [], semEtiqueta: false, atendentes: [], semAtendente: false, canais: [], periodo: "qualquer" };
+const CHAVE_FILTRO = "integra-chat:filtro-salvo";
+
+function mediaUrl(url?: string | null) {
+  if (!url) return "";
+  if (url.startsWith("data:") || /^https?:\/\//.test(url)) return url;
+  return `${window.location.origin}${url.startsWith("/") ? "" : "/"}${url}`;
+}
+function iniciais(nome?: string | null) {
+  const p = String(nome || "?").replace(/[^A-Za-zÀ-ÿ0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (!p.length) return "?";
+  return ((p[0][0] || "") + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase();
+}
+const PALETA = ["#e8590c", "#2b8a3e", "#1971c2", "#9c36b5", "#c2255c", "#0c8599", "#5f3dc4", "#e67700"];
+function corDe(s: string) { let h = 0; for (const ch of s || "") h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETA[h % PALETA.length]; }
+function formatarFone(f?: string | null) {
+  const d = String(f || "").replace(/\D/g, "");
+  if (d.length === 13) return `+${d.slice(0, 2)} ${d.slice(2, 4)} ${d.slice(4, 9)}-${d.slice(9)}`;
+  if (d.length === 12) return `+${d.slice(0, 2)} ${d.slice(2, 4)} ${d.slice(4, 8)}-${d.slice(8)}`;
+  return f || "";
+}
+function horaLista(iso?: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isToday(d)) return format(d, "HH:mm");
+  if (isYesterday(d)) return "ontem";
+  const dias = differenceInDays(new Date(), d);
+  if (dias < 31) return `há ${dias} dias`;
+  const meses = Math.round(dias / 30);
+  return meses < 12 ? `há ${meses} ${meses === 1 ? "mês" : "meses"}` : format(d, "dd/MM/yy");
+}
+function rotuloDia(d: Date) {
+  if (isToday(d)) return "Hoje";
+  if (isYesterday(d)) return "Ontem";
+  if (differenceInDays(new Date(), d) < 7) { const s = format(d, "EEEE", { locale: ptBR }); return s.charAt(0).toUpperCase() + s.slice(1); }
+  return format(d, "dd/MM/yyyy");
+}
+function previaTexto(p: any) {
+  if (!p) return "";
+  const t = String(p.messageType || "text");
+  if (t === "audio") return "🎤 Áudio";
+  if (t === "image") return "📷 " + (p.content && !/^\[?imagem/i.test(p.content) ? p.content : "Imagem");
+  if (t === "video") return "🎬 Vídeo";
+  if (t === "document") return "📄 " + (p.filename || p.content || "Documento");
+  if (t === "location") return "📍 Localização";
+  return String(p.content || "").replace(/\s+/g, " ");
+}
+function Ticks({ ack, className = "" }: { ack?: number; className?: string }) {
+  if (ack === undefined || ack === null) return null;
+  if (ack <= 0) return <Clock className={`h-3 w-3 text-gray-400 ${className}`} />;
+  if (ack === 1) return <Check className={`h-3.5 w-3.5 text-gray-400 ${className}`} />;
+  return <CheckCheck className={`h-3.5 w-3.5 ${ack >= 3 ? "text-sky-500" : "text-gray-400"} ${className}`} />;
+}
+function Avatar({ nome, tamanho = 40, cor }: { nome: string; tamanho?: number; cor?: string }) {
+  return (
+    <div className="rounded-full flex items-center justify-center text-white font-semibold shrink-0"
+      style={{ width: tamanho, height: tamanho, background: cor || corDe(nome), fontSize: tamanho * 0.36 }}>
+      {iniciais(nome)}
+    </div>
+  );
+}
+function BotaoIcone({ dica, onClick, ativo, children, testid, desabilitado }: any) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" onClick={onClick} disabled={desabilitado} data-testid={testid}
+          className={`h-8 w-8 rounded-lg flex items-center justify-center transition-colors ${ativo ? "bg-[#e3e8fb] text-[#3b5bdb]" : "text-gray-500 hover:bg-gray-100"} disabled:opacity-40`}>
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{dica}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+const EMOJIS = "😀 😁 😂 🤣 😊 😍 😘 😉 😎 🤩 🙂 🙃 😅 😇 🤗 🤔 😐 😴 😢 😭 😡 👍 👎 👏 🙏 💪 🤝 👋 ✌️ 👌 ❤️ 💚 💛 🔥 ✨ 🎉 ✅ ❌ ⚠️ 📦 🚚 🧃 🍊 🍍 🍓 🥭 🍋 💰 📍 📞 ⏰".split(" ");
+
+export default function IntegraChat() {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const [, navegar] = useLocation();
+
+  const [menuAberto, setMenuAberto] = useState(false);
+  const [aba, setAba] = useState<Aba>("entrada");
+  const [busca, setBusca] = useState("");
+  const [maisAntigas, setMaisAntigas] = useState(false);
+  const [mostrarFiltros, setMostrarFiltros] = useState(false);
+  const [filtros, setFiltros] = useState<Filtros>(() => {
+    try { const s = localStorage.getItem(CHAVE_FILTRO); return s ? { ...FILTRO_VAZIO, ...JSON.parse(s) } : FILTRO_VAZIO; } catch { return FILTRO_VAZIO; }
+  });
+  const [selecionada, setSelecionada] = useState<string | null>(() => new URLSearchParams(window.location.search).get("c"));
+  const [painelContato, setPainelContato] = useState(false);
+  const [buscaConversaAberta, setBuscaConversaAberta] = useState(false);
+  const [buscaConversa, setBuscaConversa] = useState("");
+  const [texto, setTexto] = useState("");
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [legenda, setLegenda] = useState("");
+  const [arrastando, setArrastando] = useState(false);
+  const [novaAberta, setNovaAberta] = useState(false);
+  const [novoFone, setNovoFone] = useState("");
+  const [novoNome, setNovoNome] = useState("");
+  const [retomadaLabel, setRetomadaLabel] = useState("");
+  const [retomadaParams, setRetomadaParams] = useState<string[]>([]);
+  const fimRef = useRef<HTMLDivElement>(null);
+  const arquivoRef = useRef<HTMLInputElement>(null);
+  const textoRef = useRef<HTMLTextAreaElement>(null);
+
+  // ---------- presenca do atendente (mesma regra do chat antigo)
+  useEffect(() => {
+    const ping = () => fetch("/api/chat/agents/heartbeat", { method: "POST", credentials: "include" }).catch(() => {});
+    ping();
+    const t = setInterval(ping, 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  // ---------- dados
+  const { data: conversasRaw = [], isLoading: carregandoLista } = useQuery<any[]>({ queryKey: ["/api/chat/conversations"], refetchInterval: 3000 });
+  const { data: previewsData } = useQuery<{ previews: Record<string, any> }>({ queryKey: ["/api/integra-chat/previews"], refetchInterval: 4000 });
+  const previews = previewsData?.previews || {};
+  const { data: agentes = [] } = useQuery<any[]>({ queryKey: ["/api/chat/agents"] });
+  const { data: onlineData } = useQuery<any>({ queryKey: ["/api/chat/agents/online"], refetchInterval: 30000 });
+  const online: any[] = onlineData?.agents || [];
+  const { data: canaisData } = useQuery<any>({ queryKey: ["/api/chat/umbler-talk/channels"], staleTime: 300000 });
+  const canais: any[] = canaisData?.canais || [];
+  const { data: etiquetasData } = useQuery<any>({ queryKey: ["/api/chat/labels"] });
+  const etiquetas: any[] = etiquetasData?.labels || [];
+  const { data: convEtiquetasData } = useQuery<any>({ queryKey: ["/api/chat/conversation-labels"], refetchInterval: 15000 });
+  const { data: respostasData } = useQuery<any>({ queryKey: ["/api/chat/quick-templates"] });
+  const respostas: any[] = Array.isArray(respostasData) ? respostasData : (respostasData?.templates || []);
+  const { data: retomadaTemplates = [] } = useQuery<any[]>({
+    queryKey: ["/api/chat/retomada/templates"], staleTime: 300000,
+    queryFn: async () => { const r = await fetch("/api/chat/retomada/templates", { credentials: "include" }); if (!r.ok) return []; const d = await r.json(); return d.itens || []; },
+  });
+
+  const etiquetasPorConversa = useMemo(() => {
+    const m: Record<string, string[]> = {};
+    for (const it of (convEtiquetasData?.items || [])) (m[it.conversationId] ||= []).push(it.labelId);
+    return m;
+  }, [convEtiquetasData]);
+  const etiquetaPorId = useMemo(() => Object.fromEntries(etiquetas.map((e: any) => [e.id, e])), [etiquetas]);
+  const agentePorId = useMemo(() => Object.fromEntries(agentes.map((a: any) => [a.id, a])), [agentes]);
+  const nomeCanal = (fone?: string | null) => {
+    if (!fone) return "";
+    const c = canais.find((x: any) => String(x.phone).replace(/\D/g, "") === String(fone).replace(/\D/g, ""));
+    return c?.nome || `…${String(fone).slice(-4)}`;
+  };
+  const nomeConversa = (c: any) => c?.contactName || c?.customerName || formatarFone(c?.customerPhone);
+
+  // Entrada = aberta com a ultima mensagem do cliente (ou sem mensagem);
+  // Esperando = aberta com a ultima mensagem nossa (aguardando o cliente);
+  // Finalizados = encerradas.
+  const abaDe = (c: any): Aba => {
+    if (c.status === "resolved") return "finalizados";
+    const p = previews[c.id];
+    if (p && p.senderType !== "customer") return "esperando";
+    return "entrada";
+  };
+
+  const filtradasSemAba = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    const qd = q.replace(/\D/g, "");
+    const agora = Date.now();
+    const limite = filtros.periodo === "hoje" ? new Date().setHours(0, 0, 0, 0)
+      : filtros.periodo === "7" ? agora - 7 * 864e5 : filtros.periodo === "30" ? agora - 30 * 864e5 : 0;
+    return conversasRaw.filter((c: any) => {
+      if (q) {
+        const nome = String(nomeConversa(c)).toLowerCase();
+        const okNome = nome.includes(q) || String(c.customerName || "").toLowerCase().includes(q);
+        const okFone = qd.length >= 3 && String(c.customerPhone || "").includes(qd);
+        if (!okNome && !okFone) return false;
+      }
+      const ets = etiquetasPorConversa[c.id] || [];
+      if (filtros.etiquetas.length || filtros.semEtiqueta) {
+        const ok = (filtros.semEtiqueta && ets.length === 0) || ets.some(e => filtros.etiquetas.includes(e));
+        if (!ok) return false;
+      }
+      if (filtros.atendentes.length || filtros.semAtendente) {
+        const ok = (filtros.semAtendente && !c.assignedAgentId) || (c.assignedAgentId && filtros.atendentes.includes(c.assignedAgentId));
+        if (!ok) return false;
+      }
+      if (filtros.canais.length && !filtros.canais.includes(String(c.channelPhone || "").replace(/\D/g, ""))) return false;
+      if (limite && new Date(c.createdAt || 0).getTime() < limite) return false;
+      return true;
+    });
+  }, [conversasRaw, busca, filtros, etiquetasPorConversa]);
+
+  const contagem = useMemo(() => {
+    const n = { entrada: 0, esperando: 0, finalizados: 0 };
+    for (const c of filtradasSemAba) n[abaDe(c)]++;
+    return n;
+  }, [filtradasSemAba, previews]);
+
+  const lista = useMemo(() => {
+    const arr = filtradasSemAba.filter((c: any) => abaDe(c) === aba);
+    const t = (c: any) => new Date(c.lastMessageTime || c.createdAt || 0).getTime();
+    arr.sort((a: any, b: any) => (maisAntigas ? t(a) - t(b) : t(b) - t(a)));
+    return arr;
+  }, [filtradasSemAba, aba, maisAntigas, previews]);
+
+  const conv = conversasRaw.find((c: any) => c.id === selecionada);
+  const qtdFiltros = filtros.etiquetas.length + filtros.atendentes.length + filtros.canais.length
+    + (filtros.semEtiqueta ? 1 : 0) + (filtros.semAtendente ? 1 : 0) + (filtros.periodo !== "qualquer" ? 1 : 0);
+
+  // ---------- mensagens
+  const { data: mensagensRaw = [], isLoading: carregandoMsgs } = useQuery<any[]>({
+    queryKey: ["/api/chat/conversations", selecionada, "messages"],
+    enabled: !!selecionada, refetchInterval: 2000,
+    queryFn: async () => { const r = await fetch(`/api/chat/conversations/${selecionada}/messages`, { credentials: "include" }); if (!r.ok) throw new Error("Falha ao buscar mensagens"); return r.json(); },
+  });
+  const mensagens = useMemo(() => {
+    const arr = [...mensagensRaw].sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+    // O envio pelo Umbler volta como eco "system" igual a mensagem "agent" ja gravada: mostra uma so.
+    const out: any[] = [];
+    for (const m of arr) {
+      const dup = out.find(o => o.senderType !== "customer" && m.senderType !== "customer"
+        && String(o.content || "").trim() === String(m.content || "").trim() && String(o.content || "").trim() !== ""
+        && Math.abs(new Date(o.createdAt).getTime() - new Date(m.createdAt).getTime()) < 15000);
+      if (dup) { if ((m.ack || 0) > (dup.ack || 0)) dup.ack = m.ack; continue; }
+      out.push({ ...m });
+    }
+    return out;
+  }, [mensagensRaw]);
+  const termo = buscaConversa.trim().toLowerCase();
+  const qtdAchados = termo ? mensagens.filter(m => String(m.content || "").toLowerCase().includes(termo)).length : 0;
+
+  const ultimaQtd = useRef(0);
+  useEffect(() => {
+    if (mensagens.length !== ultimaQtd.current) { fimRef.current?.scrollIntoView({ block: "end" }); ultimaQtd.current = mensagens.length; }
+  }, [mensagens.length, selecionada]);
+
+  // marca como lida ao abrir
+  useEffect(() => {
+    if (!selecionada) return;
+    fetch(`/api/chat/conversations/${selecionada}/mark-read`, { method: "POST", credentials: "include" })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] })).catch(() => {});
+    const u = new URL(window.location.href); u.searchParams.set("c", selecionada); window.history.replaceState(null, "", u.toString());
+    setBuscaConversa(""); setBuscaConversaAberta(false); setTexto(""); setArquivo(null); setLegenda("");
+    ultimaQtd.current = 0;
+  }, [selecionada]);
+
+  // ---------- regras de envio (as mesmas do chat antigo)
+  const meuAgenteId = agentes.find((a: any) => a.userId === (user as any)?.id)?.id;
+  const gestor = (user as any)?.role === "admin" || (user as any)?.role === "coordinator";
+  const donoOnline = !!conv?.assignedAgentId && online.some((a: any) => a.id === conv.assignedAgentId);
+  const iaAtendendo = !!conv?.iaAtendendo;
+  const travada = iaAtendendo || (!gestor && !!conv?.assignedAgentId && conv.assignedAgentId !== "chatgpt" && conv.assignedAgentId !== meuAgenteId && donoOnline);
+  const janelaTrava = !!(conv?.janela24h?.oficial && !conv?.janela24h?.aberta && conv?.janela24h?.bloqueia);
+  const donoNome = iaAtendendo ? "IA de Atendimento" : (agentePorId[conv?.assignedAgentId]?.name || "outro atendente");
+  const podeEnviar = !!conv && !travada && !janelaTrava && conv.status !== "resolved";
+
+  const invalidar = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations", selecionada, "messages"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/previews"] });
+  };
+  async function postar(url: string, corpo: any, metodo = "POST") {
+    const r = await fetch(url, { method: metodo, headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(corpo) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d?.success === false) throw new Error(d?.error || d?.message || `Erro ${r.status}`);
+    return d;
+  }
+
+  const enviarTexto = useMutation({
+    mutationFn: (conteudo: string) => postar(`/api/chat/conversations/${selecionada}/message`, { content: conteudo, senderType: "agent", messageType: "text" }),
+    onSuccess: () => { setTexto(""); invalidar(); setTimeout(() => textoRef.current?.focus(), 0); },
+    onError: (e: any) => toast({ title: "Mensagem não enviada", description: e.message, variant: "destructive" }),
+  });
+  const enviarArquivo = useMutation({
+    mutationFn: async ({ f, cap }: { f: File; cap: string }) => {
+      const fd = new FormData(); fd.append("file", f);
+      const up = await fetch("/api/chat/upload", { method: "POST", body: fd, credentials: "include" }).then(r => r.json());
+      if (!up?.success || !up?.file?.url) throw new Error(up?.error || "Falha no upload do arquivo");
+      const tipo = f.type.startsWith("image/") ? "image" : f.type.startsWith("audio/") ? "audio" : f.type.startsWith("video/") ? "video" : "document";
+      return postar(`/api/chat/conversations/${selecionada}/message`, { content: cap || "", mediaUrl: up.file.url, messageType: tipo, senderType: "agent", metadata: { mediaFilename: f.name, mediaSize: f.size } });
+    },
+    onSuccess: () => { setArquivo(null); setLegenda(""); invalidar(); },
+    onError: (e: any) => toast({ title: "Arquivo não enviado", description: e.message, variant: "destructive" }),
+  });
+  const enviarLocalizacao = useMutation({
+    mutationFn: () => new Promise((ok, erro) => navigator.geolocation.getCurrentPosition(
+      p => postar(`/api/chat/conversations/${selecionada}/message`, { content: "Localização compartilhada", latitude: p.coords.latitude, longitude: p.coords.longitude, messageType: "location", senderType: "agent" }).then(ok, erro),
+      () => erro(new Error("O navegador não liberou a localização")))),
+    onSuccess: () => invalidar(),
+    onError: (e: any) => toast({ title: "Localização não enviada", description: e.message, variant: "destructive" }),
+  });
+  const transferir = useMutation({
+    mutationFn: (toAgentId: string) => apiRequest("POST", `/api/chat/conversations/${selecionada}/transfer`, { toAgentId }),
+    onSuccess: () => { toast({ title: "Conversa transferida" }); invalidar(); },
+    onError: (e: any) => toast({ title: "Não transferiu", description: e.message, variant: "destructive" }),
+  });
+  const mudarStatus = useMutation({
+    mutationFn: (status: string) => postar(`/api/chat/conversations/${selecionada}/status`, { status }, "PATCH"),
+    onSuccess: (_d, status) => { toast({ title: status === "resolved" ? "Conversa finalizada" : "Conversa reaberta" }); invalidar(); },
+    onError: (e: any) => toast({ title: "Não alterou", description: e.message, variant: "destructive" }),
+  });
+  const salvarEtiquetas = useMutation({
+    mutationFn: (labelIds: string[]) => apiRequest("POST", `/api/chat/conversations/${selecionada}/labels`, { labelIds }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/chat/conversation-labels"] }),
+    onError: (e: any) => toast({ title: "Etiquetas não salvas", description: e.message, variant: "destructive" }),
+  });
+  const novaConversa = useMutation({
+    mutationFn: () => postar("/api/chat/conversations/start", { customerPhone: novoFone.replace(/\D/g, ""), customerName: novoNome || `Cliente ${novoFone}` }),
+    onSuccess: (d: any) => {
+      setNovaAberta(false); setNovoFone(""); setNovoNome("");
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] });
+      const id = d?.conversation?.id || d?.id || d?.conversationId; if (id) { setAba("entrada"); setSelecionada(id); }
+    },
+    onError: (e: any) => toast({ title: "Não iniciou a conversa", description: e.message, variant: "destructive" }),
+  });
+  const retomar = useMutation({
+    mutationFn: () => postar(`/api/chat/conversations/${selecionada}/retomar`, { label: retomadaLabel, params: retomadaParams }),
+    onSuccess: () => { setRetomadaLabel(""); setRetomadaParams([]); invalidar(); toast({ title: "Retomada enviada", description: "A janela reabre quando o cliente responder." }); },
+    onError: (e: any) => toast({ title: "Não enviou", description: e.message, variant: "destructive" }),
+  });
+
+  const { data: vendedorData } = useQuery<any>({
+    queryKey: ["/api/chat/customer-seller", conv?.customerPhone], enabled: painelContato && !!conv?.customerPhone,
+    queryFn: async () => { const r = await fetch(`/api/chat/customer-seller/${conv.customerPhone}`, { credentials: "include" }); return r.ok ? r.json() : null; },
+  });
+  const { data: historico = [] } = useQuery<any[]>({
+    queryKey: ["/api/chat/conversations", selecionada, "assignment-history"], enabled: painelContato && !!selecionada,
+    queryFn: async () => { const r = await fetch(`/api/chat/conversations/${selecionada}/assignment-history`, { credentials: "include" }); return r.ok ? r.json() : []; },
+  });
+
+  function enviar() {
+    if (!conv) return;
+    if (travada) { toast({ title: iaAtendendo ? "IA atendendo" : "Envio bloqueado", description: iaAtendendo ? "A IA está conduzindo este atendimento. Ela libera a conversa quando o cliente pedir uma pessoa." : `Conversa com ${donoNome}. Peça a transferência.`, variant: "destructive" }); return; }
+    if (janelaTrava) { toast({ title: "Fora da janela de 24h", description: "Use a retomada com template aprovado.", variant: "destructive" }); return; }
+    if (arquivo) { enviarArquivo.mutate({ f: arquivo, cap: legenda.trim() || texto.trim() }); setTexto(""); return; }
+    const t = texto.trim(); if (!t || enviarTexto.isPending) return;
+    enviarTexto.mutate(t);
+  }
+  function inserirNoTexto(s: string) {
+    const el = textoRef.current;
+    if (!el) { setTexto(t => t + s); return; }
+    const ini = el.selectionStart ?? texto.length, fim = el.selectionEnd ?? texto.length;
+    const novo = texto.slice(0, ini) + s + texto.slice(fim);
+    setTexto(novo);
+    setTimeout(() => { el.focus(); el.selectionStart = el.selectionEnd = ini + s.length; }, 0);
+  }
+  function salvarFiltro() {
+    try { localStorage.setItem(CHAVE_FILTRO, JSON.stringify(filtros)); toast({ title: "Filtro salvo", description: "Ele volta aplicado quando você abrir o Integra Chat." }); } catch { }
+  }
+  function limparFiltros() { setFiltros(FILTRO_VAZIO); try { localStorage.removeItem(CHAVE_FILTRO); } catch { } }
+  const alternar = (lista: string[], v: string) => (lista.includes(v) ? lista.filter(x => x !== v) : [...lista, v]);
+
+  // quem mandou a mensagem enviada (atendente, IA ou automacao)
+  function autor(m: any) {
+    const sid = String(m.senderId || "");
+    if (sid.startsWith("agent:")) return { nome: sid.slice(6) === "whatsapp" || sid.slice(6) === "vendas" ? "IA" : sid.slice(6).replace(/_/g, " "), ia: true };
+    const a = agentePorId[sid]; if (a) return { nome: a.name, ia: false };
+    if (m.senderType === "system") return { nome: "Honest", ia: false };
+    return { nome: "Honest", ia: false };
+  }
+
+  function realcar(t: string) {
+    if (!termo) return t;
+    const partes = t.split(new RegExp(`(${termo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "ig"));
+    return partes.map((p, i) => p.toLowerCase() === termo ? <mark key={i} className="bg-yellow-200 rounded px-0.5">{p}</mark> : <Fragment key={i}>{p}</Fragment>);
+  }
+  function linkificar(t: string) {
+    const partes = String(t || "").split(/(https?:\/\/[^\s]+)/g);
+    return partes.map((p, i) => /^https?:\/\//.test(p)
+      ? <a key={i} href={p} target="_blank" rel="noreferrer" className="text-[#3b5bdb] underline break-all">{p}</a>
+      : <Fragment key={i}>{realcar(p)}</Fragment>);
+  }
+  function formatarWhats(t: string) {
+    // *negrito* do WhatsApp
+    const partes = String(t || "").split(/(\*[^*\n]+\*)/g);
+    return partes.map((p, i) => /^\*[^*\n]+\*$/.test(p) ? <b key={i}>{linkificar(p.slice(1, -1))}</b> : <Fragment key={i}>{linkificar(p)}</Fragment>);
+  }
+
+  function corpoMensagem(m: any) {
+    const url = mediaUrl(m.mediaUrl);
+    const tipo = m.messageType;
+    const legendaM = m.content && !/^\[(imagem|áudio|audio|vídeo|video|documento)\]$/i.test(String(m.content).trim()) ? m.content : "";
+    if (tipo === "image" && url) return <div><a href={url} target="_blank" rel="noreferrer"><img src={url} alt="" className="rounded-lg max-w-[300px] max-h-[320px] object-cover" /></a>{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
+    if (tipo === "audio" && url) return <div><audio controls src={url} className="w-[260px] max-w-full" />{legendaM && /🎤|transcri/i.test(legendaM) && <div className="mt-1 text-xs text-gray-500 italic whitespace-pre-wrap">{legendaM}</div>}</div>;
+    if (tipo === "video" && url) return <div><video controls src={url} className="rounded-lg max-w-[300px]" />{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
+    if (tipo === "document" && url) return (
+      <div>
+        <a href={url} target="_blank" rel="noreferrer" className="flex items-center gap-2 bg-white/70 border rounded-lg px-3 py-2 hover:bg-white">
+          <FileText className="h-5 w-5 text-[#3b5bdb]" /><span className="text-sm truncate max-w-[220px]">{m.metadata?.mediaFilename || "Documento"}</span><Download className="h-4 w-4 text-gray-400" />
+        </a>
+        {legendaM && legendaM !== m.metadata?.mediaFilename && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}
+      </div>
+    );
+    if (tipo === "location") {
+      const lat = m.metadata?.latitude, lng = m.metadata?.longitude;
+      return lat && lng
+        ? <a href={`https://maps.google.com/?q=${lat},${lng}`} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[#3b5bdb] underline"><MapPin className="h-4 w-4" />{m.content || "Localização"}</a>
+        : <span className="flex items-center gap-1"><MapPin className="h-4 w-4" />{m.content || "Localização"}</span>;
+    }
+    return <div className="whitespace-pre-wrap break-words">{formatarWhats(m.content)}</div>;
+  }
+
+  // ---------- menu lateral
+  const itensMenu = [
+    { icone: MessageSquare, rotulo: "Conversas", rota: "/chat" },
+    { icone: Headphones, rotulo: "Atendimento (antigo)", rota: "/telemarketing/atendimento" },
+    { icone: MessageSquareText, rotulo: "Respostas rápidas", rota: "/telemarketing/templates" },
+    { icone: Users, rotulo: "Atendentes", rota: "/telemarketing/agentes" },
+    { icone: Bot, rotulo: "Agentes de IA", rota: "/admin/agentes" },
+    { icone: BarChart3, rotulo: "Relatórios", rota: "/relatorios" },
+    { icone: Settings, rotulo: "Configurações", rota: "/admin/system" },
+  ];
+
+  return (
+    <TooltipProvider delayDuration={300}>
+      <div className="h-screen w-screen flex overflow-hidden text-[13px] text-gray-800" style={{ background: FUNDO }} data-testid="integra-chat">
+        {/* MENU LATERAL */}
+        <aside className={`flex flex-col shrink-0 text-white transition-all ${menuAberto ? "w-52" : "w-14"}`} style={{ background: AZUL }}>
+          <div className="h-14 flex items-center gap-2 px-3">
+            <button onClick={() => navegar("/")} className="h-8 w-8 rounded-lg bg-white/20 flex items-center justify-center font-bold" title="Início do Integra">I</button>
+            {menuAberto && <span className="font-semibold text-base flex-1">Integra Chat</span>}
+            {menuAberto && <button onClick={() => setMenuAberto(false)} className="opacity-80 hover:opacity-100"><ChevronLeft className="h-4 w-4" /></button>}
+          </div>
+          {!menuAberto && <button onClick={() => setMenuAberto(true)} className="mx-auto mb-2 opacity-80 hover:opacity-100" data-testid="menu-expandir"><ChevronRight className="h-4 w-4" /></button>}
+          <nav className="flex-1 flex flex-col gap-1 px-2">
+            {itensMenu.map(it => {
+              const ativo = it.rota === "/chat";
+              const Ico = it.icone;
+              const botao = (
+                <button key={it.rota} onClick={() => navegar(it.rota)}
+                  className={`h-9 rounded-lg flex items-center gap-3 px-2.5 text-left ${ativo ? "bg-white/20" : "hover:bg-white/10"}`}>
+                  <Ico className="h-[18px] w-[18px] shrink-0" />{menuAberto && <span className="truncate">{it.rotulo}</span>}
+                </button>
+              );
+              return menuAberto ? botao : <Tooltip key={it.rota}><TooltipTrigger asChild>{botao}</TooltipTrigger><TooltipContent side="right">{it.rotulo}</TooltipContent></Tooltip>;
+            })}
+          </nav>
+          <div className="p-2">
+            <button onClick={() => navegar("/")} className="h-9 w-full rounded-lg flex items-center gap-3 px-2.5 hover:bg-white/10"><Home className="h-[18px] w-[18px]" />{menuAberto && <span>Voltar ao Integra</span>}</button>
+            <div className="flex items-center gap-2 px-1.5 py-2">
+              <Avatar nome={(user as any)?.name || (user as any)?.username || "Eu"} tamanho={30} cor="#ffffff33" />
+              {menuAberto && <span className="truncate">{(user as any)?.name || (user as any)?.username}</span>}
+            </div>
+          </div>
+        </aside>
+
+        {/* PAINEL DE FILTROS */}
+        {mostrarFiltros && (
+          <div className="w-64 shrink-0 bg-white border-r flex flex-col" data-testid="painel-filtros">
+            <div className="h-14 flex items-center justify-between px-4 border-b">
+              <span className="font-semibold text-[15px]">Filtrar conversas</span>
+              <button onClick={() => setMostrarFiltros(false)} className="text-gray-500 hover:text-gray-800"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="flex items-center justify-between px-4 py-2 text-xs text-gray-500">
+              <span>{qtdFiltros ? `${qtdFiltros} filtro${qtdFiltros > 1 ? "s" : ""} ativo${qtdFiltros > 1 ? "s" : ""}` : "Nenhum filtro"}</span>
+              {qtdFiltros > 0 && <button onClick={limparFiltros} className="text-[#3b5bdb] font-medium">Limpar</button>}
+            </div>
+            <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-5">
+              <section>
+                <div className="flex items-center gap-1.5 text-gray-600 mb-2"><Tag className="h-3.5 w-3.5" />Etiquetas</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Chip ativo={filtros.semEtiqueta} onClick={() => setFiltros(f => ({ ...f, semEtiqueta: !f.semEtiqueta }))}>Sem etiqueta</Chip>
+                  {etiquetas.map((e: any) => <Chip key={e.id} cor={e.color} ativo={filtros.etiquetas.includes(e.id)} onClick={() => setFiltros(f => ({ ...f, etiquetas: alternar(f.etiquetas, e.id) }))}>{e.name}</Chip>)}
+                </div>
+              </section>
+              <section>
+                <div className="flex items-center gap-1.5 text-gray-600 mb-2"><User className="h-3.5 w-3.5" />Atendentes</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Chip ativo={filtros.semAtendente} onClick={() => setFiltros(f => ({ ...f, semAtendente: !f.semAtendente }))}>Sem atendente</Chip>
+                  {agentes.filter((a: any) => a.isActive !== false).map((a: any) => <Chip key={a.id} ativo={filtros.atendentes.includes(a.id)} onClick={() => setFiltros(f => ({ ...f, atendentes: alternar(f.atendentes, a.id) }))}>{a.name}</Chip>)}
+                </div>
+              </section>
+              <section>
+                <div className="flex items-center gap-1.5 text-gray-600 mb-2"><Phone className="h-3.5 w-3.5" />Canal</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {canais.map((c: any) => { const d = String(c.phone).replace(/\D/g, ""); return <Chip key={d} ativo={filtros.canais.includes(d)} onClick={() => setFiltros(f => ({ ...f, canais: alternar(f.canais, d) }))}>{c.nome}</Chip>; })}
+                </div>
+              </section>
+              <section>
+                <div className="flex items-center gap-1.5 text-gray-600 mb-2"><Clock className="h-3.5 w-3.5" />Período de criação</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {([["qualquer", "Qualquer"], ["hoje", "Hoje"], ["7", "7 dias"], ["30", "30 dias"]] as [Periodo, string][]).map(([v, r]) =>
+                    <Chip key={v} ativo={filtros.periodo === v} onClick={() => setFiltros(f => ({ ...f, periodo: v }))}>{r}</Chip>)}
+                </div>
+              </section>
+            </div>
+            <div className="border-t p-3 flex items-center justify-between">
+              <button onClick={salvarFiltro} className="text-[#3b5bdb] text-xs font-medium" data-testid="salvar-filtro">Salvar como filtro</button>
+              <button onClick={() => setMostrarFiltros(false)} className="h-8 px-5 rounded-full text-white text-xs font-medium" style={{ background: AZUL }}>Concluir</button>
+            </div>
+          </div>
+        )}
+
+        {/* LISTA DE CONVERSAS */}
+        <div className="w-[340px] shrink-0 bg-white border-r flex flex-col">
+          <div className="h-14 flex items-center justify-between px-3">
+            <div className="flex items-center gap-1">
+              <span className="h-8 px-2.5 rounded-lg bg-[#e3e8fb] text-[#3b5bdb] flex items-center gap-1.5 font-medium"><MessageSquare className="h-4 w-4" />Conversas</span>
+            </div>
+            <Popover open={novaAberta} onOpenChange={setNovaAberta}>
+              <PopoverTrigger asChild>
+                <button className="h-8 w-8 rounded-full text-white flex items-center justify-center" style={{ background: AZUL }} data-testid="nova-conversa"><Plus className="h-4 w-4" /></button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 space-y-2">
+                <div className="font-semibold">Nova conversa</div>
+                <input className="w-full border rounded-lg px-3 py-2" placeholder="Telefone com DDD" value={novoFone} onChange={e => setNovoFone(e.target.value)} data-testid="nova-fone" />
+                <input className="w-full border rounded-lg px-3 py-2" placeholder="Nome (opcional)" value={novoNome} onChange={e => setNovoNome(e.target.value)} />
+                <button disabled={novoFone.replace(/\D/g, "").length < 10 || novaConversa.isPending} onClick={() => novaConversa.mutate()}
+                  className="w-full h-9 rounded-lg text-white font-medium disabled:opacity-50" style={{ background: AZUL }}>
+                  {novaConversa.isPending ? "Abrindo…" : "Iniciar conversa"}
+                </button>
+              </PopoverContent>
+            </Popover>
+          </div>
+          <div className="flex items-center gap-1 px-3 pb-2">
+            <div className="relative">
+              <BotaoIcone dica="Filtrar conversas" ativo={mostrarFiltros || qtdFiltros > 0} onClick={() => setMostrarFiltros(v => !v)} testid="abrir-filtros"><Filter className="h-4 w-4" /></BotaoIcone>
+              {qtdFiltros > 0 && <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full text-[10px] text-white flex items-center justify-center" style={{ background: AZUL }}>{qtdFiltros}</span>}
+            </div>
+            <div className="flex-1 relative">
+              <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar conversa" data-testid="buscar-conversa"
+                className="w-full h-8 pl-8 pr-7 rounded-lg bg-transparent outline-none focus:bg-gray-50" />
+              {busca && <button onClick={() => setBusca("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400"><X className="h-3.5 w-3.5" /></button>}
+            </div>
+            <BotaoIcone dica={maisAntigas ? "Mais antigas primeiro" : "Mais recentes primeiro"} onClick={() => setMaisAntigas(v => !v)} testid="ordenar">
+              {maisAntigas ? <ArrowUpWideNarrow className="h-4 w-4" /> : <ArrowDownWideNarrow className="h-4 w-4" />}
+            </BotaoIcone>
+          </div>
+          <div className="mx-3 mb-2 p-1 rounded-full bg-[#eef1fb] grid grid-cols-3 gap-1">
+            {([["entrada", "Entrada"], ["esperando", "Esperando"], ["finalizados", "Finalizados"]] as [Aba, string][]).map(([v, r]) => (
+              <button key={v} onClick={() => setAba(v)} data-testid={`aba-${v}`}
+                className={`h-7 rounded-full text-xs font-medium transition-colors ${aba === v ? "text-white" : "text-gray-600 hover:text-gray-900"}`}
+                style={aba === v ? { background: AZUL } : undefined}>
+                {r}{v !== "finalizados" && contagem[v] > 0 && <span className="ml-1 opacity-80">{contagem[v] > 99 ? "+99" : contagem[v]}</span>}
+              </button>
+            ))}
+          </div>
+          {qtdFiltros > 0 && !mostrarFiltros && (
+            <div className="mx-3 mb-2 px-3 py-1.5 rounded-lg bg-[#eef1fb] flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1 text-gray-600"><Filter className="h-3 w-3" />{qtdFiltros} filtro{qtdFiltros > 1 ? "s" : ""}</span>
+              <span className="flex items-center gap-2"><button className="text-[#3b5bdb]" onClick={() => setMostrarFiltros(true)}>Editar</button><button onClick={limparFiltros} className="text-gray-500"><X className="h-3 w-3" /></button></span>
+            </div>
+          )}
+          <div className="flex-1 overflow-y-auto" data-testid="lista-conversas">
+            {carregandoLista && <div className="p-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
+            {!carregandoLista && lista.length === 0 && <div className="p-6 text-center text-gray-400 text-xs">Nenhuma conversa aqui</div>}
+            {lista.slice(0, 400).map((c: any) => {
+              const p = previews[c.id];
+              const nome = nomeConversa(c);
+              const ets = (etiquetasPorConversa[c.id] || []).map(id => etiquetaPorId[id]).filter(Boolean);
+              const at = c.assignedAgentId ? agentePorId[c.assignedAgentId] : null;
+              const naoLidas = c.unreadCount || 0;
+              return (
+                <button key={c.id} onClick={() => setSelecionada(c.id)} data-testid={`conversa-${c.id}`}
+                  className={`w-full text-left px-3 py-2.5 border-b border-gray-100 flex gap-3 ${selecionada === c.id ? "bg-[#e3e8fb]" : "hover:bg-gray-50"}`}>
+                  <div className="relative">
+                    <Avatar nome={nome} tamanho={42} />
+                    <span className="absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-[#7048e8] ring-2 ring-white flex items-center justify-center" title={nomeCanal(c.channelPhone)}>
+                      <MessageSquare className="h-2.5 w-2.5 text-white" />
+                    </span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className={`truncate flex-1 ${naoLidas ? "font-semibold" : "font-medium"}`}>{nome}</span>
+                      <span className={`text-[11px] shrink-0 ${naoLidas ? "text-[#3b5bdb] font-semibold" : "text-gray-400"}`}>{horaLista(c.lastMessageTime)}</span>
+                    </div>
+                    <div className="flex items-center gap-1 mt-0.5">
+                      {p && p.senderType !== "customer" && <Ticks ack={p.ack} />}
+                      <span className="truncate flex-1 text-gray-500 text-xs">{previaTexto(p) || " "}</span>
+                      {naoLidas > 0 && <span className="h-5 min-w-5 px-1.5 rounded-full text-white text-[10px] font-semibold flex items-center justify-center" style={{ background: AZUL }}>{naoLidas}</span>}
+                    </div>
+                    <div className="flex items-center gap-1 mt-1.5">
+                      <div className="flex-1 flex flex-wrap gap-1 min-w-0">
+                        {c.iaAtendendo && <span className="px-1.5 py-px rounded border border-violet-300 text-violet-700 text-[10px]">IA atendendo</span>}
+                        {ets.slice(0, 3).map((e: any) => <span key={e.id} className="px-1.5 py-px rounded border text-[10px] truncate max-w-[90px]" style={{ borderColor: e.color || "#94a3b8", color: e.color || "#475569" }}>{e.name}</span>)}
+                      </div>
+                      {at && <span title={at.name} className="h-5 w-5 rounded-full text-white text-[9px] font-semibold flex items-center justify-center" style={{ background: c.assignedAgentColor || corDe(at.name) }}>{iniciais(at.name)}</span>}
+                      <span className="text-[10px] text-gray-400 border rounded px-1 py-px">{nomeCanal(c.channelPhone) || "—"}</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* CONVERSA */}
+        {!conv ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-gray-500 gap-3">
+            <div className="h-20 w-20 rounded-2xl bg-white shadow-sm flex items-center justify-center"><MessageSquare className="h-9 w-9 text-[#3b5bdb]" /></div>
+            <div className="text-base font-semibold text-gray-700">Selecione uma conversa</div>
+          </div>
+        ) : (
+          <div className="flex-1 min-w-0 flex">
+            <div className="flex-1 min-w-0 flex flex-col"
+              onDragOver={e => { e.preventDefault(); if (podeEnviar) setArrastando(true); }}
+              onDragLeave={() => setArrastando(false)}
+              onDrop={e => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files?.[0]; if (f && podeEnviar) setArquivo(f); }}>
+              {/* topo */}
+              <div className="h-14 shrink-0 flex items-center gap-3 px-4 border-b bg-[#eef1fb]">
+                <button onClick={() => setSelecionada(null)} className="text-gray-400 hover:text-gray-700"><ChevronLeft className="h-4 w-4" /></button>
+                <Avatar nome={nomeConversa(conv)} tamanho={34} />
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">{nomeConversa(conv)}</div>
+                  <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
+                    <span>{formatarFone(conv.customerPhone)}</span><span>·</span><span>{nomeCanal(conv.channelPhone)}</span>
+                    {(etiquetasPorConversa[conv.id] || []).map(id => etiquetaPorId[id]).filter(Boolean).map((e: any) =>
+                      <span key={e.id} className="px-1.5 rounded border text-[10px]" style={{ borderColor: e.color, color: e.color }}>{e.name}</span>)}
+                    <Popover>
+                      <PopoverTrigger asChild><button className="text-gray-400 hover:text-[#3b5bdb]" title="Etiquetas"><Tag className="h-3.5 w-3.5" /></button></PopoverTrigger>
+                      <PopoverContent className="w-60 p-2">
+                        <div className="text-xs font-semibold mb-2">Etiquetas da conversa</div>
+                        <div className="max-h-64 overflow-y-auto space-y-1">
+                          {etiquetas.map((e: any) => {
+                            const atuais = etiquetasPorConversa[conv.id] || [];
+                            const marcada = atuais.includes(e.id);
+                            return (
+                              <label key={e.id} className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-gray-50 cursor-pointer">
+                                <input type="checkbox" checked={marcada} onChange={() => salvarEtiquetas.mutate(alternar(atuais, e.id))} />
+                                <span className="h-2.5 w-2.5 rounded-full" style={{ background: e.color }} />{e.name}
+                              </label>
+                            );
+                          })}
+                          {etiquetas.length === 0 && <div className="text-xs text-gray-400">Nenhuma etiqueta criada</div>}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                </div>
+                <div className="flex-1" />
+                {conv.janela24h?.oficial && (
+                  <span className={`text-[11px] px-2 py-1 rounded-full flex items-center gap-1 ${conv.janela24h.aberta ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
+                    title="Janela de 24h do WhatsApp oficial">
+                    <Hourglass className="h-3 w-3" />{conv.janela24h.aberta ? `faltam ${Math.floor(conv.janela24h.restamMin / 60)}h${String(conv.janela24h.restamMin % 60).padStart(2, "0")}` : "janela fechada"}
+                  </span>
+                )}
+                <BotaoIcone dica="Dados do contato" ativo={painelContato} onClick={() => setPainelContato(v => !v)} testid="acao-contato"><User className="h-4 w-4" /></BotaoIcone>
+                <Popover>
+                  <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
+                    <button className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100" data-testid="acao-transferir"><ArrowRightLeft className="h-4 w-4" /></button>
+                  </PopoverTrigger></TooltipTrigger><TooltipContent side="bottom">Transferir</TooltipContent></Tooltip>
+                  <PopoverContent align="end" className="w-64 p-2">
+                    <div className="text-xs font-semibold mb-2">Transferir para</div>
+                    <div className="max-h-72 overflow-y-auto">
+                      {agentes.filter((a: any) => a.isActive !== false && a.id !== conv.assignedAgentId).map((a: any) => {
+                        const on = online.some((o: any) => o.id === a.id);
+                        return (
+                          <button key={a.id} onClick={() => transferir.mutate(a.id)} disabled={transferir.isPending}
+                            className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-gray-50 text-left">
+                            <Avatar nome={a.name} tamanho={24} /><span className="flex-1 truncate">{a.name}</span>
+                            <span className={`h-2 w-2 rounded-full ${on ? "bg-emerald-500" : "bg-gray-300"}`} title={on ? "online" : "offline"} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+                {conv.status === "resolved"
+                  ? <BotaoIcone dica="Reabrir conversa" onClick={() => mudarStatus.mutate("in-progress")} testid="acao-reabrir"><RotateCcw className="h-4 w-4" /></BotaoIcone>
+                  : <BotaoIcone dica="Finalizar conversa" onClick={() => mudarStatus.mutate("resolved")} testid="acao-finalizar"><Check className="h-4 w-4" /></BotaoIcone>}
+                <BotaoIcone dica="Buscar na conversa" ativo={buscaConversaAberta} onClick={() => { setBuscaConversaAberta(v => !v); setBuscaConversa(""); }} testid="acao-buscar"><Search className="h-4 w-4" /></BotaoIcone>
+                <BotaoIcone dica="Fechar" onClick={() => setSelecionada(null)} testid="acao-fechar"><X className="h-4 w-4" /></BotaoIcone>
+              </div>
+              {buscaConversaAberta && (
+                <div className="px-4 py-2 border-b bg-white flex items-center gap-2">
+                  <Search className="h-4 w-4 text-gray-400" />
+                  <input autoFocus value={buscaConversa} onChange={e => setBuscaConversa(e.target.value)} placeholder="Buscar nas mensagens desta conversa" className="flex-1 outline-none" />
+                  {termo && <span className="text-xs text-gray-500">{qtdAchados} encontrada{qtdAchados === 1 ? "" : "s"}</span>}
+                </div>
+              )}
+
+              {/* mensagens */}
+              <div className="flex-1 overflow-y-auto px-6 py-4 relative" data-testid="mensagens">
+                {arrastando && <div className="absolute inset-2 z-10 rounded-xl border-2 border-dashed border-[#3b5bdb] bg-[#3b5bdb]/5 flex items-center justify-center text-[#3b5bdb] font-medium">Solte o arquivo para enviar</div>}
+                {carregandoMsgs && <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
+                {(() => {
+                  let diaAnterior = "";
+                  return mensagens.map((m: any, i: number) => {
+                    const d = new Date(m.createdAt);
+                    const dia = format(d, "yyyy-MM-dd");
+                    const separador = dia !== diaAnterior; diaAnterior = dia;
+                    const minha = m.senderType !== "customer";
+                    const a = minha ? autor(m) : null;
+                    const achada = termo && String(m.content || "").toLowerCase().includes(termo);
+                    if (termo && !achada) return separador ? <Fragment key={m.id} /> : null;
+                    const nota = String(m.content || "").startsWith("[IA · lembrete]") || m.messageType === "note";
+                    return (
+                      <Fragment key={m.id || i}>
+                        {separador && <div className="flex justify-center my-3"><span className="text-[11px] text-gray-500 bg-white/80 rounded-full px-3 py-0.5 shadow-sm">{rotuloDia(d)}</span></div>}
+                        <div className={`flex mb-2 ${minha ? "justify-end" : "justify-start"}`}>
+                          <div className={`max-w-[68%] rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`}>
+                            {minha && <div className={`text-[11px] font-semibold mb-0.5 ${a?.ia ? "text-violet-700" : "text-gray-700"}`}>{a?.ia ? "🤖 " : ""}{a?.nome}:</div>}
+                            {corpoMensagem(m)}
+                            <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-gray-400">
+                              <span>{format(d, "HH:mm")}</span>{minha && <Ticks ack={m.ack} />}
+                            </div>
+                          </div>
+                        </div>
+                      </Fragment>
+                    );
+                  });
+                })()}
+                <div ref={fimRef} />
+              </div>
+
+              {/* campo de envio */}
+              <div className="px-4 pb-3 shrink-0">
+                {travada && (
+                  <div className="mb-2 px-3 py-2 rounded-lg bg-violet-50 text-violet-800 text-xs flex items-center gap-2"><Lock className="h-3.5 w-3.5" />
+                    {iaAtendendo ? "A IA está conduzindo este atendimento. Ela libera a conversa quando o cliente pedir uma pessoa." : `Conversa em atendimento por ${donoNome}. Peça a transferência.`}
+                  </div>
+                )}
+                {conv.status === "resolved" && (
+                  <div className="mb-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs flex items-center justify-between">
+                    <span>Conversa finalizada.</span>
+                    <button onClick={() => mudarStatus.mutate("in-progress")} className="text-[#3b5bdb] font-medium">Reabrir</button>
+                  </div>
+                )}
+                {janelaTrava && !travada && (
+                  <div className="mb-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs space-y-2">
+                    <div className="text-amber-800 font-medium">Fora da janela de 24h: só sai template aprovado. A janela reabre quando o cliente responder.</div>
+                    <select className="w-full border rounded px-2 py-1 bg-white" value={retomadaLabel}
+                      onChange={e => { const lb = e.target.value; setRetomadaLabel(lb); const t = retomadaTemplates.find((x: any) => x.label === lb); setRetomadaParams(Array.from({ length: t?.variaveis || 0 }, () => "")); }}>
+                      <option value="">Escolha o template…</option>
+                      {retomadaTemplates.map((t: any) => <option key={t.label} value={t.label}>{t.nome || t.label}{t.categoria === "MARKETING" ? " (cobrado)" : ""}</option>)}
+                    </select>
+                    {retomadaParams.map((p, i) => <input key={i} className="w-full border rounded px-2 py-1" placeholder={`Campo {{${i + 1}}}`} value={p} onChange={e => setRetomadaParams(prev => prev.map((x, j) => j === i ? e.target.value : x))} />)}
+                    {retomadaLabel && <div className="flex justify-end"><button disabled={retomar.isPending || retomadaParams.some(x => !x.trim())} onClick={() => retomar.mutate()} className="h-7 px-4 rounded-full text-white disabled:opacity-50" style={{ background: AZUL }}>{retomar.isPending ? "Enviando…" : "Enviar retomada"}</button></div>}
+                  </div>
+                )}
+                <div className={`rounded-xl border bg-white ${podeEnviar ? "border-[#3b5bdb]/60" : "border-gray-200 opacity-70"}`}>
+                  {arquivo && (
+                    <div className="m-2 p-2 rounded-lg bg-[#eef1fb] flex items-center gap-2 text-xs">
+                      <Paperclip className="h-4 w-4 text-[#3b5bdb]" /><span className="flex-1 truncate">{arquivo.name} · {(arquivo.size / 1024).toFixed(0)} KB</span>
+                      <button onClick={() => setArquivo(null)} className="text-gray-500"><X className="h-3.5 w-3.5" /></button>
+                    </div>
+                  )}
+                  <textarea ref={textoRef} value={texto} onChange={e => setTexto(e.target.value)} disabled={!podeEnviar} data-testid="campo-mensagem"
+                    onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } }}
+                    onPaste={e => { const f = e.clipboardData?.files?.[0]; if (f && podeEnviar) { e.preventDefault(); setArquivo(f); } }}
+                    placeholder={arquivo ? "Legenda (opcional)" : "Digite sua mensagem ou arraste um arquivo..."}
+                    rows={Math.min(6, Math.max(1, texto.split("\n").length))}
+                    className="w-full resize-none px-3 pt-2.5 outline-none bg-transparent disabled:cursor-not-allowed" />
+                  <div className="flex items-center gap-1 px-2 pb-2">
+                    <Popover>
+                      <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
+                        <button disabled={!podeEnviar} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-40" data-testid="menu-mais"><Plus className="h-4 w-4" /></button>
+                      </PopoverTrigger></TooltipTrigger><TooltipContent>Mais</TooltipContent></Tooltip>
+                      <PopoverContent side="top" align="start" className="w-48 p-1">
+                        <button onClick={() => enviarLocalizacao.mutate()} className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-gray-50"><MapPin className="h-4 w-4 text-gray-500" />Localização</button>
+                        <button onClick={() => arquivoRef.current?.click()} className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-gray-50"><FileText className="h-4 w-4 text-gray-500" />Documento</button>
+                      </PopoverContent>
+                    </Popover>
+                    <BotaoIcone dica="Enviar arquivo" desabilitado={!podeEnviar} onClick={() => arquivoRef.current?.click()} testid="anexar"><Paperclip className="h-4 w-4" /></BotaoIcone>
+                    <input ref={arquivoRef} type="file" className="hidden" accept="image/*,audio/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                      onChange={e => { const f = e.target.files?.[0]; if (f) setArquivo(f); e.target.value = ""; }} />
+                    <Popover>
+                      <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
+                        <button disabled={!podeEnviar} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-40" data-testid="respostas-rapidas"><MessageSquareText className="h-4 w-4" /></button>
+                      </PopoverTrigger></TooltipTrigger><TooltipContent>Respostas rápidas</TooltipContent></Tooltip>
+                      <PopoverContent side="top" align="start" className="w-80 p-2"><RespostasRapidas itens={respostas} onEscolher={(t: string) => inserirNoTexto(t)} /></PopoverContent>
+                    </Popover>
+                    <Popover>
+                      <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
+                        <button disabled={!podeEnviar} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-40" data-testid="emoji"><Smile className="h-4 w-4" /></button>
+                      </PopoverTrigger></TooltipTrigger><TooltipContent>Emoji</TooltipContent></Tooltip>
+                      <PopoverContent side="top" align="start" className="w-72 p-2">
+                        <div className="grid grid-cols-9 gap-1">{EMOJIS.map(e => <button key={e} onClick={() => inserirNoTexto(e)} className="h-7 w-7 rounded hover:bg-gray-100 text-lg leading-none">{e}</button>)}</div>
+                      </PopoverContent>
+                    </Popover>
+                    <div className="flex-1" />
+                    <button onClick={enviar} disabled={!podeEnviar || (!texto.trim() && !arquivo) || enviarTexto.isPending || enviarArquivo.isPending} data-testid="enviar"
+                      className="h-9 w-9 rounded-full text-white flex items-center justify-center disabled:opacity-40" style={{ background: AZUL }}>
+                      {enviarTexto.isPending || enviarArquivo.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* DADOS DO CONTATO */}
+            {painelContato && (
+              <aside className="w-72 shrink-0 bg-white border-l flex flex-col" data-testid="painel-contato">
+                <div className="h-14 flex items-center justify-between px-4 border-b">
+                  <span className="font-semibold">Dados do contato</span>
+                  <button onClick={() => setPainelContato(false)} className="text-gray-500"><X className="h-4 w-4" /></button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                  <div className="flex flex-col items-center gap-2 text-center">
+                    <Avatar nome={nomeConversa(conv)} tamanho={64} />
+                    <div className="font-semibold text-[15px]">{nomeConversa(conv)}</div>
+                    <div className="text-gray-500">{formatarFone(conv.customerPhone)}</div>
+                  </div>
+                  <Info rotulo="Cliente no Integra" valor={conv.customerLinked ? (conv.customerName || "Vinculado") : "Não vinculado"} />
+                  <Info rotulo="Vendedor da carteira" valor={vendedorData?.sellerName || "—"} />
+                  <Info rotulo="Canal" valor={nomeCanal(conv.channelPhone) || "—"} />
+                  <Info rotulo="Atendente" valor={conv.iaAtendendo ? "IA de Atendimento" : (agentePorId[conv.assignedAgentId]?.name || "Sem atendente")} />
+                  <Info rotulo="Criada em" valor={conv.createdAt ? format(new Date(conv.createdAt), "dd/MM/yyyy HH:mm") : "—"} />
+                  {conv.customerId && conv.customerLinked && (
+                    <button onClick={() => navegar(`/extrato-cliente?customerId=${conv.customerId}`)} className="w-full h-8 rounded-lg border text-[#3b5bdb] font-medium hover:bg-[#eef1fb]">Abrir extrato do cliente</button>
+                  )}
+                  {historico.length > 0 && (
+                    <div>
+                      <div className="text-xs font-semibold text-gray-600 mb-2">Histórico de atendimento</div>
+                      <div className="space-y-1.5">
+                        {historico.slice(0, 15).map((h: any, i: number) => (
+                          <div key={h.id || i} className="text-xs text-gray-600 flex gap-2">
+                            <span className="text-gray-400 shrink-0">{h.createdAt || h.assignedAt ? format(new Date(h.createdAt || h.assignedAt), "dd/MM HH:mm") : ""}</span>
+                            <span className="truncate">{h.toAgentName || h.agentName || agentePorId[h.toAgentId || h.agentId]?.name || h.action || "—"}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </aside>
+            )}
+          </div>
+        )}
+      </div>
+    </TooltipProvider>
+  );
+}
+
+function Chip({ ativo, onClick, children, cor }: any) {
+  return (
+    <button type="button" onClick={onClick}
+      className={`px-2 py-0.5 rounded-full border text-xs transition-colors ${ativo ? "text-white border-transparent" : "bg-white hover:bg-gray-50"}`}
+      style={ativo ? { background: cor || AZUL } : { borderColor: cor || "#d0d5e2", color: cor || "#4b5563" }}>
+      {children}
+    </button>
+  );
+}
+function Info({ rotulo, valor }: { rotulo: string; valor: string }) {
+  return <div><div className="text-[11px] text-gray-400">{rotulo}</div><div className="text-gray-800">{valor}</div></div>;
+}
+function RespostasRapidas({ itens, onEscolher }: { itens: any[]; onEscolher: (t: string) => void }) {
+  const [q, setQ] = useState("");
+  const lista = itens.filter((t: any) => !q || `${t.title || t.name || ""} ${t.content || ""} ${t.shortcut || ""}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div>
+      <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar resposta rápida" className="w-full border rounded-lg px-2.5 py-1.5 mb-2 outline-none" />
+      <div className="max-h-72 overflow-y-auto space-y-1">
+        {lista.map((t: any, i: number) => (
+          <button key={t.id || i} onClick={() => onEscolher(t.content || "")} className="w-full text-left px-2 py-1.5 rounded hover:bg-gray-50">
+            <div className="font-medium text-xs">{t.title || t.name || t.shortcut || "Resposta"}</div>
+            <div className="text-[11px] text-gray-500 line-clamp-2">{t.content}</div>
+          </button>
+        ))}
+        {lista.length === 0 && <div className="text-xs text-gray-400 px-2 py-3">Nenhuma resposta rápida</div>}
+      </div>
+    </div>
+  );
+}
