@@ -11,7 +11,7 @@ import {
   MessageSquare, Users, Plus, Filter, Search, X, ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronLeft,
   ChevronRight, User, ArrowRightLeft, Check, CheckCheck, Clock, RotateCcw, Paperclip, Smile, Send,
   MessageSquareText, MapPin, Tag, Home, Bot, BarChart3, Settings, Headphones, FileText, Loader2,
-  Lock, Hourglass, Download, Phone,
+  Lock, Hourglass, Download, Phone, Copy, Forward, StickyNote,
 } from "lucide-react";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
@@ -73,9 +73,11 @@ function previaTexto(p: any) {
   if (t === "location") return "📍 Localização";
   return String(p.content || "").replace(/\s+/g, " ");
 }
-function Ticks({ ack, className = "" }: { ack?: number; className?: string }) {
+function Ticks({ ack, em, className = "" }: { ack?: number; em?: string | Date; className?: string }) {
   if (ack === undefined || ack === null) return null;
-  if (ack <= 0) return <Clock className={`h-3 w-3 text-gray-400 ${className}`} />;
+  // Sem confirmacao do WhatsApp: relogio so enquanto a mensagem e recente. Mensagem
+  // automatica antiga sem status gravado nao ganha icone (nao da para afirmar nada).
+  if (ack <= 0) return em && Date.now() - new Date(em).getTime() < 120000 ? <Clock className={`h-3 w-3 text-gray-400 ${className}`} /> : null;
   if (ack === 1) return <Check className={`h-3.5 w-3.5 text-gray-400 ${className}`} />;
   return <CheckCheck className={`h-3.5 w-3.5 ${ack >= 3 ? "text-sky-500" : "text-gray-400"} ${className}`} />;
 }
@@ -127,6 +129,7 @@ export default function IntegraChat() {
   const [novaAberta, setNovaAberta] = useState(false);
   const [novoFone, setNovoFone] = useState("");
   const [novoNome, setNovoNome] = useState("");
+  const [modo, setModo] = useState<"mensagem" | "nota">("mensagem");
   const [retomadaLabel, setRetomadaLabel] = useState("");
   const [retomadaParams, setRetomadaParams] = useState<string[]>([]);
   const fimRef = useRef<HTMLDivElement>(null);
@@ -143,8 +146,9 @@ export default function IntegraChat() {
 
   // ---------- dados
   const { data: conversasRaw = [], isLoading: carregandoLista } = useQuery<any[]>({ queryKey: ["/api/chat/conversations"], refetchInterval: 3000 });
-  const { data: previewsData } = useQuery<{ previews: Record<string, any> }>({ queryKey: ["/api/integra-chat/previews"], refetchInterval: 4000 });
+  const { data: previewsData } = useQuery<{ previews: Record<string, any>; finalizadas: Record<string, string> }>({ queryKey: ["/api/integra-chat/previews"], refetchInterval: 4000 });
   const previews = previewsData?.previews || {};
+  const finalizadas = previewsData?.finalizadas || {};
   const { data: agentes = [] } = useQuery<any[]>({ queryKey: ["/api/chat/agents"] });
   const { data: onlineData } = useQuery<any>({ queryKey: ["/api/chat/agents/online"], refetchInterval: 30000 });
   const online: any[] = onlineData?.agents || [];
@@ -174,15 +178,16 @@ export default function IntegraChat() {
   };
   const nomeConversa = (c: any) => c?.contactName || c?.customerName || formatarFone(c?.customerPhone);
 
-  // Entrada = aberta com a ultima mensagem do cliente (ou sem mensagem);
-  // Esperando = aberta com a ultima mensagem nossa (aguardando o cliente);
-  // Finalizados = encerradas.
-  const abaDe = (c: any): Aba => {
-    if (c.status === "resolved") return "finalizados";
-    const p = previews[c.id];
-    if (p && p.senderType !== "customer") return "esperando";
-    return "entrada";
+  // Como no Umbler: Finalizados = finalizada por um atendente (qualquer mensagem nova depois
+  // disso reabre); Entrada = toda conversa aberta; Esperando = aberta e com a ultima
+  // mensagem do cliente, ou seja, esperando resposta nossa.
+  const finalizada = (c: any) => {
+    const f = finalizadas[c.id]; if (!f) return false;
+    const ultima = new Date(previews[c.id]?.createdAt || c.lastMessageTime || 0).getTime();
+    return ultima <= new Date(f).getTime() + 1000;
   };
+  const esperando = (c: any) => previews[c.id]?.senderType === "customer";
+  const naAba = (c: any, a: Aba) => a === "finalizados" ? finalizada(c) : !finalizada(c) && (a === "entrada" || esperando(c));
 
   const filtradasSemAba = useMemo(() => {
     const q = busca.trim().toLowerCase();
@@ -214,16 +219,16 @@ export default function IntegraChat() {
 
   const contagem = useMemo(() => {
     const n = { entrada: 0, esperando: 0, finalizados: 0 };
-    for (const c of filtradasSemAba) n[abaDe(c)]++;
+    for (const c of filtradasSemAba) { if (finalizada(c)) n.finalizados++; else { n.entrada++; if (esperando(c)) n.esperando++; } }
     return n;
-  }, [filtradasSemAba, previews]);
+  }, [filtradasSemAba, previews, finalizadas]);
 
   const lista = useMemo(() => {
-    const arr = filtradasSemAba.filter((c: any) => abaDe(c) === aba);
+    const arr = filtradasSemAba.filter((c: any) => naAba(c, aba));
     const t = (c: any) => new Date(c.lastMessageTime || c.createdAt || 0).getTime();
     arr.sort((a: any, b: any) => (maisAntigas ? t(a) - t(b) : t(b) - t(a)));
     return arr;
-  }, [filtradasSemAba, aba, maisAntigas, previews]);
+  }, [filtradasSemAba, aba, maisAntigas, previews, finalizadas]);
 
   const conv = conversasRaw.find((c: any) => c.id === selecionada);
   const qtdFiltros = filtros.etiquetas.length + filtros.atendentes.length + filtros.canais.length
@@ -248,13 +253,21 @@ export default function IntegraChat() {
     }
     return out;
   }, [mensagensRaw]);
+  const { data: notasData } = useQuery<any>({
+    queryKey: ["/api/integra-chat/conversations", selecionada, "notas"], enabled: !!selecionada, refetchInterval: 5000,
+    queryFn: async () => { const r = await fetch(`/api/integra-chat/conversations/${selecionada}/notas`, { credentials: "include" }); return r.ok ? r.json() : { notas: [] }; },
+  });
+  const linhaTempo = useMemo(() => {
+    const notas = (notasData?.notas || []).map((n: any) => ({ id: "nota-" + n.id, _nota: true, content: n.texto, autorNome: n.autorNome, createdAt: n.createdAt }));
+    return [...mensagens, ...notas].sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }, [mensagens, notasData]);
   const termo = buscaConversa.trim().toLowerCase();
   const qtdAchados = termo ? mensagens.filter(m => String(m.content || "").toLowerCase().includes(termo)).length : 0;
 
   const ultimaQtd = useRef(0);
   useEffect(() => {
-    if (mensagens.length !== ultimaQtd.current) { fimRef.current?.scrollIntoView({ block: "end" }); ultimaQtd.current = mensagens.length; }
-  }, [mensagens.length, selecionada]);
+    if (linhaTempo.length !== ultimaQtd.current) { fimRef.current?.scrollIntoView({ block: "end" }); ultimaQtd.current = linhaTempo.length; }
+  }, [linhaTempo.length, selecionada]);
 
   // marca como lida ao abrir
   useEffect(() => {
@@ -262,7 +275,7 @@ export default function IntegraChat() {
     fetch(`/api/chat/conversations/${selecionada}/mark-read`, { method: "POST", credentials: "include" })
       .then(() => queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] })).catch(() => {});
     const u = new URL(window.location.href); u.searchParams.set("c", selecionada); window.history.replaceState(null, "", u.toString());
-    setBuscaConversa(""); setBuscaConversaAberta(false); setTexto(""); setArquivo(null); setLegenda("");
+    setBuscaConversa(""); setBuscaConversaAberta(false); setTexto(""); setArquivo(null); setLegenda(""); setModo("mensagem");
     ultimaQtd.current = 0;
   }, [selecionada]);
 
@@ -274,7 +287,8 @@ export default function IntegraChat() {
   const travada = iaAtendendo || (!gestor && !!conv?.assignedAgentId && conv.assignedAgentId !== "chatgpt" && conv.assignedAgentId !== meuAgenteId && donoOnline);
   const janelaTrava = !!(conv?.janela24h?.oficial && !conv?.janela24h?.aberta && conv?.janela24h?.bloqueia);
   const donoNome = iaAtendendo ? "IA de Atendimento" : (agentePorId[conv?.assignedAgentId]?.name || "outro atendente");
-  const podeEnviar = !!conv && !travada && !janelaTrava && conv.status !== "resolved";
+  const podeEnviar = !!conv && !travada && !janelaTrava;
+  const convFinalizada = !!conv && finalizada(conv);
 
   const invalidar = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations", selecionada, "messages"] });
@@ -292,6 +306,21 @@ export default function IntegraChat() {
     mutationFn: (conteudo: string) => postar(`/api/chat/conversations/${selecionada}/message`, { content: conteudo, senderType: "agent", messageType: "text" }),
     onSuccess: () => { setTexto(""); invalidar(); setTimeout(() => textoRef.current?.focus(), 0); },
     onError: (e: any) => toast({ title: "Mensagem não enviada", description: e.message, variant: "destructive" }),
+  });
+  const salvarNota = useMutation({
+    mutationFn: (t: string) => postar(`/api/integra-chat/conversations/${selecionada}/notas`, { texto: t }),
+    onSuccess: () => { setTexto(""); queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", selecionada, "notas"] }); },
+    onError: (e: any) => toast({ title: "Nota não salva", description: e.message, variant: "destructive" }),
+  });
+  const encaminhar = useMutation({
+    mutationFn: ({ m, destino }: { m: any; destino: string }) => {
+      const corpo: any = { content: m.content || "", senderType: "agent", messageType: m.messageType || "text" };
+      if (m.mediaUrl) { corpo.mediaUrl = m.mediaUrl; corpo.metadata = m.metadata; }
+      if (m.messageType === "location") { corpo.latitude = m.metadata?.latitude; corpo.longitude = m.metadata?.longitude; }
+      return postar(`/api/chat/conversations/${destino}/message`, corpo);
+    },
+    onSuccess: (_d, v) => { toast({ title: "Mensagem encaminhada", description: nomeConversa(conversasRaw.find((c: any) => c.id === v.destino)) }); queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/previews"] }); },
+    onError: (e: any) => toast({ title: "Não encaminhou", description: e.message, variant: "destructive" }),
   });
   const enviarArquivo = useMutation({
     mutationFn: async ({ f, cap }: { f: File; cap: string }) => {
@@ -317,7 +346,7 @@ export default function IntegraChat() {
     onError: (e: any) => toast({ title: "Não transferiu", description: e.message, variant: "destructive" }),
   });
   const mudarStatus = useMutation({
-    mutationFn: (status: string) => postar(`/api/chat/conversations/${selecionada}/status`, { status }, "PATCH"),
+    mutationFn: (status: string) => postar(`/api/integra-chat/conversations/${selecionada}/finalizar`, { finalizar: status === "resolved" }),
     onSuccess: (_d, status) => { toast({ title: status === "resolved" ? "Conversa finalizada" : "Conversa reaberta" }); invalidar(); },
     onError: (e: any) => toast({ title: "Não alterou", description: e.message, variant: "destructive" }),
   });
@@ -352,11 +381,16 @@ export default function IntegraChat() {
 
   function enviar() {
     if (!conv) return;
+    if (modo === "nota") { const t = texto.trim(); if (t && !salvarNota.isPending) salvarNota.mutate(t); return; }
     if (travada) { toast({ title: iaAtendendo ? "IA atendendo" : "Envio bloqueado", description: iaAtendendo ? "A IA está conduzindo este atendimento. Ela libera a conversa quando o cliente pedir uma pessoa." : `Conversa com ${donoNome}. Peça a transferência.`, variant: "destructive" }); return; }
     if (janelaTrava) { toast({ title: "Fora da janela de 24h", description: "Use a retomada com template aprovado.", variant: "destructive" }); return; }
     if (arquivo) { enviarArquivo.mutate({ f: arquivo, cap: legenda.trim() || texto.trim() }); setTexto(""); return; }
     const t = texto.trim(); if (!t || enviarTexto.isPending) return;
     enviarTexto.mutate(t);
+  }
+  function copiar(m: any) {
+    const t = m.mediaUrl && !m.content ? mediaUrl(m.mediaUrl) : String(m.content || "");
+    navigator.clipboard?.writeText(t).then(() => toast({ title: "Copiado" }), () => toast({ title: "Não copiou", variant: "destructive" }));
   }
   function inserirNoTexto(s: string) {
     const el = textoRef.current;
@@ -588,7 +622,7 @@ export default function IntegraChat() {
                       <span className={`text-[11px] shrink-0 ${naoLidas ? "text-[#3b5bdb] font-semibold" : "text-gray-400"}`}>{horaLista(c.lastMessageTime)}</span>
                     </div>
                     <div className="flex items-center gap-1 mt-0.5">
-                      {p && p.senderType !== "customer" && <Ticks ack={p.ack} />}
+                      {p && p.senderType !== "customer" && <Ticks ack={p.ack} em={p.createdAt} />}
                       <span className="truncate flex-1 text-gray-500 text-xs">{previaTexto(p) || " "}</span>
                       {naoLidas > 0 && <span className="h-5 min-w-5 px-1.5 rounded-full text-white text-[10px] font-semibold flex items-center justify-center" style={{ background: AZUL }}>{naoLidas}</span>}
                     </div>
@@ -616,9 +650,9 @@ export default function IntegraChat() {
         ) : (
           <div className="flex-1 min-w-0 flex">
             <div className="flex-1 min-w-0 flex flex-col"
-              onDragOver={e => { e.preventDefault(); if (podeEnviar) setArrastando(true); }}
+              onDragOver={e => { e.preventDefault(); if (podeEnviar && modo === "mensagem") setArrastando(true); }}
               onDragLeave={() => setArrastando(false)}
-              onDrop={e => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files?.[0]; if (f && podeEnviar) setArquivo(f); }}>
+              onDrop={e => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files?.[0]; if (f && podeEnviar && modo === "mensagem") setArquivo(f); }}>
               {/* topo */}
               <div className="h-14 shrink-0 flex items-center gap-3 px-4 border-b bg-[#eef1fb]">
                 <button onClick={() => setSelecionada(null)} className="text-gray-400 hover:text-gray-700"><ChevronLeft className="h-4 w-4" /></button>
@@ -678,7 +712,7 @@ export default function IntegraChat() {
                     </div>
                   </PopoverContent>
                 </Popover>
-                {conv.status === "resolved"
+                {convFinalizada
                   ? <BotaoIcone dica="Reabrir conversa" onClick={() => mudarStatus.mutate("in-progress")} testid="acao-reabrir"><RotateCcw className="h-4 w-4" /></BotaoIcone>
                   : <BotaoIcone dica="Finalizar conversa" onClick={() => mudarStatus.mutate("resolved")} testid="acao-finalizar"><Check className="h-4 w-4" /></BotaoIcone>}
                 <BotaoIcone dica="Buscar na conversa" ativo={buscaConversaAberta} onClick={() => { setBuscaConversaAberta(v => !v); setBuscaConversa(""); }} testid="acao-buscar"><Search className="h-4 w-4" /></BotaoIcone>
@@ -698,10 +732,25 @@ export default function IntegraChat() {
                 {carregandoMsgs && <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
                 {(() => {
                   let diaAnterior = "";
-                  return mensagens.map((m: any, i: number) => {
+                  return linhaTempo.map((m: any, i: number) => {
                     const d = new Date(m.createdAt);
                     const dia = format(d, "yyyy-MM-dd");
                     const separador = dia !== diaAnterior; diaAnterior = dia;
+                    if (m._nota) {
+                      if (termo && !String(m.content || "").toLowerCase().includes(termo)) return separador ? <Fragment key={m.id} /> : null;
+                      return (
+                        <Fragment key={m.id}>
+                          {separador && <div className="flex justify-center my-3"><span className="text-[11px] text-gray-500 bg-white/80 rounded-full px-3 py-0.5 shadow-sm">{rotuloDia(d)}</span></div>}
+                          <div className="flex justify-center mb-2">
+                            <div className="max-w-[70%] rounded-xl px-3 py-2 bg-[#fff8db] border border-[#f5e3a3] shadow-sm" data-testid="nota">
+                              <div className="text-[11px] font-semibold text-amber-800 mb-0.5 flex items-center gap-1"><StickyNote className="h-3 w-3" />Nota de {m.autorNome || "atendente"} · só a equipe vê</div>
+                              <div className="whitespace-pre-wrap break-words">{linkificar(m.content)}</div>
+                              <div className="text-right text-[10px] text-amber-700/70 mt-1">{format(d, "HH:mm")}</div>
+                            </div>
+                          </div>
+                        </Fragment>
+                      );
+                    }
                     const minha = m.senderType !== "customer";
                     const a = minha ? autor(m) : null;
                     const achada = termo && String(m.content || "").toLowerCase().includes(termo);
@@ -710,14 +759,16 @@ export default function IntegraChat() {
                     return (
                       <Fragment key={m.id || i}>
                         {separador && <div className="flex justify-center my-3"><span className="text-[11px] text-gray-500 bg-white/80 rounded-full px-3 py-0.5 shadow-sm">{rotuloDia(d)}</span></div>}
-                        <div className={`flex mb-2 ${minha ? "justify-end" : "justify-start"}`}>
+                        <div className={`group flex items-center gap-1 mb-2 ${minha ? "justify-end" : "justify-start"}`}>
+                          {minha && <AcoesMensagem m={m} conversas={conversasRaw} nomeConversa={nomeConversa} atual={selecionada} onEncaminhar={(destino: string) => encaminhar.mutate({ m, destino })} onCopiar={() => copiar(m)} />}
                           <div className={`max-w-[68%] rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`}>
                             {minha && <div className={`text-[11px] font-semibold mb-0.5 ${a?.ia ? "text-violet-700" : "text-gray-700"}`}>{a?.ia ? "🤖 " : ""}{a?.nome}:</div>}
                             {corpoMensagem(m)}
                             <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-gray-400">
-                              <span>{format(d, "HH:mm")}</span>{minha && <Ticks ack={m.ack} />}
+                              <span>{format(d, "HH:mm")}</span>{minha && <Ticks ack={m.ack} em={m.createdAt} />}
                             </div>
                           </div>
+                          {!minha && <AcoesMensagem m={m} conversas={conversasRaw} nomeConversa={nomeConversa} atual={selecionada} onEncaminhar={(destino: string) => encaminhar.mutate({ m, destino })} onCopiar={() => copiar(m)} />}
                         </div>
                       </Fragment>
                     );
@@ -733,9 +784,9 @@ export default function IntegraChat() {
                     {iaAtendendo ? "A IA está conduzindo este atendimento. Ela libera a conversa quando o cliente pedir uma pessoa." : `Conversa em atendimento por ${donoNome}. Peça a transferência.`}
                   </div>
                 )}
-                {conv.status === "resolved" && (
+                {convFinalizada && (
                   <div className="mb-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs flex items-center justify-between">
-                    <span>Conversa finalizada.</span>
+                    <span>Conversa finalizada. Uma mensagem nova reabre a conversa.</span>
                     <button onClick={() => mudarStatus.mutate("in-progress")} className="text-[#3b5bdb] font-medium">Reabrir</button>
                   </div>
                 )}
@@ -751,20 +802,31 @@ export default function IntegraChat() {
                     {retomadaLabel && <div className="flex justify-end"><button disabled={retomar.isPending || retomadaParams.some(x => !x.trim())} onClick={() => retomar.mutate()} className="h-7 px-4 rounded-full text-white disabled:opacity-50" style={{ background: AZUL }}>{retomar.isPending ? "Enviando…" : "Enviar retomada"}</button></div>}
                   </div>
                 )}
-                <div className={`rounded-xl border bg-white ${podeEnviar ? "border-[#3b5bdb]/60" : "border-gray-200 opacity-70"}`}>
+                <div className="flex justify-end gap-1 mb-1.5">
+                  <button onClick={() => setModo("mensagem")} data-testid="modo-mensagem"
+                    className={`h-7 px-3 rounded-full text-xs flex items-center gap-1.5 ${modo === "mensagem" ? "text-white" : "text-gray-600 hover:bg-white"}`} style={modo === "mensagem" ? { background: AZUL } : undefined}>
+                    <MessageSquare className="h-3.5 w-3.5" />Mensagem
+                  </button>
+                  <button onClick={() => setModo("nota")} data-testid="modo-nota"
+                    className={`h-7 px-3 rounded-full text-xs flex items-center gap-1.5 ${modo === "nota" ? "bg-amber-400 text-amber-950" : "text-gray-600 hover:bg-white"}`}>
+                    <StickyNote className="h-3.5 w-3.5" />Notas
+                  </button>
+                </div>
+                <div className={`rounded-xl border ${modo === "nota" ? "bg-[#fff8db] border-amber-300" : podeEnviar ? "bg-white border-[#3b5bdb]/60" : "bg-white border-gray-200 opacity-70"}`}>
                   {arquivo && (
                     <div className="m-2 p-2 rounded-lg bg-[#eef1fb] flex items-center gap-2 text-xs">
                       <Paperclip className="h-4 w-4 text-[#3b5bdb]" /><span className="flex-1 truncate">{arquivo.name} · {(arquivo.size / 1024).toFixed(0)} KB</span>
                       <button onClick={() => setArquivo(null)} className="text-gray-500"><X className="h-3.5 w-3.5" /></button>
                     </div>
                   )}
-                  <textarea ref={textoRef} value={texto} onChange={e => setTexto(e.target.value)} disabled={!podeEnviar} data-testid="campo-mensagem"
+                  <textarea ref={textoRef} value={texto} onChange={e => setTexto(e.target.value)} disabled={modo === "nota" ? !conv : !podeEnviar} data-testid="campo-mensagem"
                     onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } }}
-                    onPaste={e => { const f = e.clipboardData?.files?.[0]; if (f && podeEnviar) { e.preventDefault(); setArquivo(f); } }}
-                    placeholder={arquivo ? "Legenda (opcional)" : "Digite sua mensagem ou arraste um arquivo..."}
+                    onPaste={e => { const f = e.clipboardData?.files?.[0]; if (f && podeEnviar && modo === "mensagem") { e.preventDefault(); setArquivo(f); } }}
+                    placeholder={modo === "nota" ? "Escreva uma nota interna — o cliente não vê" : arquivo ? "Legenda (opcional)" : "Digite sua mensagem ou arraste um arquivo..."}
                     rows={Math.min(6, Math.max(1, texto.split("\n").length))}
                     className="w-full resize-none px-3 pt-2.5 outline-none bg-transparent disabled:cursor-not-allowed" />
                   <div className="flex items-center gap-1 px-2 pb-2">
+                    {modo === "mensagem" && (<>
                     <Popover>
                       <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
                         <button disabled={!podeEnviar} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-40" data-testid="menu-mais"><Plus className="h-4 w-4" /></button>
@@ -783,18 +845,20 @@ export default function IntegraChat() {
                       </PopoverTrigger></TooltipTrigger><TooltipContent>Respostas rápidas</TooltipContent></Tooltip>
                       <PopoverContent side="top" align="start" className="w-80 p-2"><RespostasRapidas itens={respostas} onEscolher={(t: string) => inserirNoTexto(t)} /></PopoverContent>
                     </Popover>
+                    </>)}
                     <Popover>
                       <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
-                        <button disabled={!podeEnviar} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-40" data-testid="emoji"><Smile className="h-4 w-4" /></button>
+                        <button disabled={modo === "nota" ? !conv : !podeEnviar} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-40" data-testid="emoji"><Smile className="h-4 w-4" /></button>
                       </PopoverTrigger></TooltipTrigger><TooltipContent>Emoji</TooltipContent></Tooltip>
                       <PopoverContent side="top" align="start" className="w-72 p-2">
                         <div className="grid grid-cols-9 gap-1">{EMOJIS.map(e => <button key={e} onClick={() => inserirNoTexto(e)} className="h-7 w-7 rounded hover:bg-gray-100 text-lg leading-none">{e}</button>)}</div>
                       </PopoverContent>
                     </Popover>
                     <div className="flex-1" />
-                    <button onClick={enviar} disabled={!podeEnviar || (!texto.trim() && !arquivo) || enviarTexto.isPending || enviarArquivo.isPending} data-testid="enviar"
-                      className="h-9 w-9 rounded-full text-white flex items-center justify-center disabled:opacity-40" style={{ background: AZUL }}>
-                      {enviarTexto.isPending || enviarArquivo.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                    <button onClick={enviar} data-testid="enviar"
+                      disabled={modo === "nota" ? (!texto.trim() || salvarNota.isPending) : (!podeEnviar || (!texto.trim() && !arquivo) || enviarTexto.isPending || enviarArquivo.isPending)}
+                      className={`h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 ${modo === "nota" ? "bg-amber-400 text-amber-950" : "text-white"}`} style={modo === "nota" ? undefined : { background: AZUL }}>
+                      {enviarTexto.isPending || enviarArquivo.isPending || salvarNota.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : modo === "nota" ? <StickyNote className="h-4 w-4" /> : <Send className="h-4 w-4" />}
                     </button>
                   </div>
                 </div>
@@ -872,6 +936,40 @@ function RespostasRapidas({ itens, onEscolher }: { itens: any[]; onEscolher: (t:
         ))}
         {lista.length === 0 && <div className="text-xs text-gray-400 px-2 py-3">Nenhuma resposta rápida</div>}
       </div>
+    </div>
+  );
+}
+
+function AcoesMensagem({ m, conversas, nomeConversa, atual, onEncaminhar, onCopiar }: any) {
+  const [aberto, setAberto] = useState(false);
+  const [q, setQ] = useState("");
+  const lista = useMemo(() => {
+    const t = q.trim().toLowerCase(), d = t.replace(/\D/g, "");
+    return (conversas || []).filter((c: any) => c.id !== atual && (!t
+      || String(nomeConversa(c)).toLowerCase().includes(t) || (d.length >= 3 && String(c.customerPhone || "").includes(d))))
+      .sort((a: any, b: any) => new Date(b.lastMessageTime || 0).getTime() - new Date(a.lastMessageTime || 0).getTime())
+      .slice(0, 40);
+  }, [conversas, q, atual]);
+  return (
+    <div className={`flex items-center gap-0.5 ${aberto ? "opacity-100" : "opacity-0 group-hover:opacity-100"} transition-opacity`}>
+      <button onClick={onCopiar} title="Copiar" className="h-7 w-7 rounded-full bg-white/80 text-gray-500 hover:text-gray-800 shadow-sm flex items-center justify-center"><Copy className="h-3.5 w-3.5" /></button>
+      <Popover open={aberto} onOpenChange={(v) => { setAberto(v); if (!v) setQ(""); }}>
+        <PopoverTrigger asChild>
+          <button title="Encaminhar" className="h-7 w-7 rounded-full bg-white/80 text-gray-500 hover:text-gray-800 shadow-sm flex items-center justify-center" data-testid="encaminhar"><Forward className="h-3.5 w-3.5" /></button>
+        </PopoverTrigger>
+        <PopoverContent className="w-72 p-2">
+          <div className="text-xs font-semibold mb-2">Encaminhar para</div>
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar conversa" className="w-full border rounded-lg px-2.5 py-1.5 mb-2 outline-none" />
+          <div className="max-h-64 overflow-y-auto">
+            {lista.map((c: any) => (
+              <button key={c.id} onClick={() => { onEncaminhar(c.id); setAberto(false); setQ(""); }} className="w-full text-left px-2 py-1.5 rounded hover:bg-gray-50 truncate">
+                {nomeConversa(c)}
+              </button>
+            ))}
+            {lista.length === 0 && <div className="text-xs text-gray-400 px-2 py-3">Nenhuma conversa</div>}
+          </div>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
