@@ -8,6 +8,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import BackToDashboardButton from '@/components/BackToDashboardButton';
+import EntregasSemanais from '@/components/EntregasSemanais';
+import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
 import {
   Search, ChevronDown, Loader2, Download, RefreshCw, MapPin, Copy,
@@ -228,6 +230,10 @@ export default function FluxoEntregas() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [detail, setDetail] = useState<FluxoItem | null>(null);
   const [foto, setFoto] = useState<{ url: string; titulo: string } | null>(null);
+  // "Valor entregue por semana" (motoristas) veio do Dashboard para a Logistica em 11/12/2026.
+  const { user } = useAuth();
+  const podeVerEntregasSemana = ['admin', 'coordinator', 'administrative', 'industria'].includes(String((user as any)?.role || ''));
+  const [verSemanas, setVerSemanas] = useState(false);
 
   const { data: items = [], isLoading, isFetching, refetch } = useQuery<FluxoItem[]>({
     queryKey: ['/api/billing-pipeline'],
@@ -428,6 +434,11 @@ export default function FluxoEntregas() {
             <Button variant="outline" size="sm" onClick={exportCsv} data-testid="button-exportar-fluxo">
               <Download className="h-4 w-4 mr-1" /> Exportar
             </Button>
+            {podeVerEntregasSemana && (
+              <Button variant="outline" size="sm" onClick={() => setVerSemanas(true)} data-testid="button-valor-entregue-semana">
+                <Truck className="h-4 w-4 mr-1" /> Valor entregue por semana
+              </Button>
+            )}
           </div>
         </div>
 
@@ -696,6 +707,12 @@ export default function FluxoEntregas() {
               </a>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={verSemanas} onOpenChange={setVerSemanas}>
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-auto">
+          <DialogHeader><DialogTitle>Valor entregue por semana — motoristas</DialogTitle></DialogHeader>
+          <EntregasSemanais modo="gestao" />
         </DialogContent>
       </Dialog>
     </div>

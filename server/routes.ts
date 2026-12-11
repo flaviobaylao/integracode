@@ -13806,6 +13806,134 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Entrega = parada com status 'efetuada'; dia = conclusão (completed_at, ou
   // check-out, ou a data da rota); valor = pedido do pipeline (ou billing legado,
   // ou card de venda). Rotas canceladas não contam. (17/10/2026)
+  // ==========================================================================
+  // ENTREGAS PROGRAMADAS (Dashboard, 11/12/2026)
+  // Calendario por cidade das rotas montadas pela Logistica (hoje em diante) +
+  // lista de pedidos por cliente com status do pipeline.
+  // - Calendario: todos veem tudo.
+  // - Lista de pedidos: gestor (admin/coordinator/administrative/industria) ve todos;
+  //   demais perfis veem so os pedidos em que sao o vendedor (billing_pipeline.seller_id).
+  // ==========================================================================
+  app.get("/api/dashboard/entregas-programadas", authenticateUser, async (req: any, res) => {
+    try {
+      const u = (req as any).currentUser || {};
+      const role = String(u.role || '');
+      const gestor = ['admin', 'coordinator', 'administrative', 'industria'].includes(role);
+      const hoje = hojeBR();
+
+      // Ultima parada (rota nao cancelada) de cada pedido ativo ou com rota de hoje em diante.
+      const r: any = await db.execute(sql`
+        WITH ativos AS (
+          SELECT bp.id FROM billing_pipeline bp
+          WHERE bp.stage::text IN ('pedido','a_faturar','faturado','impresso','outras_cidades','em_rota','em_rota_bsb')
+          UNION
+          SELECT s.billing_id FROM delivery_route_stops s
+          JOIN delivery_routes r ON r.id = s.route_id
+          WHERE s.billing_id IS NOT NULL
+            AND r.route_date >= ${hoje}::date
+            AND COALESCE(r.status,'') NOT IN ('cancelada','cancelled')
+        ),
+        ult AS (
+          SELECT DISTINCT ON (s.billing_id)
+            s.billing_id, r.route_date::text AS route_date, r.driver_name, s.stop_order,
+            s.status AS stop_status, r.created_at AS rota_criada
+          FROM delivery_route_stops s
+          JOIN delivery_routes r ON r.id = s.route_id
+          WHERE s.billing_id IN (SELECT id FROM ativos)
+            AND COALESCE(r.status,'') NOT IN ('cancelada','cancelled')
+          ORDER BY s.billing_id, r.route_date DESC, r.created_at DESC
+        )
+        SELECT bp.id, bp.customer_name, bp.seller_id, bp.seller_name, bp.stage::text AS stage,
+               bp.invoice_number, bp.order_number, bp.sale_value, bp.products,
+               COALESCE(NULLIF(TRIM(c.city),''), '') AS cidade,
+               ult.route_date, ult.driver_name, ult.stop_order, ult.stop_status, ult.rota_criada
+        FROM billing_pipeline bp
+        JOIN ativos a ON a.id = bp.id
+        LEFT JOIN customers c ON c.id = bp.customer_id
+        LEFT JOIN ult ON ult.billing_id = bp.id
+        WHERE bp.stage::text NOT IN ('lixeira')`);
+      const rows: any[] = r.rows || r;
+
+      const normCidade = (s: string) => {
+        const t = String(s || '').trim();
+        if (!t) return 'Sem cidade';
+        const semAcento = t.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+        if (semAcento === 'GOIANIA') return 'Goiânia';
+        if (semAcento === 'APARECIDA DE GOIANIA') return 'Aparecida de Goiânia';
+        if (semAcento === 'BRASILIA') return 'Brasília';
+        return t.toLowerCase().replace(/(^|\s)(\S)/g, (_m, a, b) => a + b.toUpperCase()).replace(/\s(De|Da|Do|Dos|Das)\s/g, (m) => m.toLowerCase());
+      };
+
+      const pedidos = rows.map((x) => {
+        const rd = x.route_date ? String(x.route_date).slice(0, 10) : null;
+        const grupo = rd && rd === hoje ? 'hoje' : rd && rd > hoje ? 'programado' : 'fora';
+        const prods = Array.isArray(x.products) ? x.products : [];
+        return {
+          id: x.id,
+          cliente: x.customer_name || '',
+          vendedorId: x.seller_id || null,
+          vendedor: x.seller_name || '',
+          nf: x.invoice_number || null,
+          pedido: x.order_number || null,
+          valor: Number(x.sale_value) || 0,
+          stage: x.stage,
+          cidade: normCidade(x.cidade),
+          grupo,
+          rotaData: rd,
+          motorista: x.driver_name || null,
+          parada: x.stop_order ?? null,
+          paradaStatus: x.stop_status || null,
+          produtos: prods.map((p: any) => ({
+            nome: String(p?.name || p?.productName || ''),
+            qtd: Number(p?.quantity) || 0,
+            unit: Number(p?.unitPrice) || 0,
+            total: Number(p?.totalPrice ?? (Number(p?.quantity) || 0) * (Number(p?.unitPrice) || 0)) || 0,
+          })),
+        };
+      });
+
+      // Calendario (todos veem tudo): dias com rota de hoje em diante, cidades e clientes distintos.
+      const dias = new Map<string, { data: string; motoristas: Set<string>; criada: string | null; cidades: Map<string, Set<string>> }>();
+      const fora = { pedidos: 0, valor: 0, cidades: new Map<string, number>() };
+      for (const p of pedidos) {
+        if (p.grupo === 'fora') {
+          fora.pedidos++; fora.valor += p.valor;
+          fora.cidades.set(p.cidade, (fora.cidades.get(p.cidade) || 0) + 1);
+          continue;
+        }
+        const d = p.rotaData as string;
+        if (!dias.has(d)) dias.set(d, { data: d, motoristas: new Set(), criada: null, cidades: new Map() });
+        const dia = dias.get(d)!;
+        if (p.motorista) dia.motoristas.add(p.motorista);
+        const row = rows.find((x) => x.id === p.id);
+        const cr = row?.rota_criada ? new Date(row.rota_criada).toISOString() : null;
+        if (cr && (!dia.criada || cr > dia.criada)) dia.criada = cr;
+        if (!dia.cidades.has(p.cidade)) dia.cidades.set(p.cidade, new Set());
+        dia.cidades.get(p.cidade)!.add(p.cliente.trim().toUpperCase());
+      }
+      const calendario = Array.from(dias.values()).sort((a, b) => a.data.localeCompare(b.data)).map((d) => ({
+        data: d.data,
+        hoje: d.data === hoje,
+        motoristas: Array.from(d.motoristas).sort(),
+        criadaEm: d.criada,
+        cidades: Array.from(d.cidades.entries()).map(([cidade, s]) => ({ cidade, clientes: s.size }))
+          .sort((a, b) => b.clientes - a.clientes || a.cidade.localeCompare(b.cidade)),
+      }));
+      const foraResumo = {
+        pedidos: fora.pedidos,
+        valor: Math.round(fora.valor * 100) / 100,
+        cidades: Array.from(fora.cidades.entries()).map(([cidade, n]) => ({ cidade, pedidos: n }))
+          .sort((a, b) => b.pedidos - a.pedidos || a.cidade.localeCompare(b.cidade)),
+      };
+
+      const visiveis = gestor ? pedidos : pedidos.filter((p) => p.vendedorId && p.vendedorId === u.id);
+      res.json({ hoje, gestor, calendario, fora: foraResumo, pedidos: visiveis });
+    } catch (error: any) {
+      console.error("Erro em entregas-programadas:", error);
+      res.status(500).json({ message: "Falha ao carregar entregas programadas", error: error.message });
+    }
+  });
+
   app.get("/api/delivery-routes/entregas-semanais", authenticateUser, async (req: any, res) => {
     try {
       const u = (req as any).currentUser || {};
