@@ -5,6 +5,7 @@ import { registerEnvioTexto, enviarTexto } from './envio-texto';
 import { registerRetomada } from './retomada';
 import { registerIntegraChat } from './integra-chat';
 import { registerWaCloud } from './wa-cloud';
+import { registerWaQr } from './wa-qr';
 import { registerPromessaPagamento } from './promessa-pagamento';
 import { authenticateUser, requireRole } from "./authMiddleware";
 import { planilhaPadrao, enviarPlanilha } from "./excel-export";
@@ -1006,6 +1007,8 @@ export function registerChatRoutes(app: Express): void {
   catch (e: any) { console.error('[INTEGRA-CHAT] nao registrado:', e?.message || e); }
   try { registerWaCloud(app); }
   catch (e: any) { console.error('[WA-CLOUD] nao registrado:', e?.message || e); }
+  try { registerWaQr(app); }
+  catch (e: any) { console.error('[WA-QR] nao registrado:', e?.message || e); }
   try { registerPromessaPagamento(app); }
   catch (e: any) { console.error('[PROMESSA-PGTO] nao registrado:', e?.message || e); }
   // Reenvio de mensagem que nao chegou + diagnostico de envios falhos.
