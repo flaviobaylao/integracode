@@ -2,6 +2,27 @@ import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
+import multer from "multer";
+import { execFile } from "child_process";
+import { promises as fs } from "fs";
+import os from "os";
+import path from "path";
+
+const uploadAudio = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } });
+
+// O navegador grava em webm/opus; o WhatsApp so toca como mensagem de voz em ogg/opus.
+async function paraOggOpus(entrada: Buffer): Promise<Buffer> {
+  const ff: string | null = (await import("ffmpeg-static")).default as any;
+  if (!ff) throw new Error("Conversor de áudio indisponível no servidor");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ichat-"));
+  const ent = path.join(dir, "in.webm"), sai = path.join(dir, "out.ogg");
+  try {
+    await fs.writeFile(ent, entrada);
+    await new Promise<void>((ok, erro) => execFile(ff, ["-y", "-i", ent, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "32k", sai],
+      { timeout: 60000 }, (e) => (e ? erro(e) : ok())));
+    return await fs.readFile(sai);
+  } finally { fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+}
 
 // Integra Chat (tela no estilo Umbler).
 //
@@ -129,6 +150,22 @@ async function enviarAgendadas() {
 export function registerIntegraChat(app: Express): void {
   garantirTabelas().catch((e) => console.error("[INTEGRA-CHAT] tabelas:", e?.message || e));
   setInterval(() => { enviarAgendadas(); }, 30000);
+
+  // Audio gravado no Integra Chat: converte para ogg/opus e guarda como as demais midias do chat.
+  app.post("/api/integra-chat/audio", authenticateUser, uploadAudio.single("file"), async (req, res) => {
+    try {
+      const f = (req as any).file;
+      if (!f?.buffer?.length) return res.status(400).json({ error: "Áudio vazio" });
+      const ogg = /ogg/i.test(f.mimetype || "") ? f.buffer : await paraOggOpus(f.buffer);
+      const { uploadChatMediaToStorage } = await import("./chat-routes");
+      const url = await uploadChatMediaToStorage(ogg, "audio/ogg", `audio-${Date.now()}.ogg`);
+      if (!url) return res.status(500).json({ error: "Não foi possível salvar o áudio" });
+      res.json({ success: true, url, bytes: ogg.length });
+    } catch (e: any) {
+      console.error("[INTEGRA-CHAT] audio:", e?.message || e);
+      res.status(500).json({ error: "Não foi possível converter o áudio" });
+    }
+  });
 
   app.get("/api/integra-chat/conversations/:id/agendadas", authenticateUser, async (req, res) => {
     try {

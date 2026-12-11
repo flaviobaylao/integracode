@@ -579,7 +579,7 @@ async function consolidateDuplicateConversations(storage: any): Promise<{ consol
 }
 
 // Guarda a midia do chat no banco (tabela chat_media) e serve via /api/chat-media/:id.
-async function uploadChatMediaToStorage(buffer: Buffer, mimetype: string, originalFilename: string): Promise<string | null> {
+export async function uploadChatMediaToStorage(buffer: Buffer, mimetype: string, originalFilename: string): Promise<string | null> {
   const saveToDb = async (): Promise<string | null> => {
     try {
       await db.execute(sql`CREATE TABLE IF NOT EXISTS chat_media (id text PRIMARY KEY, mimetype text, filename text, data text, created_at timestamptz DEFAULT now())`);
