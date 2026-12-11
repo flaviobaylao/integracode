@@ -3,7 +3,7 @@
 // Variaveis (Railway):
 //   WA_CLOUD_TOKEN        token permanente do usuario do sistema (o Flavio cola; nunca vai para o codigo)
 //   WA_PHONE_NUMBER_ID    id do numero 1841 na Meta
-//   WA_APP_SECRET         segredo do app da Meta (valida a assinatura do webhook)
+//   WA_APP_SECRET         segredo do app da Meta (valida a assinatura do webhook); sem ele usa IG_APP_SECRET (mesmo app)
 //   WA_VERIFY_TOKEN       texto combinado na configuracao do webhook
 //   WA_GRAPH_VERSION      opcional (padrao v21.0)
 //
@@ -21,7 +21,8 @@ const GV = () => process.env.WA_GRAPH_VERSION || "v21.0";
 const ultimos: any[] = [];
 
 function assinaturaValida(req: Request, raw: string) {
-  const segredo = process.env.WA_APP_SECRET;
+  // O WhatsApp foi adicionado ao app "Honest Atendimento", o mesmo do Instagram: mesmo segredo.
+  const segredo = process.env.WA_APP_SECRET || process.env.IG_APP_SECRET;
   if (!segredo) return false;
   const h = String(req.headers["x-hub-signature-256"] || "");
   if (!h.startsWith("sha256=")) return false;
@@ -99,7 +100,7 @@ export function registerWaCloud(app: Express) {
     if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
     const cfg = {
       token: !!process.env.WA_CLOUD_TOKEN, phoneNumberId: process.env.WA_PHONE_NUMBER_ID || null,
-      appSecret: !!process.env.WA_APP_SECRET, verifyToken: !!process.env.WA_VERIFY_TOKEN, versao: GV(),
+      appSecret: !!(process.env.WA_APP_SECRET || process.env.IG_APP_SECRET), verifyToken: !!process.env.WA_VERIFY_TOKEN, versao: GV(),
     };
     let numero: any = null;
     if (cfg.token && cfg.phoneNumberId) {
@@ -109,12 +110,22 @@ export function registerWaCloud(app: Express) {
         numero = await r.json();
       } catch (e: any) { numero = { erro: e?.message || String(e) }; }
     }
+    // Sem WA_PHONE_NUMBER_ID: lista os numeros da conta (META_WABA_ID / WA_WABA_ID) para achar o id do 1841.
+    let numerosDaConta: any = null;
+    const waba = process.env.WA_WABA_ID || process.env.META_WABA_ID;
+    if (cfg.token && waba) {
+      try {
+        const r = await fetch(`https://graph.facebook.com/${GV()}/${waba}/phone_numbers?fields=id,display_phone_number,verified_name,name_status,quality_rating`,
+          { headers: { Authorization: `Bearer ${process.env.WA_CLOUD_TOKEN}` }, signal: AbortSignal.timeout(15000) });
+        numerosDaConta = await r.json();
+      } catch (e: any) { numerosDaConta = { erro: e?.message || String(e) }; }
+    }
     let contagem: any = null;
     try {
       await garantirTabela();
       const c: any = await db.execute(sql`SELECT tipo, count(*)::int AS n, max(created_at) AS ultimo FROM wa_cloud_eventos WHERE created_at > now() - interval '24 hours' GROUP BY tipo`);
       contagem = c?.rows || [];
     } catch { }
-    res.json({ cfg, numero, eventos24h: contagem, ultimosWebhooks: ultimos.slice(0, 10) });
+    res.json({ cfg, waba: waba || null, numero, numerosDaConta, eventos24h: contagem, ultimosWebhooks: ultimos.slice(0, 10) });
   });
 }
