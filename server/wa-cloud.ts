@@ -94,6 +94,22 @@ export function registerWaCloud(app: Express) {
     } catch (e: any) { console.error("[WA-CLOUD] webhook:", e?.message || e); }
   });
 
+  // Inscreve o app "Honest Atendimento" na conta do WhatsApp (passo 5 do plano). Os apps ja
+  // inscritos (o do Umbler) continuam recebendo: a Meta entrega para todos.
+  app.post("/api/wa/assinar-waba", authenticateUser, async (req: Request, res: Response) => {
+    const u = (req as any).currentUser;
+    if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
+    const waba = process.env.WA_WABA_ID || process.env.META_WABA_ID, token = process.env.WA_CLOUD_TOKEN;
+    if (!waba || !token) return res.status(400).json({ error: "Falta WABA ou token" });
+    try {
+      const h = { Authorization: `Bearer ${token}` };
+      const r = await fetch(`https://graph.facebook.com/${GV()}/${waba}/subscribed_apps`, { method: "POST", headers: h, signal: AbortSignal.timeout(15000) });
+      const d = await r.json().catch(() => ({}));
+      const l = await fetch(`https://graph.facebook.com/${GV()}/${waba}/subscribed_apps`, { headers: h, signal: AbortSignal.timeout(15000) });
+      res.status(r.ok ? 200 : 502).json({ inscricao: d, appsInscritos: await l.json().catch(() => null) });
+    } catch (e: any) { res.status(502).json({ error: e?.message || String(e) }); }
+  });
+
   // Diagnostico (so admin): configuracao, dados do numero na Meta e ultimos eventos.
   app.get("/api/wa/diagnostico", authenticateUser, async (req: Request, res: Response) => {
     const u = (req as any).currentUser;
