@@ -322,6 +322,7 @@ async function __computeRedCandidatesRaw(opts: { startDate: string; endDate: str
     periodicity: customers.visitPeriodicity,
     semanaAtendimento: customers.semanaAtendimento,
     serviceStartDate: customers.serviceStartDate,
+    createdAt: customers.createdAt,
     virtualService: customers.virtualService,
     omieClientCode: customers.omieClientCode,
     isActive: customers.isActive,
@@ -652,7 +653,12 @@ async function __computeRedCandidatesRaw(opts: { startDate: string; endDate: str
     // repescagem. Depois da data, só cai por visita perdida A PARTIR dela (as anteriores não contam).
     const inicioAtend = dataInicioAtendimento((c as any).serviceStartDate);
     if (inicioAtend && inicioAtend > todayStr) continue;
-    const scheduled = Array.from(scheduledByCustomer.get(c.id) || []).filter(d => d < todayStr && (!inicioAtend || d >= inicioAtend)).sort();
+    // 🆕 CLIENTE NOVO (dez/2026, regra do Flavio): a visita do DIA do cadastro ou do início do
+    // fornecimento não conta — ele só pode cair se perder a visita SEGUINTE. (Ex.: TEXAS CENTER,
+    // cadastrado em 03/12 com visita no mesmo dia, caía em 04/12.)
+    const cadastro = dataInicioAtendimento((c as any).createdAt);
+    const marcoNovo = [inicioAtend, cadastro].filter(Boolean).sort().pop() || null; // o mais recente dos dois
+    const scheduled = Array.from(scheduledByCustomer.get(c.id) || []).filter(d => d < todayStr && (!inicioAtend || d >= inicioAtend) && (!marcoNovo || d > marcoNovo)).sort();
     if (scheduled.length === 0) continue;
     const lastDate = scheduled[scheduled.length - 1];
 
@@ -683,6 +689,7 @@ async function __computeRedCandidatesRaw(opts: { startDate: string; endDate: str
     const ev = evaluateRepescagem(cycles, c.periodicity || 'semanal', todayStr);
     if (!ev.falls || !ev.lastRedAnchor) continue;
     if (inicioAtend && ev.lastRedAnchor < inicioAtend) continue; // visita perdida antes do início do atendimento
+    if (marcoNovo && ev.lastRedAnchor <= marcoNovo) continue;    // visita do dia do cadastro/início (ou antes) não conta
 
     // REFINO (proxima data de visita): para QUINZENAL e MENSAL, se ainda ha uma visita agendada
     // NESTA semana (de hoje ate domingo) o cliente esta na SEMANA DA PROXIMA VISITA -> NAO cai em
