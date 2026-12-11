@@ -190,7 +190,7 @@ app.use((req, res, next) => {
   // originais do corpo. Sem guardar o corpo cru, o HMAC e feito sobre o JSON re-serializado e
   // NUNCA bate -> toda DM era descartada em "[IG-HOOK] assinatura invalida". Guardamos o cru
   // SO nessa rota, para nao dobrar a memoria dos uploads grandes do resto do sistema.
-  const precisaCorpoCru = req.path === '/api/instagram/webhook';
+  const precisaCorpoCru = req.path === '/api/instagram/webhook' || req.path === '/api/wa/webhook';
   express.json(precisaCorpoCru
     ? { limit: '25mb', verify: (r: any, _res: any, buf: Buffer) => { r.rawBody = buf.toString('utf8'); } }
     : { limit: '25mb' })(req, res, next);
