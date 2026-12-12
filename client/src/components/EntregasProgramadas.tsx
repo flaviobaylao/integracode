@@ -266,18 +266,18 @@ export default function EntregasProgramadas() {
               </div>
               {/* Lista rola dentro da caixa; o cabecalho da tabela fica congelado no topo. */}
               <div className="border rounded-lg overflow-auto max-h-[65vh]" data-testid="ep-lista">
-                <table className="w-full text-sm min-w-[1120px]">
+                <table className="w-full text-sm min-w-[1040px]">
                   <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-600 sticky top-0 z-10 shadow-[0_1px_0_0_#e5e7eb]">
                     <tr>
-                      <th className="text-left px-3 py-2 w-[24%] bg-gray-50">Cliente</th>
-                      {gestor && <th className="text-left px-3 py-2 bg-gray-50">Vendedor</th>}
-                      <th className="text-left px-3 py-2 bg-gray-50">NF</th>
-                      <th className="text-right px-3 py-2 bg-gray-50">Valor</th>
-                      <th className="text-left px-3 py-2 bg-gray-50" title="Data em que o pedido foi implantado no faturamento">Implantação</th>
-                      <th className="text-left px-3 py-2 bg-gray-50">Entrega</th>
-                      <th className="text-right px-3 py-2 bg-gray-50" title="Dias entre a implantação no faturamento e a entrega. Sem rota: dias até hoje.">Dias</th>
-                      <th className="text-left px-3 py-2 bg-gray-50">Cidade</th>
-                      <th className="text-left px-3 py-2 bg-gray-50">Status</th>
+                      <th className="text-left px-3 py-2 bg-gray-50 align-bottom">Cliente</th>
+                      {gestor && <th className="text-left px-2 py-2 bg-gray-50 whitespace-nowrap align-bottom">Vendedor</th>}
+                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">NF</th>
+                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Valor</th>
+                      <th className="px-2 py-2 bg-gray-50 text-center leading-tight align-bottom" title="Data em que o pedido foi implantado no faturamento">Data de<br />faturamento</th>
+                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Entrega</th>
+                      <th className="px-2 py-2 bg-gray-50 text-center leading-tight align-bottom" title="Dias corridos entre o faturamento e a entrega. Sem rota: dias até hoje (com +).">Dias corridos<br />desde o faturamento</th>
+                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Cidade</th>
+                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Status</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -287,14 +287,14 @@ export default function EntregasProgramadas() {
                       return (
                         <tr key={p.id} className="border-t hover:bg-gray-50">
                           <td className="px-3 py-2 font-semibold">{p.cliente}</td>
-                          {gestor && <td className="px-3 py-2">{p.vendedor || "—"}</td>}
-                          <td className="px-3 py-2">
+                          {gestor && <td className="px-2 py-2 whitespace-nowrap">{p.vendedor || "—"}</td>}
+                          <td className="px-2 py-2 text-center whitespace-nowrap">
                             <button type="button" onClick={() => setAberto(p)} className="font-semibold text-blue-700 hover:underline" title="Ver produtos desta entrega" data-testid={`ep-nf-${p.id}`}>{doc}</button>
                           </td>
-                          <td className="px-3 py-2 text-right whitespace-nowrap">{brl(p.valor)}</td>
-                          <td className="px-3 py-2 whitespace-nowrap">{p.implantadoEm ? ddmm(p.implantadoEm) : "—"}</td>
-                          <td className="px-3 py-2 whitespace-nowrap">{entregaTexto(p)}</td>
-                          <td className="px-3 py-2 text-right whitespace-nowrap">{(() => {
+                          <td className="px-2 py-2 text-center whitespace-nowrap tabular-nums">{brl(p.valor)}</td>
+                          <td className="px-2 py-2 text-center whitespace-nowrap tabular-nums">{p.implantadoEm ? ddmm(p.implantadoEm) : "—"}</td>
+                          <td className="px-2 py-2 text-center whitespace-nowrap">{entregaTexto(p)}</td>
+                          <td className="px-2 py-2 text-center whitespace-nowrap tabular-nums">{(() => {
                             if (!p.implantadoEm) return "—";
                             const ate = p.entregaDia || data?.hoje || "";
                             if (!ate) return "—";
@@ -302,8 +302,8 @@ export default function EntregasProgramadas() {
                             const cor = n >= 5 ? "text-red-700 font-semibold" : n >= 3 ? "text-amber-700 font-semibold" : "text-gray-800";
                             return <span className={cor} title={p.entregaDia ? "Implantação → entrega" : "Ainda sem entrega: dias até hoje"}>{n}{p.entregaDia ? "" : "+"}</span>;
                           })()}</td>
-                          <td className="px-3 py-2">{p.cidade}</td>
-                          <td className="px-3 py-2"><span className={`rounded px-2 py-0.5 text-xs font-bold whitespace-nowrap ${st.cls}`}>{st.label}</span></td>
+                          <td className="px-2 py-2 text-center whitespace-nowrap">{p.cidade}</td>
+                          <td className="px-2 py-2 text-center whitespace-nowrap"><span className={`rounded px-2 py-0.5 text-xs font-bold whitespace-nowrap ${st.cls}`}>{st.label}</span></td>
                         </tr>
                       );
                     })}
