@@ -206,7 +206,18 @@ export async function enviarPeloQr(from: any, to: string, c: { texto?: string; u
   _filaEnvio.set(nome, atual);
   return atual;
 }
-async function _enviarPeloQr(from: any, to: string, c: { texto?: string; url?: string; legenda?: string }): Promise<{ success: boolean; messageId?: string; error?: string } | null> {
+// Formatacao do WhatsApp: *negrito*, _italico_, ~riscado~. A IA escreve em Markdown
+// (**negrito**, ~~riscado~~, # titulo); o Umbler convertia, aqui convertemos nos.
+export function paraWhatsapp(t?: string): string | undefined {
+  if (!t) return t;
+  return String(t)
+    .replace(/\*\*(.+?)\*\*/g, "*$1*")
+    .replace(/__(.+?)__/g, "_$1_")
+    .replace(/~~(.+?)~~/g, "~$1~")
+    .replace(/^#{1,6}\s+(.+)$/gm, "*$1*");
+}
+async function _enviarPeloQr(from: any, to: string, c0: { texto?: string; url?: string; legenda?: string }): Promise<{ success: boolean; messageId?: string; error?: string } | null> {
+  const c = { ...c0, texto: paraWhatsapp(c0.texto), legenda: paraWhatsapp(c0.legenda) };
   const achada = sessaoDoNumero(from);
   if (!achada) return null;
   const [nome, s] = achada;
