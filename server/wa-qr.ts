@@ -145,11 +145,14 @@ async function conectar(sessao: string) {
       for (const m of ev.messages || []) {
         if (m?.key?.remoteJid === "status@broadcast") continue;
         await registrar(sessao, m.key?.fromMe ? "enviada" : "recebida", m);
+        // So o que acabou de chegar (nao historico antigo reenviado na reconexao).
+        const ts = segundos(m.messageTimestamp);
+        if (ts && Date.now() / 1000 - ts > 10 * 60) continue;
         if (!m?.key?.fromMe) {
-          // So o que acabou de chegar (nao historico antigo reenviado na reconexao).
-          const ts = segundos(m.messageTimestamp);
-          if (ts && Date.now() / 1000 - ts > 10 * 60) continue;
           entregarAoChat(sessao, m).catch((e) => console.error("[WA-QR] entrada:", e?.message || e));
+        } else if (m?.key?.id && !_envios.has(String(m.key.id))) {
+          // Enviada pelo celular (ou pelo Umbler) por uma pessoa — nao pelo Integra.
+          entregarAoChat(sessao, m, true).catch((e) => console.error("[WA-QR] celular:", e?.message || e));
         }
       }
     });
@@ -241,10 +244,16 @@ async function _enviarPeloQr(from: any, to: string, c: { texto?: string; url?: s
       if (!c.texto) return { success: false, error: "mensagem vazia" };
       conteudoMsg = { text: c.texto };
     }
-    const enviada: any = await s.sock.sendMessage(jid.jid, conteudoMsg);
-    if (enviada?.key?.id) lembrarEnvio(enviada.key.id, destino, c.texto || c.legenda || "");
+    // O id e reservado ANTES do envio: o WhatsApp devolve a propria mensagem enviada e ela
+    // nao pode ser confundida com uma resposta dada pelo celular.
+    const baileys: any = await import("baileys");
+    const novoId = () => (baileys.generateMessageIDV2 ? baileys.generateMessageIDV2(s.sock.user?.id) : baileys.generateMessageID());
+    const mid = novoId();
+    lembrarEnvio(mid, destino, c.texto || c.legenda || "");
+    const enviada: any = await s.sock.sendMessage(jid.jid, conteudoMsg, { messageId: mid });
+    if (enviada?.key?.id && enviada.key.id !== mid) lembrarEnvio(enviada.key.id, destino, c.texto || c.legenda || "");
     // Audio com legenda: a legenda vai em seguida como texto.
-    if (c.url && conteudoMsg.audio && c.legenda) await s.sock.sendMessage(jid.jid, { text: c.legenda });
+    if (c.url && conteudoMsg.audio && c.legenda) { const mid2 = novoId(); lembrarEnvio(mid2, destino, c.legenda); await s.sock.sendMessage(jid.jid, { text: c.legenda }, { messageId: mid2 }); }
     console.log(`[WA-QR] enviada por ${nome} para ${destino}`);
     return { success: true, messageId: enviada?.key?.id ? `qr-${enviada.key.id}` : undefined };
   } catch (e: any) {
@@ -296,7 +305,7 @@ function conteudo(msg: any): any {
 }
 
 // Monta a mensagem no formato que o webhook do chat ja entende e entrega a ele.
-async function entregarAoChat(sessao: string, m: any) {
+async function entregarAoChat(sessao: string, m: any, deMim = false) {
   const s = sessoes.get(sessao);
   const key = m?.key || {};
   let jid = String(key.remoteJid || "");
@@ -345,9 +354,9 @@ async function entregarAoChat(sessao: string, m: any) {
   }
 
   const corpo = {
-    __qr: { sessao, numero: s?.numero || null },
+    __qr: { sessao, numero: s?.numero || null, humano: deMim },
     data: {
-      key: { remoteJid: `${fone}@s.whatsapp.net`, fromMe: false, id: `qr-${key.id}` },
+      key: { remoteJid: `${fone}@s.whatsapp.net`, fromMe: deMim, id: `qr-${key.id}` },
       message, pushName: m.pushName || undefined,
       messageTimestamp: segundos(m.messageTimestamp) || Math.floor(Date.now() / 1000),
       ...(base64 ? { base64, mimetype } : {}),
