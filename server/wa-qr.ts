@@ -154,7 +154,10 @@ async function conectar(sessao: string) {
       }
     });
     sock.ev.on("messages.update", async (ups: any[]) => {
-      for (const u of ups || []) if (u?.update?.status !== undefined) await registrar(sessao, "status", u);
+      for (const u of ups || []) if (u?.update?.status !== undefined) {
+        await registrar(sessao, "status", u);
+        if (u?.key?.fromMe && u?.key?.id) await aplicarVisto(String(u.key.id), Number(u.update.status));
+      }
     });
   } catch (e: any) {
     s.estado = "erro"; s.erro = e?.message || String(e);
@@ -239,6 +242,7 @@ async function _enviarPeloQr(from: any, to: string, c: { texto?: string; url?: s
       conteudoMsg = { text: c.texto };
     }
     const enviada: any = await s.sock.sendMessage(jid.jid, conteudoMsg);
+    if (enviada?.key?.id) lembrarEnvio(enviada.key.id, destino, c.texto || c.legenda || "");
     // Audio com legenda: a legenda vai em seguida como texto.
     if (c.url && conteudoMsg.audio && c.legenda) await s.sock.sendMessage(jid.jid, { text: c.legenda });
     console.log(`[WA-QR] enviada por ${nome} para ${destino}`);
@@ -247,6 +251,28 @@ async function _enviarPeloQr(from: any, to: string, c: { texto?: string; url?: s
     console.error(`[WA-QR] envio ${nome}:`, e?.message || e);
     return { success: false, error: "QR: " + (e?.message || String(e)) };
   }
+}
+
+// Vistos (entregue/lido) das mensagens enviadas pelo QR -> chat_messages.ack.
+// WhatsApp: 2 = servidor, 3 = entregue, 4 = lido, 5 = ouvido. Chat: 1 enviado, 2 entregue, 3 lido.
+const _envios = new Map<string, { destino: string; texto: string; em: number }>();
+function lembrarEnvio(id: string, destino: string, texto: string) {
+  _envios.set(id, { destino, texto, em: Date.now() });
+  if (_envios.size > 3000) { const lim = Date.now() - 6 * 3600e3; for (const [k, v] of Array.from(_envios)) if (v.em < lim) _envios.delete(k); }
+}
+async function aplicarVisto(id: string, status: number) {
+  const e = _envios.get(id);
+  if (!e) return;
+  const ack = status >= 4 ? 3 : status === 3 ? 2 : status === 2 ? 1 : 0;
+  if (!ack) return;
+  try {
+    await db.execute(sql`UPDATE chat_messages SET ack = GREATEST(coalesce(ack, 0), ${ack}) WHERE id = (
+      SELECT m.id FROM chat_messages m JOIN chat_conversations c ON c.id = m.conversation_id
+      WHERE right(regexp_replace(coalesce(c.customer_phone, ''), '[^0-9]', '', 'g'), 8) = right(${e.destino}, 8)
+        AND m.sender_type <> 'customer' AND m.created_at > now() - interval '6 hours'
+        AND (${e.texto} = '' OR m.content = ${e.texto})
+      ORDER BY m.created_at DESC LIMIT 1)`);
+  } catch (x: any) { console.error("[WA-QR] visto:", x?.message || x); }
 }
 
 function segundos(t: any): number {
@@ -366,6 +392,9 @@ export function registerWaQr(app: Express) {
   setTimeout(async () => {
     try {
       await garantirTabelas();
+      // Conversas gravadas com o numero sem o 9 (primeira versao da entrada pelo QR).
+      await db.execute(sql`UPDATE chat_conversations SET channel_phone = '5562993227169' WHERE channel_phone = '556293227169'`).catch(() => {});
+      await db.execute(sql`UPDATE chat_conversations SET channel_phone = '5562992682630' WHERE channel_phone = '556292682630'`).catch(() => {});
       const r: any = await db.execute(sql`SELECT sessao FROM wa_qr_config WHERE ativo = true`);
       for (const x of r?.rows || []) if (NOMES.includes(x.sessao)) conectar(x.sessao).catch(() => {});
     } catch (e: any) { console.error("[WA-QR] religar:", e?.message || e); }

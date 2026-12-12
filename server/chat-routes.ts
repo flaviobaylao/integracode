@@ -1970,7 +1970,12 @@ export function registerChatRoutes(app: Express): void {
         event = 'messages.upsert';
         data = req.body.data;
         (data as any).__channelId = 'qr-' + String(req.body.__qr.sessao);
-        (data as any).__channelPhone = String(req.body.__qr.numero || '');
+        // Formato do Integra (55 + DDD + 9 + numero): o WhatsApp devolve o numero sem o 9.
+        {
+          let _n = String(req.body.__qr.numero || '').replace(/\D/g, '');
+          if (_n.length === 12 && _n.startsWith('55')) _n = _n.slice(0, 4) + '9' + _n.slice(4);
+          (data as any).__channelPhone = _n;
+        }
         (data as any).__viaQr = true;
         debugInfo.steps.push('via-qr');
       }
