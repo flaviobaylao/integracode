@@ -2393,6 +2393,16 @@ export function registerChatRoutes(app: Express): void {
        console.log('[OFICIAL-INBOUND] canal 1841 -> janela 24h aberta, conversa ' + conversation.id);
      } catch (e) { console.error('[OFICIAL-INBOUND] erro', e); }
    }
+   // Cliente escreveu agora pelo 2630/7169: a resposta tem que sair por esse numero. Sem isto,
+   // quem tinha falado com o 1841 nas ultimas 24h seguia sendo respondido pelo 1841 mesmo
+   // escrevendo em outro numero (last_inbound_channel ficava 'oficial_1841'). A janela de 24h
+   // continua gravada; se o cliente voltar a escrever no 1841 ela volta a valer.
+   else if (!isFromMe && (data as any).__channelId && (data as any).__channelPhone
+            && !String((data as any).__channelPhone).replace(/\D/g, '').endsWith('94981841')) {
+     try {
+       await db.execute(sql`UPDATE chat_conversations SET last_inbound_channel = 'umbler' WHERE id = ${conversation.id} AND last_inbound_channel = 'oficial_1841'`);
+     } catch (e: any) { console.error('[CANAL-ESPELHO] reset 1841', e?.message || e); }
+   }
       // 2. Verificar duplicidade (externalId)
       debugInfo.steps.push('8-check-duplicate');
       const existingMessages = await storage.getChatMessages(conversation.id);
