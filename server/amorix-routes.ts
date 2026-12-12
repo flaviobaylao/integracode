@@ -23,7 +23,7 @@ import { sql } from "drizzle-orm";
 import { storage } from "./storage";
 import { authenticateUser } from "./authMiddleware";
 import { agora, paredeBR } from "@shared/tempo";
-import { vendedoresDistribuidores, papelPodeLancarParaDistribuidor, infoDistribuidorDoCliente, SETTING_VENDEDORES_DF, invalidarVendedoresDfAmorix, selloutPorVendedorDf } from "./distribuidor";
+import { vendedoresDistribuidores, papelPodeLancarParaDistribuidor, infoDistribuidorDoCliente, SETTING_VENDEDORES_DF, invalidarVendedoresDfAmorix, selloutPorVendedorDf, SETTING_CIDADES_AMORIX, invalidarCidadesAmorix, cidadesAmorix } from "./distribuidor";
 
 const rows = (r: any) => (r?.rows ?? r ?? []) as any[];
 async function getSetting(key: string): Promise<string | null> {
@@ -105,7 +105,7 @@ export function registerAmorixRoutes(app: Express) {
   app.get("/api/distribuidores/config", authenticateUser, async (req: any, res) => {
     if (!somenteGestor(req, res)) return;
     const _df = String((await getSetting(SETTING_VENDEDORES_DF)) || "").split(",").map((x) => x.trim()).filter(Boolean);
-    res.json({ amorixWhatsappPedidos: (await getSetting("amorix_whatsapp_pedidos")) || "", amorixVendedoresDf: _df });
+    res.json({ amorixWhatsappPedidos: (await getSetting("amorix_whatsapp_pedidos")) || "", amorixVendedoresDf: _df, amorixCidades: Array.from(await cidadesAmorix()) });
   });
   app.put("/api/distribuidores/config", authenticateUser, async (req: any, res) => {
     if (!somenteGestor(req, res)) return;
@@ -123,8 +123,14 @@ export function registerAmorixRoutes(app: Express) {
         await setSetting(SETTING_VENDEDORES_DF, Array.from(new Set(lista)).join(","), _quem);
         invalidarVendedoresDfAmorix();
       }
+      if (req.body?.amorixCidades !== undefined) {
+        const cidades = (Array.isArray(req.body.amorixCidades) ? req.body.amorixCidades : String(req.body.amorixCidades || "").split(","))
+          .map((x: any) => String(x).trim()).filter(Boolean);
+        await setSetting(SETTING_CIDADES_AMORIX, Array.from(new Set(cidades)).join(","), _quem);
+        invalidarCidadesAmorix();
+      }
       const _df = String((await getSetting(SETTING_VENDEDORES_DF)) || "").split(",").map((x) => x.trim()).filter(Boolean);
-      res.json({ ok: true, amorixWhatsappPedidos: (await getSetting("amorix_whatsapp_pedidos")) || "", amorixVendedoresDf: _df });
+      res.json({ ok: true, amorixWhatsappPedidos: (await getSetting("amorix_whatsapp_pedidos")) || "", amorixVendedoresDf: _df, amorixCidades: Array.from(await cidadesAmorix()) });
     } catch (e: any) {
       res.status(500).json({ message: e?.message || "Erro ao salvar a configuração da Amorix" });
     }
