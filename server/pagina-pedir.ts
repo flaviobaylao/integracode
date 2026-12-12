@@ -55,7 +55,7 @@ li:before{content:'✓';position:absolute;left:4px;top:7px;color:#fff;background
 <img class="hero" src="/campanhas/card-consumidor.jpg" alt="Sucos Honest de 900 ml">
 <h1>Suco de fruta de verdade, entregue gelado</h1>
 <p class="sub">Peça pelo WhatsApp e receba em casa em Goiânia e Aparecida.</p>
-<div class="oferta"><b>Kit 8 Sabores por R$ 89</b><span>na 1ª compra com o cupom BEMVINDO15 · + R$ 10 de entrega</span></div>
+<div class="oferta"><b>Kit 8 Sabores por R$ 104</b><span>1 garrafa de cada sabor · + R$ 10 de entrega</span></div>
 <ul>
 <li>100% suco, sem adição de conservantes e corantes</li>
 <li>8 sabores em garrafas de 900 ml, a partir de R$ 12</li>
