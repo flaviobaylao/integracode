@@ -13836,7 +13836,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ult AS (
           SELECT DISTINCT ON (s.billing_id)
             s.billing_id, r.route_date::text AS route_date, r.driver_name, s.stop_order,
-            s.status AS stop_status, r.created_at AS rota_criada
+            s.status AS stop_status, r.created_at AS rota_criada,
+            (s.completed_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date::text AS entregue_dia
           FROM delivery_route_stops s
           JOIN delivery_routes r ON r.id = s.route_id
           WHERE s.billing_id IN (SELECT id FROM ativos)
@@ -13846,7 +13847,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         SELECT bp.id, bp.customer_name, bp.seller_id, bp.seller_name, bp.stage::text AS stage,
                bp.invoice_number, bp.order_number, bp.sale_value, bp.products,
                COALESCE(NULLIF(TRIM(c.city),''), '') AS cidade,
-               ult.route_date, ult.driver_name, ult.stop_order, ult.stop_status, ult.rota_criada
+               ult.route_date, ult.driver_name, ult.stop_order, ult.stop_status, ult.rota_criada, ult.entregue_dia,
+               (bp.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date::text AS implantado_dia
         FROM billing_pipeline bp
         JOIN ativos a ON a.id = bp.id
         LEFT JOIN customers c ON c.id = bp.customer_id
@@ -13883,6 +13885,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           motorista: x.driver_name || null,
           parada: x.stop_order ?? null,
           paradaStatus: x.stop_status || null,
+          // Data de implantacao do pedido no faturamento (billing_pipeline.created_at, dia de Brasilia)
+          implantadoEm: x.implantado_dia ? String(x.implantado_dia).slice(0, 10) : null,
+          // Dia da entrega: efetuada = dia do check-out; senao a data da rota; sem rota = null
+          entregaDia: (x.stop_status === 'efetuada' && x.entregue_dia) ? String(x.entregue_dia).slice(0, 10) : (rd || null),
           produtos: prods.map((p: any) => ({
             nome: String(p?.name || p?.productName || ''),
             qtd: Number(p?.quantity) || 0,

@@ -21,6 +21,7 @@ interface Pedido {
   nf: string | null; pedido: string | null; valor: number; stage: string; cidade: string;
   grupo: "hoje" | "programado" | "fora"; rotaData: string | null; motorista: string | null;
   parada: number | null; paradaStatus: string | null; produtos: Produto[];
+  implantadoEm: string | null; entregaDia: string | null;
 }
 interface Dia { data: string; hoje: boolean; motoristas: string[]; criadaEm: string | null; cidades: { cidade: string; clientes: number }[] }
 interface Resposta {
@@ -44,6 +45,9 @@ const horaCriada = (iso: string | null) => {
   if (isNaN(x.getTime())) return "";
   return x.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(",", "");
 };
+// Dias entre a implantacao no faturamento e a entrega (ou ate hoje, se ainda sem entrega/rota).
+const diffDias = (a: string, b: string) =>
+  Math.round((Date.parse(`${b.slice(0, 10)}T12:00:00Z`) - Date.parse(`${a.slice(0, 10)}T12:00:00Z`)) / 86400000);
 const norm = (s: string) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -262,14 +266,16 @@ export default function EntregasProgramadas() {
               </div>
               {/* Lista rola dentro da caixa; o cabecalho da tabela fica congelado no topo. */}
               <div className="border rounded-lg overflow-auto max-h-[65vh]" data-testid="ep-lista">
-                <table className="w-full text-sm min-w-[980px]">
+                <table className="w-full text-sm min-w-[1120px]">
                   <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-600 sticky top-0 z-10 shadow-[0_1px_0_0_#e5e7eb]">
                     <tr>
                       <th className="text-left px-3 py-2 w-[24%] bg-gray-50">Cliente</th>
                       {gestor && <th className="text-left px-3 py-2 bg-gray-50">Vendedor</th>}
                       <th className="text-left px-3 py-2 bg-gray-50">NF</th>
                       <th className="text-right px-3 py-2 bg-gray-50">Valor</th>
+                      <th className="text-left px-3 py-2 bg-gray-50" title="Data em que o pedido foi implantado no faturamento">Implantação</th>
                       <th className="text-left px-3 py-2 bg-gray-50">Entrega</th>
+                      <th className="text-right px-3 py-2 bg-gray-50" title="Dias entre a implantação no faturamento e a entrega. Sem rota: dias até hoje.">Dias</th>
                       <th className="text-left px-3 py-2 bg-gray-50">Cidade</th>
                       <th className="text-left px-3 py-2 bg-gray-50">Status</th>
                     </tr>
@@ -286,14 +292,23 @@ export default function EntregasProgramadas() {
                             <button type="button" onClick={() => setAberto(p)} className="font-semibold text-blue-700 hover:underline" title="Ver produtos desta entrega" data-testid={`ep-nf-${p.id}`}>{doc}</button>
                           </td>
                           <td className="px-3 py-2 text-right whitespace-nowrap">{brl(p.valor)}</td>
+                          <td className="px-3 py-2 whitespace-nowrap">{p.implantadoEm ? ddmm(p.implantadoEm) : "—"}</td>
                           <td className="px-3 py-2 whitespace-nowrap">{entregaTexto(p)}</td>
+                          <td className="px-3 py-2 text-right whitespace-nowrap">{(() => {
+                            if (!p.implantadoEm) return "—";
+                            const ate = p.entregaDia || data?.hoje || "";
+                            if (!ate) return "—";
+                            const n = Math.max(0, diffDias(p.implantadoEm, ate));
+                            const cor = n >= 5 ? "text-red-700 font-semibold" : n >= 3 ? "text-amber-700 font-semibold" : "text-gray-800";
+                            return <span className={cor} title={p.entregaDia ? "Implantação → entrega" : "Ainda sem entrega: dias até hoje"}>{n}{p.entregaDia ? "" : "+"}</span>;
+                          })()}</td>
                           <td className="px-3 py-2">{p.cidade}</td>
                           <td className="px-3 py-2"><span className={`rounded px-2 py-0.5 text-xs font-bold whitespace-nowrap ${st.cls}`}>{st.label}</span></td>
                         </tr>
                       );
                     })}
                     {lista.length === 0 && (
-                      <tr><td colSpan={gestor ? 7 : 6} className="px-3 py-6 text-center text-gray-500">Nenhum pedido neste filtro.</td></tr>
+                      <tr><td colSpan={gestor ? 9 : 8} className="px-3 py-6 text-center text-gray-500">Nenhum pedido neste filtro.</td></tr>
                     )}
                   </tbody>
                 </table>
