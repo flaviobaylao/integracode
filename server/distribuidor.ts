@@ -122,6 +122,39 @@ export async function vendedoresDfAmorix(): Promise<Set<string>> {
   return v;
 }
 
+// =============================================================================
+// CIDADES INTEIRAS VIA AMORIX (12/dez/2026, Flavio): "todos os clientes de Rio Verde também devem
+// cair em Amorix". Diferente da regra de Brasília (só vendedores da lista), aqui QUALQUER pedido de
+// cliente dessas cidades vai para a raia Amorix (PDF à Amorix, sem NF da Honest); o vendedor
+// continua dono da carteira e leva a venda. Lista em system_settings 'amorix_cidades' (nomes
+// separados por vírgula, comparação sem acento/maiúsculas, cidade EXATA). Sem a chave → RIO VERDE.
+// Editável por GET/PUT /api/distribuidores/config (campo amorixCidades).
+// =============================================================================
+export const SETTING_CIDADES_AMORIX = 'amorix_cidades';
+const CIDADES_AMORIX_PADRAO = 'RIO VERDE';
+let _cacheCidades: { at: number; v: Set<string> } | null = null;
+
+export function invalidarCidadesAmorix(): void { _cacheCidades = null; }
+
+export async function cidadesAmorix(): Promise<Set<string>> {
+  if (_cacheCidades && Date.now() - _cacheCidades.at < TTL) return _cacheCidades.v;
+  let raw = CIDADES_AMORIX_PADRAO;
+  try {
+    const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = ${SETTING_CIDADES_AMORIX} LIMIT 1`);
+    if (r.rows?.length) raw = String(r.rows[0]?.value ?? '');
+  } catch (e: any) { console.warn('[DISTRIBUIDOR] cidadesAmorix:', e?.message || e); }
+  const v = new Set(raw.split(',').map((x) => _chaveLocal(x)).filter(Boolean));
+  _cacheCidades = { at: Date.now(), v };
+  return v;
+}
+
+/** Cliente de uma cidade atendida inteira pela Amorix (ex.: Rio Verde). */
+export async function ehCidadeAmorix(customer: any): Promise<boolean> {
+  const c = _chaveLocal(customer?.city);
+  if (!c) return false;
+  return (await cidadesAmorix()).has(c);
+}
+
 const _chaveLocal = (s: any) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
 /** Cliente de Brasília/DF (mesma regra do agendamento/BSB: cidade BRASILIA ou UF DF). */
 export function ehClienteBrasilia(customer: any): boolean {
@@ -133,7 +166,10 @@ export function ehClienteBrasilia(customer: any): boolean {
  * da carteira do cliente (basta um estar na lista).
  */
 export async function selloutPorVendedorDf(customer: any, ...sellerIds: Array<string | null | undefined>): Promise<boolean> {
-  if (!customer || !ehClienteBrasilia(customer)) return false;
+  if (!customer) return false;
+  // Cidade inteira atendida pela Amorix (ex.: Rio Verde) → raia Amorix, qualquer vendedor.
+  if (await ehCidadeAmorix(customer)) return true;
+  if (!ehClienteBrasilia(customer)) return false;
   const lista = await vendedoresDfAmorix();
   if (!lista.size) return false;
   return sellerIds.some((id) => !!id && lista.has(String(id)));
