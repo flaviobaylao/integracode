@@ -13825,7 +13825,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const r: any = await db.execute(sql`
         WITH ativos AS (
           SELECT bp.id FROM billing_pipeline bp
-          WHERE bp.stage::text IN ('pedido','a_faturar','faturado','impresso','outras_cidades','em_rota','em_rota_bsb')
+          WHERE bp.stage::text IN ('pedido','a_faturar','faturado','impresso','bsb','aguardando_rota','aguardando_rota_bsb','outras_cidades','em_rota','em_rota_bsb')
           UNION
           SELECT s.billing_id FROM delivery_route_stops s
           JOIN delivery_routes r ON r.id = s.route_id
