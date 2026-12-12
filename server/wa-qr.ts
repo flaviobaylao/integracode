@@ -390,6 +390,16 @@ export function registerWaQr(app: Express) {
   });
   // Reentrega ao chat as mensagens recebidas pelo QR desde uma hora (as que ja estao no chat
   // sao ignoradas pelo proprio webhook). Usado uma vez para as que chegaram antes desta versao.
+  // Diagnostico de canal de uma conversa (admin): por onde a resposta vai sair.
+  app.get("/api/wa-qr/diag-conversa/:id", authenticateUser, async (req: Request, res: Response) => {
+    if (!soAdmin(req, res)) return;
+    try {
+      const r: any = await db.execute(sql`SELECT id, channel_phone, last_inbound_channel::text AS lic, pg_typeof(last_inbound_channel)::text AS tipo,
+        window_open_until FROM chat_conversations WHERE id = ${String(req.params.id)}`);
+      const e: any = await db.execute(sql`SELECT tipo, corpo, created_at FROM wa_qr_eventos WHERE sessao = 'integra' ORDER BY created_at DESC LIMIT 5`).catch(() => ({ rows: [] }));
+      res.json({ conversa: r.rows?.[0] || null, erros: e.rows || [] });
+    } catch (x: any) { res.status(500).json({ error: x?.message || String(x) }); }
+  });
   app.post("/api/wa-qr/reprocessar", authenticateUser, async (req: Request, res: Response) => {
     if (!soAdmin(req, res)) return;
     const desde = new Date(String(req.body?.desde || ""));
