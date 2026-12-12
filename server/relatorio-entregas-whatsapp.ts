@@ -133,19 +133,16 @@ export async function enviarRelatorio(vk: VendKey, opts?: { baseISO?: string; to
 }
 
 export function registerRelatorioEntregas(app: Express): void {
-  // Crons (America/Sao_Paulo): Radilton segunda e sexta 18h; Cleber quarta 18h.
+  // Crons (America/Sao_Paulo): Cleber quarta 18h.
+  // Radilton (seg+sex 18h) DESATIVADO em 11/12/2026 a pedido do Flavio: notificacao nao e mais necessaria.
+  // O gatilho manual abaixo continua funcionando para ele (vendedor=radilton).
   try {
-    cron.schedule("0 18 * * 1,5", () => {
-      enviarRelatorio("radilton")
-        .then((r) => console.log("[REL-ENTREGAS] radilton:", JSON.stringify(r)))
-        .catch((e) => console.error("[REL-ENTREGAS] radilton:", e?.message));
-    }, { timezone: "America/Sao_Paulo" });
     cron.schedule("0 18 * * 3", () => {
       enviarRelatorio("cleber")
         .then((r) => console.log("[REL-ENTREGAS] cleber:", JSON.stringify(r)))
         .catch((e) => console.error("[REL-ENTREGAS] cleber:", e?.message));
     }, { timezone: "America/Sao_Paulo" });
-    console.log("[REL-ENTREGAS] crons registrados (radilton seg+sex 18h, cleber qua 18h)");
+    console.log("[REL-ENTREGAS] crons registrados (cleber qua 18h; radilton desativado)");
   } catch (e: any) {
     console.error("[REL-ENTREGAS] cron setup:", e?.message);
   }
