@@ -2430,9 +2430,15 @@ export function registerChatRoutes(app: Express): void {
    // continua gravada; se o cliente voltar a escrever no 1841 ela volta a valer.
    else if (!isFromMe && (data as any).__channelId && (data as any).__channelPhone
             && !String((data as any).__channelPhone).replace(/\D/g, '').endsWith('94981841')) {
+     // A janela do 1841 tambem fecha: a resposta tem que sair pelo numero em que o cliente
+     // acabou de escrever. (Antes so trocava o canal para 'umbler' e falhava calado.)
      try {
-       await db.execute(sql`UPDATE chat_conversations SET last_inbound_channel = 'umbler' WHERE id = ${conversation.id} AND last_inbound_channel = 'oficial_1841'`);
-     } catch (e: any) { console.error('[CANAL-ESPELHO] reset 1841', e?.message || e); }
+       await db.execute(sql`UPDATE chat_conversations SET last_inbound_channel = NULL, window_open_until = NULL
+         WHERE id = ${conversation.id} AND last_inbound_channel::text = 'oficial_1841'`);
+     } catch (e: any) {
+       console.error('[CANAL-ESPELHO] reset 1841', e?.message || e);
+       try { await db.execute(sql`INSERT INTO wa_qr_eventos (sessao, tipo, corpo) VALUES ('integra', 'erro_reset_1841', ${JSON.stringify({ conv: conversation.id, erro: String(e?.message || e) })}::jsonb)`); } catch { }
+     }
    }
       // 2. Verificar duplicidade (externalId)
       debugInfo.steps.push('8-check-duplicate');
