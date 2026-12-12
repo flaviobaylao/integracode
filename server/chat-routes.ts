@@ -4,7 +4,7 @@ import { registerRotaRespostas } from './rota-respostas';
 import { registerEnvioTexto, enviarTexto } from './envio-texto';
 import { registerRetomada } from './retomada';
 import { registerIntegraChat } from './integra-chat';
-import { registerWaCloud } from './wa-cloud';
+import { registerWaCloud, cloudDonoDo1841 } from './wa-cloud';
 import { registerWaQr, qrDonoDoCanal, segredoQr } from './wa-qr';
 import { registerPromessaPagamento } from './promessa-pagamento';
 import { authenticateUser, requireRole } from "./authMiddleware";
@@ -1969,7 +1969,8 @@ export function registerChatRoutes(app: Express): void {
       if (_viaQr) {
         event = 'messages.upsert';
         data = req.body.data;
-        (data as any).__channelId = 'qr-' + String(req.body.__qr.sessao);
+        // 1841 pela Meta: mesmo id de canal do Umbler para valer a janela de 24h do oficial.
+        (data as any).__channelId = req.body.__qr.cloud ? 'ajqNf-Vjp4yjcaJf' : 'qr-' + String(req.body.__qr.sessao);
         // Formato do Integra (55 + DDD + 9 + numero): o WhatsApp devolve o numero sem o 9.
         {
           let _n = String(req.body.__qr.numero || '').replace(/\D/g, '');
@@ -2073,7 +2074,7 @@ export function registerChatRoutes(app: Express): void {
             // seria a mesma mensagem uma 2a vez (e a IA responderia 2x) — ignora.
             {
               const _chPh = chat.Channel && (chat.Channel.PhoneNumber || chat.Channel.phoneNumber || chat.Channel.Phone);
-              if (!isFromMe && qrDonoDoCanal(_chPh)) {
+              if (!isFromMe && (qrDonoDoCanal(_chPh) || cloudDonoDo1841(_chPh))) {
                 debugInfo.steps.push('umbler-ignorado-canal-qr');
                 return res.json({ received: false, reason: 'Canal recebido direto pelo Integra (QR)' });
               }

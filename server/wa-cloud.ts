@@ -20,6 +20,82 @@ import { authenticateUser } from "./authMiddleware";
 const GV = () => process.env.WA_GRAPH_VERSION || "v21.0";
 const ultimos: any[] = [];
 
+// ---------- ENTRADA do 1841 direto da Meta (12/12/2026) ----------
+// A mensagem do cliente no 1841 entra no chat pelo webhook da Meta (mesmo caminho do QR,
+// com a janela de 24h do canal oficial). Enquanto a Meta estiver entregando (algum evento
+// valido nas ultimas 2 h), o webhook do Umbler ignora a mensagem do CLIENTE do 1841.
+// As respostas continuam saindo pelo Umbler ate a Meta liberar o envio.
+// Desligar sem deploy: system_settings wa_cloud_entrada = 'off'.
+let _ultimoValido = 0;
+let _entradaCache: { em: number; on: boolean } | null = null;
+async function entradaLigada(): Promise<boolean> {
+  if (_entradaCache && Date.now() - _entradaCache.em < 30000) return _entradaCache.on;
+  let on = !!process.env.WA_CLOUD_TOKEN;
+  try { const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'wa_cloud_entrada' LIMIT 1`); if (String(r.rows?.[0]?.value || '') === 'off') on = false; } catch { }
+  _entradaCache = { em: Date.now(), on };
+  return on;
+}
+export function cloudDonoDo1841(fone: any): boolean {
+  const d = String(fone || "").replace(/\D/g, "");
+  if (!d.endsWith("94981841") && !d.endsWith("4981841")) return false;
+  if (!_entradaCache?.on) return false;
+  return Date.now() - _ultimoValido < 2 * 3600e3;
+}
+async function baixarMidia(id: string): Promise<{ base64: string; mime: string } | null> {
+  const token = process.env.WA_CLOUD_TOKEN; if (!token || !id) return null;
+  try {
+    const h = { Authorization: `Bearer ${token}` };
+    const r = await fetch(`https://graph.facebook.com/${GV()}/${id}`, { headers: h, signal: AbortSignal.timeout(20000) });
+    const d: any = await r.json();
+    if (!d?.url) return null;
+    const f = await fetch(d.url, { headers: h, signal: AbortSignal.timeout(60000) });
+    if (!f.ok) return null;
+    const buf = Buffer.from(await f.arrayBuffer());
+    if (buf.length > 15 * 1024 * 1024) return null;
+    return { base64: buf.toString("base64"), mime: String(d.mime_type || f.headers.get("content-type") || "application/octet-stream").split(";")[0] };
+  } catch (e: any) { console.error("[WA-CLOUD] midia:", e?.message || e); return null; }
+}
+async function entregarAoChat(m: any, nome?: string) {
+  if (!m?.id || !m?.from) return;
+  const t = m.type;
+  let message: any = null, base64: string | undefined, mimetype: string | undefined;
+  if (t === "text") message = { conversation: String(m.text?.body || "") };
+  else if (t === "button") message = { conversation: String(m.button?.text || m.button?.payload || "") };
+  else if (t === "interactive") message = { conversation: String(m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || "") };
+  else if (t === "location") message = { conversation: `📍 Localização: https://maps.google.com/?q=${m.location?.latitude},${m.location?.longitude}${m.location?.name ? " (" + m.location.name + ")" : ""}` };
+  else if (t === "contacts") message = { conversation: `👤 Contato: ${(m.contacts || []).map((c: any) => c?.name?.formatted_name).filter(Boolean).join(", ") || "(sem nome)"}` };
+  else if (["image", "audio", "video", "document", "sticker"].includes(t)) {
+    const info = m[t] || {};
+    const md = await baixarMidia(info.id);
+    const tipo = t === "sticker" ? "imageMessage" : t + "Message";
+    if (md) { base64 = md.base64; mimetype = md.mime; message = { [tipo]: { mimetype: md.mime, caption: info.caption || undefined, fileName: info.filename || undefined } }; }
+    else message = { conversation: `[${t} recebido — não foi possível baixar]` };
+  } else return; // reacao, sistema, desconhecido: so fica no registro
+  if (message.conversation !== undefined && !String(message.conversation).trim()) return;
+  const { segredoQr } = await import("./wa-qr");
+  const corpo = {
+    __qr: { sessao: "1841", numero: "5562994981841", cloud: true },
+    data: {
+      key: { remoteJid: `${String(m.from).replace(/\D/g, "")}@s.whatsapp.net`, fromMe: false, id: `qr-wa-${m.id}` },
+      message, pushName: nome || undefined,
+      messageTimestamp: Number(m.timestamp) || Math.floor(Date.now() / 1000),
+      ...(base64 ? { base64, mimetype } : {}),
+    },
+  };
+  const porta = process.env.PORT || "8080";
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${porta}/api/chat/webhook/messages`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-integra-qr": segredoQr() },
+        body: JSON.stringify(corpo), signal: AbortSignal.timeout(90000),
+      });
+      if (r.ok) return;
+    } catch { }
+    await new Promise((ok) => setTimeout(ok, 3000 * (i + 1)));
+  }
+  try { await db.execute(sql`INSERT INTO wa_cloud_eventos (tipo, wamid, telefone, corpo) VALUES ('falha_entrada', ${m.id}, ${m.from}, ${JSON.stringify(m)}::jsonb)`); } catch { }
+}
+
 function assinaturaValida(req: Request, raw: string) {
   // O WhatsApp foi adicionado ao app "Honest Atendimento", o mesmo do Instagram: mesmo segredo.
   const segredo = process.env.WA_APP_SECRET || process.env.IG_APP_SECRET;
@@ -70,6 +146,21 @@ export async function enviarCloud(para: string, msg: Record<string, any>) {
 
 export function registerWaCloud(app: Express) {
   garantirTabela().catch((e) => console.error("[WA-CLOUD] tabela:", e?.message || e));
+  entradaLigada().catch(() => {});
+  setInterval(() => { entradaLigada().catch(() => {}); }, 30000);
+
+  // Reentrega ao chat as mensagens do 1841 recebidas pela Meta desde uma hora (as que ja
+  // estao no chat sao ignoradas pelo proprio webhook). Admin.
+  app.post("/api/wa/reprocessar", authenticateUser, async (req: Request, res: Response) => {
+    const u = (req as any).currentUser;
+    if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
+    const desde = new Date(String(req.body?.desde || ""));
+    if (isNaN(desde.getTime())) return res.status(400).json({ error: "desde inválido" });
+    const r: any = await db.execute(sql`SELECT corpo FROM wa_cloud_eventos WHERE tipo = 'mensagem' AND created_at >= ${desde.toISOString()}::timestamptz ORDER BY created_at`);
+    let n = 0;
+    for (const x of r.rows || []) { try { await entregarAoChat(x.corpo); n++; } catch { } }
+    res.json({ entregues: n });
+  });
 
   app.get("/api/wa/webhook", (req: Request, res: Response) => {
     const ok = req.query["hub.mode"] === "subscribe" && !!process.env.WA_VERIFY_TOKEN && req.query["hub.verify_token"] === process.env.WA_VERIFY_TOKEN;
@@ -86,11 +177,18 @@ export function registerWaCloud(app: Express) {
       if (!valida) { console.warn("[WA-CLOUD] assinatura invalida — ignorado"); return; }
       const body: any = req.body || {};
       if (body.object !== "whatsapp_business_account") return;
+      _ultimoValido = Date.now();
       await garantirTabela();
+      const entrada = await entradaLigada();
       for (const entry of body.entry || []) for (const ch of entry.changes || []) {
         const v = ch.value || {};
+        const doNosso = !process.env.WA_PHONE_NUMBER_ID || String(v.metadata?.phone_number_id || "") === String(process.env.WA_PHONE_NUMBER_ID);
         for (const m of v.messages || []) {
           await db.execute(sql`INSERT INTO wa_cloud_eventos (tipo, wamid, telefone, corpo) VALUES ('mensagem', ${m.id || null}, ${m.from || null}, ${JSON.stringify(m)}::jsonb)`);
+          if (entrada && doNosso) {
+            const nome = (v.contacts || []).find((c: any) => c?.wa_id === m.from)?.profile?.name;
+            entregarAoChat(m, nome).catch((e) => console.error("[WA-CLOUD] entrada:", e?.message || e));
+          }
         }
         for (const s of v.statuses || []) {
           await db.execute(sql`INSERT INTO wa_cloud_eventos (tipo, wamid, telefone, status, corpo) VALUES ('status', ${s.id || null}, ${s.recipient_id || null}, ${s.status || null}, ${JSON.stringify(s)}::jsonb)`);
