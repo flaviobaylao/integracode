@@ -20,7 +20,7 @@ type Row = {
   meses?: number[];
 };
 // Linha com os campos derivados (para ordenar por coluna).
-type RowX = Row & { m0: number; m1: number; m2: number; m3: number; ano: number; media: number;
+type RowX = Row & { m0: number; m1: number; m2: number; m3: number; ano: number; media: number; proj: number;
   dMedRs: number; dMedPct: number | null; dAnoRs: number; dAnoPct: number | null };
 type Periodo = { inicio: string; fim: string; anoInicio: string; anoFim: string; filtrado: boolean };
 type Resp = { asOf: string; months: string[]; colMeses?: string[]; periodo?: Periodo; rows: Row[] };
@@ -30,15 +30,39 @@ const rotMes = (ym: string) => (ym ? MES[Number(ym.slice(5, 7))] + "/" + ym.slic
 const pctDe = (atual: number, base: number) => (base > 0 ? Math.round(((atual - base) / base) * 1000) / 10 : null);
 // Média ponderada dos 3 meses anteriores: pesos 1, 2 e 3 (o mês mais recente pesa mais).
 const mediaPond = (m0: number, m1: number, m2: number) => Math.round(((m0 * 1 + m1 * 2 + m2 * 3) / 6) * 100) / 100;
-function comparar(m0: number, m1: number, m2: number, m3: number, ano: number) {
+// 12/12/2026 (Flavio) — O ANO ANTERIOR COMPARA COM A PROJEÇÃO. Dez/26 até hoje
+// contra Dez/25 inteiro é mês pela metade contra mês fechado: no dia 11 todo
+// mundo aparece com -60%, -100%, e a coluna não diz nada além de "o mês ainda
+// não acabou". Agora o lado de cá é o que o mês DEVE FECHAR no ritmo de até
+// hoje, e a conta passa a responder "vamos fechar acima ou abaixo do ano
+// passado?". `fator` = dias do mês ÷ dias corridos; vale 1 (sem projeção)
+// quando há filtro de data — ali os dois lados já são o mesmo recorte.
+//
+// A comparação com a MÉDIA PONDERADA fica no valor real de até hoje, de
+// propósito: ela é o acompanhamento do mês em curso, e projetar os dois lados
+// esconderia justamente o atraso que ela existe para mostrar.
+function comparar(m0: number, m1: number, m2: number, m3: number, ano: number, fator = 1) {
   const media = mediaPond(m0, m1, m2);
-  return { media, dMedRs: Math.round((m3 - media) * 100) / 100, dMedPct: pctDe(m3, media),
-    dAnoRs: Math.round((m3 - ano) * 100) / 100, dAnoPct: pctDe(m3, ano) };
+  const proj = Math.round(m3 * fator * 100) / 100;
+  return { media, proj,
+    dMedRs: Math.round((m3 - media) * 100) / 100, dMedPct: pctDe(m3, media),
+    dAnoRs: Math.round((proj - ano) * 100) / 100, dAnoPct: pctDe(proj, ano) };
 }
-function derivar(r: Row): RowX {
+function derivar(r: Row, fator = 1): RowX {
   const m = r.meses || [0, 0, 0, 0, 0];
   const [m0, m1, m2, m3, ano] = m.map((v) => Number(v) || 0);
-  return { ...r, m0, m1, m2, m3, ano, ...comparar(m0, m1, m2, m3, ano) };
+  return { ...r, m0, m1, m2, m3, ano, ...comparar(m0, m1, m2, m3, ano, fator) };
+}
+
+/** Dias do mês ÷ dias corridos do período. 1 = não projeta. */
+function fatorProjecao(per?: Periodo | null): number {
+  if (!per || per.filtrado) return 1;
+  const ini = String(per.inicio || ""), fim = String(per.fim || "");
+  if (ini.length < 10 || fim.length < 10 || ini.slice(0, 7) !== fim.slice(0, 7)) return 1;
+  const diasMes = new Date(Number(fim.slice(0, 4)), Number(fim.slice(5, 7)), 0).getDate();
+  const corridos = Number(fim.slice(8, 10)) - Number(ini.slice(8, 10)) + 1;
+  if (corridos <= 0 || corridos >= diasMes) return 1;   // mês fechado não se projeta
+  return diasMes / corridos;
 }
 const ddmm = (iso: string) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) : "");
 const ddmmaa = (iso: string) => (iso ? ddmm(iso) + "/" + iso.slice(2, 4) : "");
@@ -49,6 +73,27 @@ const fmtPct = (v: number | null) => (v == null ? "-" : (v > 0 ? "+" : "") + v.t
 function brl(n: number): string {
   return (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
+
+// 12/12/2026 (Flavio) — DOIS BLOCOS, DUAS PALETAS. A tabela tem 15 colunas e
+// duas perguntas diferentes dentro dela: "como o mês está indo contra a média
+// dos 3 anteriores" e "como vamos fechar contra o mesmo mês do ano passado".
+// Sem separação visual as seis colunas de diferença viram uma faixa só de
+// números vermelhos e verdes, e o olho não sabe qual compara com o quê.
+// AZUL = bloco do mês em curso (média ponderada, mês atual e as duas
+// diferenças contra a média). ÂMBAR = bloco do ano anterior (o mês de um ano
+// atrás e as duas diferenças contra ele). A régua vertical marca onde um
+// começa e o outro acaba — é o mesmo corte que o Flavio desenhou na tela.
+const SEP_AZUL = " border-l-2 border-sky-300";
+const SEP_AMBAR = " border-l-2 border-amber-300";
+const SEP_CINZA = " border-l-2 border-gray-300";
+const CAB_AZUL = " bg-sky-100" + SEP_AZUL;
+const CAB_AZUL_MEIO = " bg-sky-100";
+const CAB_AMBAR = " bg-amber-100" + SEP_AMBAR;
+const CAB_AMBAR_MEIO = " bg-amber-100";
+const CEL_AZUL = " bg-sky-50/70";
+const CEL_AMBAR = " bg-amber-50/70";
+
+const INFO_PROJ = "PROJEÇÃO — o mês em curso vai só até hoje; o mesmo mês do ano passado está fechado. Comparar os dois direto diz apenas que o mês ainda não acabou.\n\nPor isso esta coluna compara a PROJEÇÃO do mês: o faturamento de até hoje dividido pelos dias já corridos e multiplicado pelos dias do mês inteiro. É o que o cliente deve fechar se mantiver o ritmo.\n\nA conta é por dia corrido, não por dia útil — no começo do mês, e em meses com muito feriado, ela erra mais.\n\nCom filtro de data a projeção não entra: ali os dois lados já são o mesmo recorte, e a comparação é direta.";
 
 const INFO_SPARK = "MINIGRÁFICO — faturamento mensal (NF-e de venda) do cliente de Jan/26 até o mês atual. Cada ponto é um mês; a altura é relativa ao maior mês do próprio cliente. Não muda com o filtro de período.\n\nCOR — compara o último ponto (mês atual) com o mês anterior:\n• Verde: mês atual igual ou maior que o mês anterior.\n• Vermelho: mês atual menor que o mês anterior.\n\nAtenção: o mês atual conta só até hoje (ainda em andamento), então no começo do mês a maioria tende a aparecer em vermelho.";
 const INFO_OBS = "OBSERVAÇÕES — motivo de redução ou aumento registrado pela equipe, com período de referência, autor e data, e a próxima ação combinada com o cliente (com data).\n\nO calendário ao lado do balão mostra a data da próxima ação da última observação (vermelho = vencida).\n\nClique no balão para ver o histórico e incluir. Na linha da rede, o número soma as observações da rede e as das lojas dela.\n\nSó quem escreveu (ou um administrador) pode editar ou apagar.";
@@ -266,9 +311,18 @@ export default function ClientesAtivos() {
   const [para, setPara] = useState("");
   const qs = de || para ? "?de=" + encodeURIComponent(de) + "&para=" + encodeURIComponent(para) : "";
   const { data, isLoading } = useQuery<Resp>({ queryKey: ["/api/dashboard2/clientes-ativos" + qs] });
-  const rows: RowX[] = useMemo(() => ((data && data.rows) || []).map(derivar), [data]);
   const colMeses: string[] = (data && data.colMeses) || [];
   const per = data && data.periodo;
+  const fator = useMemo(() => fatorProjecao(per), [per]);
+  const projetando = fator > 1;
+  const rows: RowX[] = useMemo(() => ((data && data.rows) || []).map((r) => derivar(r, fator)), [data, fator]);
+  /** Quantos dias já correram e quantos tem o mês — para a tela explicar a projeção. */
+  const diasProj = useMemo(() => {
+    if (!projetando || !per) return null;
+    const fim = String(per.fim);
+    return { corridos: Number(fim.slice(8, 10)) - Number(String(per.inicio).slice(8, 10)) + 1,
+             doMes: new Date(Number(fim.slice(0, 4)), Number(fim.slice(5, 7)), 0).getDate() };
+  }, [projetando, per]);
   const [lM0, lM1, lM2] = [0, 1, 2].map((i) => rotMes(colMeses[i] || ""));
   const lM3 = !per ? "" : per.filtrado ? ddmm(per.inicio) + " a " + ddmm(per.fim) : rotMes(per.inicio.slice(0, 7)) + " (atual)";
   const lAno = !per ? "" : per.filtrado ? ddmmaa(per.anoInicio) + " a " + ddmmaa(per.anoFim) : rotMes(per.anoInicio.slice(0, 7));
@@ -337,6 +391,18 @@ export default function ClientesAtivos() {
 
   const colCount = 15;
 
+  /** O miolo clicável do SortableTh, para um <th> que também leva o "i". */
+  function SortBtn({ label, colKey }: { label: string; colKey: string }) {
+    const ativo = sortKey === colKey;
+    return (
+      <button type="button" onClick={() => toggleSort(colKey)} title="Ordenar A-Z"
+        className="inline-flex items-center justify-center gap-1 cursor-pointer select-none align-middle">
+        <span>{label}</span>
+        <span className={ativo ? "" : "opacity-40"}>{ativo ? (sortDir === "asc" ? "▲" : "▼") : "⇅"}</span>
+      </button>
+    );
+  }
+
   // Somatorio do grupo (rede ou "sem rede"). Meses e Jan->hoje sao somas simples; as
   // variacoes % NAO se somam -- sao recalculadas a partir dos totais e ficam "-" sem base.
   function totaisDoGrupo(lista: RowX[]) {
@@ -346,7 +412,7 @@ export default function ClientesAtivos() {
       for (const v of r.serie || []) periodo += Number(v) || 0;
     }
     const [m0, m1, m2, m3, ano] = m.map((v) => Math.round(v * 100) / 100);
-    return { m0, m1, m2, m3, ano, periodo: Math.round(periodo * 100) / 100, ...comparar(m0, m1, m2, m3, ano) };
+    return { m0, m1, m2, m3, ano, periodo: Math.round(periodo * 100) / 100, ...comparar(m0, m1, m2, m3, ano, fator) };
   }
   const val = (v: number) => (v > 0 ? brl(v) : "-");
 
@@ -372,14 +438,17 @@ export default function ClientesAtivos() {
         <td className={c + texto}>{val(t.m0)}</td>
         <td className={c + texto}>{val(t.m1)}</td>
         <td className={c + texto}>{val(t.m2)}</td>
-        <td className={c + texto + " italic"}>{val(t.media)}</td>
-        <td className={c + texto + " bg-white/50"} data-testid={"grupo-atual-" + chave}>{val(t.m3)}</td>
-        <td className={c + corDe(t.dMedRs)}>{fmtRs(t.dMedRs)}</td>
-        <td className={c + corDe(t.dMedPct)}>{fmtPct(t.dMedPct)}</td>
-        <td className={c + texto}>{val(t.ano)}</td>
-        <td className={c + corDe(t.dAnoRs)}>{fmtRs(t.dAnoRs)}</td>
-        <td className={c + corDe(t.dAnoPct)}>{fmtPct(t.dAnoPct)}</td>
-        <td className={"px-2 py-1 text-right font-medium whitespace-nowrap " + texto} data-testid={"grupo-periodo-" + chave}>
+        <td className={c + texto + " italic" + CEL_AZUL + SEP_AZUL}>{val(t.media)}</td>
+        <td className={c + texto + " bg-sky-100/80"} data-testid={"grupo-atual-" + chave}>
+          {val(t.m3)}
+          {projetando && t.proj > 0 && <div className="text-[10px] font-normal text-sky-700">proj. {val(t.proj)}</div>}
+        </td>
+        <td className={c + corDe(t.dMedRs) + CEL_AZUL}>{fmtRs(t.dMedRs)}</td>
+        <td className={c + corDe(t.dMedPct) + CEL_AZUL}>{fmtPct(t.dMedPct)}</td>
+        <td className={c + texto + CEL_AMBAR + SEP_AMBAR}>{val(t.ano)}</td>
+        <td className={c + corDe(t.dAnoRs) + CEL_AMBAR}>{fmtRs(t.dAnoRs)}</td>
+        <td className={c + corDe(t.dAnoPct) + CEL_AMBAR}>{fmtPct(t.dAnoPct)}</td>
+        <td className={"px-2 py-1 text-right font-medium whitespace-nowrap " + texto + SEP_CINZA} data-testid={"grupo-periodo-" + chave}>
           {brl(t.periodo)}
         </td>
       </tr>
@@ -403,14 +472,20 @@ export default function ClientesAtivos() {
         <td className={c}>{val(r.m0)}</td>
         <td className={c}>{val(r.m1)}</td>
         <td className={c}>{val(r.m2)}</td>
-        <td className={c + "italic text-gray-600 bg-gray-50"}>{val(r.media)}</td>
-        <td className={c + "font-semibold bg-sky-50/60"}>{val(r.m3)}</td>
-        <td className={c + corDe(r.dMedRs)}>{fmtRs(r.dMedRs)}</td>
-        <td className={c + corDe(r.dMedPct)}>{fmtPct(r.dMedPct)}</td>
-        <td className={c + "text-gray-600"}>{val(r.ano)}</td>
-        <td className={c + corDe(r.dAnoRs)}>{fmtRs(r.dAnoRs)}</td>
-        <td className={c + corDe(r.dAnoPct)}>{fmtPct(r.dAnoPct)}</td>
-        <td className="px-2 py-1 text-center"><Spark serie={r.serie} /></td>
+        <td className={c + "italic text-gray-600" + CEL_AZUL + SEP_AZUL}>{val(r.media)}</td>
+        <td className={c + "font-semibold" + CEL_AZUL}>
+          {val(r.m3)}
+          {/* O número projetado fica à vista: é com ele que a coluna âmbar
+              compara, e comparação contra número que não aparece em lugar
+              nenhum é pedir para não confiarem nela. */}
+          {projetando && r.proj > 0 && <div className="text-[10px] font-normal text-sky-700">proj. {val(r.proj)}</div>}
+        </td>
+        <td className={c + corDe(r.dMedRs) + CEL_AZUL}>{fmtRs(r.dMedRs)}</td>
+        <td className={c + corDe(r.dMedPct) + CEL_AZUL}>{fmtPct(r.dMedPct)}</td>
+        <td className={c + "text-gray-600" + CEL_AMBAR + SEP_AMBAR}>{val(r.ano)}</td>
+        <td className={c + corDe(r.dAnoRs) + CEL_AMBAR}>{fmtRs(r.dAnoRs)}</td>
+        <td className={c + corDe(r.dAnoPct) + CEL_AMBAR}>{fmtPct(r.dAnoPct)}</td>
+        <td className={"px-2 py-1 text-center" + SEP_CINZA}><Spark serie={r.serie} /></td>
       </tr>
     );
   }
@@ -423,6 +498,15 @@ export default function ClientesAtivos() {
         <CardTitle className="text-base font-semibold">Variação de Vendas</CardTitle>
         <div className="text-xs text-gray-500 mt-1">
           Consumo (NF-e de venda) do período contra a média ponderada dos 3 meses anteriores (pesos 1-2-3, o mais recente pesa mais) e contra o mesmo período do ano anterior. Período = filtro de datas; sem filtro, o mês vigente até hoje. Minigráfico Jan/26 → hoje. Clique no balão (coluna Obs.) para registrar o motivo da variação, por cliente ou por rede.
+          {projetando && diasProj && (
+            <>
+              {" "}<b className="text-amber-700">
+                As colunas âmbar comparam a PROJEÇÃO do mês ({diasProj.corridos} de {diasProj.doMes} dias corridos,
+                ritmo aplicado ao mês inteiro) com o ano anterior
+              </b>, porque mês pela metade contra mês fechado só diria que o mês ainda não acabou.
+              As colunas azuis seguem no valor real até hoje.
+            </>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3 mt-3">
           <MultiSelect label="Vendedor" options={optVend} selected={fVend} onChange={setFVend} />
@@ -457,14 +541,20 @@ export default function ClientesAtivos() {
                 <SortableTh label={lM0 + " R$"} colKey="m0" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label={lM1 + " R$"} colKey="m1" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
                 <SortableTh label={lM2 + " R$"} colKey="m2" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label="Média pond. 3m R$" colKey="media" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center bg-gray-100" />
-                <SortableTh label={lM3 + " R$"} colKey="m3" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center bg-sky-50" />
-                <SortableTh label="Dif. R$ x média" colKey="dMedRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label="Dif. % x média" colKey="dMedPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label={lAno + " R$"} colKey="ano" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label="Dif. R$ x ano ant." colKey="dAnoRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <SortableTh label="Dif. % x ano ant." colKey="dAnoPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className="px-2 py-2 text-center" />
-                <th className="px-2 py-2 text-center text-gray-500 font-medium whitespace-nowrap">Jan/26 → hoje<Info t={INFO_SPARK} /></th>
+                <SortableTh label="Média pond. 3m R$" colKey="media" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className={"px-2 py-2 text-center" + CAB_AZUL} />
+                <SortableTh label={lM3 + " R$"} colKey="m3" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className={"px-2 py-2 text-center" + CAB_AZUL_MEIO} />
+                <SortableTh label="Dif. R$ x média" colKey="dMedRs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className={"px-2 py-2 text-center" + CAB_AZUL_MEIO} />
+                <SortableTh label="Dif. % x média" colKey="dMedPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className={"px-2 py-2 text-center" + CAB_AZUL_MEIO} />
+                <SortableTh label={lAno + " R$"} colKey="ano" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="center" className={"px-2 py-2 text-center" + CAB_AMBAR} />
+                <th className={"px-2 py-2 text-center font-medium whitespace-nowrap" + CAB_AMBAR_MEIO}>
+                  <SortBtn label={"Dif. R$ x ano ant." + (projetando ? " (proj.)" : "")} colKey="dAnoRs" />
+                  {projetando && <Info t={INFO_PROJ} />}
+                </th>
+                <th className={"px-2 py-2 text-center font-medium whitespace-nowrap" + CAB_AMBAR_MEIO}>
+                  <SortBtn label={"Dif. % x ano ant." + (projetando ? " (proj.)" : "")} colKey="dAnoPct" />
+                  {projetando && <Info t={INFO_PROJ} />}
+                </th>
+                <th className={"px-2 py-2 text-center text-gray-500 font-medium whitespace-nowrap" + SEP_CINZA}>Jan/26 → hoje<Info t={INFO_SPARK} /></th>
               </tr>
             </thead>
             <tbody>
