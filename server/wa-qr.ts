@@ -163,6 +163,92 @@ async function conectar(sessao: string) {
   return s;
 }
 
+// ---------- SAIDA pelo QR (12/12/2026) ----------
+// Mensagem para cliente que sairia pelo Umbler no 2630/7169 sai direto pelo numero conectado.
+// null = este numero nao esta conectado aqui (quem chamou segue pelo Umbler).
+// Desligar sem deploy: system_settings wa_qr_saida = 'off'.
+const _jids = new Map<string, { jid: string; em: number }>();
+let _saidaCache: { em: number; on: boolean } | null = null;
+async function saidaLigada(): Promise<boolean> {
+  if (_saidaCache && Date.now() - _saidaCache.em < 30000) return _saidaCache.on;
+  let on = true;
+  try { const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'wa_qr_saida' LIMIT 1`); if (String(r.rows?.[0]?.value || '') === 'off') on = false; } catch { }
+  _saidaCache = { em: Date.now(), on };
+  return on;
+}
+function sessaoDoNumero(fone: any): [string, Sessao] | null {
+  const d = String(fone || "").replace(/\D/g, "");
+  if (d.length < 8) return null;
+  for (const [nome, s] of Array.from(sessoes.entries())) {
+    if (s.estado === "conectado" && s.sock && s.numero && String(s.numero).slice(-8) === d.slice(-8)) return [nome, s];
+  }
+  return null;
+}
+// Uma mensagem por vez por numero, com 1 a 2,5 s entre elas: envios em lote (avisos,
+// cobrancas) nao saem em rajada — rajada e o que faz o WhatsApp bloquear numero.
+const _filaEnvio = new Map<string, Promise<any>>();
+export async function enviarPeloQr(from: any, to: string, c: { texto?: string; url?: string; legenda?: string }): Promise<{ success: boolean; messageId?: string; error?: string } | null> {
+  const achada = sessaoDoNumero(from);
+  if (!achada || !(await saidaLigada())) return null;
+  const nome = achada[0];
+  const anterior = _filaEnvio.get(nome) || Promise.resolve();
+  const atual = anterior.catch(() => {}).then(async () => {
+    const r = await _enviarPeloQr(from, to, c);
+    await new Promise((ok) => setTimeout(ok, 1000 + Math.random() * 1500));
+    return r;
+  });
+  _filaEnvio.set(nome, atual);
+  return atual;
+}
+async function _enviarPeloQr(from: any, to: string, c: { texto?: string; url?: string; legenda?: string }): Promise<{ success: boolean; messageId?: string; error?: string } | null> {
+  const achada = sessaoDoNumero(from);
+  if (!achada) return null;
+  const [nome, s] = achada;
+  const destino = String(to || "").replace(/\D/g, "");
+  if (!destino) return { success: false, error: "Telefone do cliente vazio" };
+  try {
+    let jid = _jids.get(destino);
+    if (!jid || Date.now() - jid.em > 24 * 3600e3) {
+      const r: any[] = await s.sock.onWhatsApp(destino);
+      const ok = (r || []).find((x: any) => x?.exists);
+      if (!ok?.jid) return { success: false, error: "numero_sem_whatsapp" };
+      jid = { jid: ok.jid, em: Date.now() };
+      _jids.set(destino, jid);
+    }
+    let conteudoMsg: any;
+    if (c.url) {
+      let url = c.url;
+      if (url.startsWith("/")) url = `http://127.0.0.1:${process.env.PORT || "8080"}${url}`;
+      let buf: Buffer; let mime = "";
+      if (url.startsWith("data:")) {
+        const m = url.match(/^data:([^;]+);base64,(.*)$/); if (!m) return { success: false, error: "midia_invalida" };
+        mime = m[1]; buf = Buffer.from(m[2], "base64");
+      } else {
+        const r = await fetch(url, { signal: AbortSignal.timeout(60000) });
+        if (!r.ok) return { success: false, error: `midia HTTP ${r.status}` };
+        mime = (r.headers.get("content-type") || "").split(";")[0];
+        buf = Buffer.from(await r.arrayBuffer());
+      }
+      const nomeArq = decodeURIComponent(String(url.split("?")[0].split("/").pop() || "arquivo"));
+      if (/^image\//.test(mime) && !/svg/.test(mime)) conteudoMsg = { image: buf, caption: c.legenda || undefined, mimetype: mime };
+      else if (/^video\//.test(mime)) conteudoMsg = { video: buf, caption: c.legenda || undefined, mimetype: mime };
+      else if (/^audio\//.test(mime)) conteudoMsg = { audio: buf, mimetype: /ogg|opus/.test(mime) ? "audio/ogg; codecs=opus" : mime, ptt: /ogg|opus/.test(mime) };
+      else conteudoMsg = { document: buf, mimetype: mime || "application/octet-stream", fileName: nomeArq, caption: c.legenda || undefined };
+    } else {
+      if (!c.texto) return { success: false, error: "mensagem vazia" };
+      conteudoMsg = { text: c.texto };
+    }
+    const enviada: any = await s.sock.sendMessage(jid.jid, conteudoMsg);
+    // Audio com legenda: a legenda vai em seguida como texto.
+    if (c.url && conteudoMsg.audio && c.legenda) await s.sock.sendMessage(jid.jid, { text: c.legenda });
+    console.log(`[WA-QR] enviada por ${nome} para ${destino}`);
+    return { success: true, messageId: enviada?.key?.id ? `qr-${enviada.key.id}` : undefined };
+  } catch (e: any) {
+    console.error(`[WA-QR] envio ${nome}:`, e?.message || e);
+    return { success: false, error: "QR: " + (e?.message || String(e)) };
+  }
+}
+
 function segundos(t: any): number {
   if (t == null) return 0;
   if (typeof t === "number") return t;
@@ -291,7 +377,7 @@ export function registerWaQr(app: Express) {
     const cont: any = await db.execute(sql`SELECT sessao, tipo, count(*)::int AS n, max(created_at) AS ultimo FROM wa_qr_eventos
       WHERE created_at > now() - interval '24 hours' GROUP BY sessao, tipo`).catch(() => ({ rows: [] }));
     res.json({
-      modo: "entrada",
+      modo: "entrada", saida: await saidaLigada(),
       sessoes: NOMES.map((n) => {
         const s = sessoes.get(n);
         return {
