@@ -164,7 +164,7 @@ function AppShell({ isAuthenticated, children }: { isAuthenticated: boolean; chi
   const [location] = useLocation();
   const contentRef = useRef<HTMLDivElement>(null);
   const path = location.split("?")[0].split("#")[0];
-  if (!isAuthenticated || NO_SIDEBAR_PATHS.includes(path)) {
+  if (!isAuthenticated || NO_SIDEBAR_PATHS.includes(path) || NO_SIDEBAR_PATHS.includes(path.replace(/\/+$/, "") || "/")) {
     return <>{children}</>;
   }
   return (
