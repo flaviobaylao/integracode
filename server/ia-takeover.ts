@@ -38,7 +38,21 @@ async function getSetting(key: string, def: string): Promise<string> {
 
 // Envia reaproveitando a lógica do replyVia (chat-routes.ts): 1841 (texto livre) se a janela
 // de 24h estiver aberta; senão 2630 (Umbler Talk). Mesmo caminho que a IA já usa hoje.
+// Trava de seguranca: o MESMO texto para a MESMA conversa em menos de 2 min nunca sai de
+// novo (cliente mandou varias mensagens seguidas e duas respostas iguais iam ser enviadas).
+const _ultimosEnvios = new Map<string, number>();
 async function replyVia(convId: string, toPhone: string, text: string): Promise<any> {
+  {
+    const chave = convId + '|' + String(text || '').trim();
+    const agora = Date.now();
+    const antes = _ultimosEnvios.get(chave);
+    if (antes && agora - antes < 2 * 60 * 1000) {
+      console.log(`[IA-ENVIO] repetido bloqueado ${convId}: ${String(text).slice(0, 40)}`);
+      return { success: false, error: 'repetido_bloqueado' };
+    }
+    _ultimosEnvios.set(chave, agora);
+    if (_ultimosEnvios.size > 5000) for (const [k, t] of Array.from(_ultimosEnvios)) if (agora - t > 5 * 60 * 1000) _ultimosEnvios.delete(k);
+  }
   try {
     const c: any = await db.execute(sql`SELECT last_inbound_channel, window_open_until FROM chat_conversations WHERE id = ${convId} LIMIT 1`);
     const row = c.rows?.[0];
@@ -279,7 +293,40 @@ export async function trilha(conversationId: string, phone: string, texto: strin
   } catch { /* trilha e melhor esforco: nunca pode derrubar o atendimento */ }
 }
 
+// Cliente manda varias mensagens seguidas ("oi", "oi", link): a IA espera 6 s sem mensagem
+// nova e responde UMA vez a tudo junto. E nunca roda duas vezes ao mesmo tempo na mesma
+// conversa (a segunda espera a primeira terminar).
+const _ultimaEntrada = new Map<string, number>();
+const _filaConversa = new Map<string, Promise<void>>();
 export async function reactiveInbound(conversationId: string, phone: string, incomingText: string): Promise<void> {
+  const minha = Date.now() + Math.random();
+  _ultimaEntrada.set(conversationId, minha);
+  await new Promise(r => setTimeout(r, 6000));
+  if (_ultimaEntrada.get(conversationId) !== minha) {
+    await trilha(conversationId, phone, incomingText, 'agrupada', 'respondida junto com a mensagem seguinte');
+    return;
+  }
+  // Junta as mensagens do cliente desde a ultima resposta.
+  try {
+    const r: any = await db.execute(sql`SELECT content FROM chat_messages WHERE conversation_id = ${conversationId}
+      AND sender_type = 'customer' AND created_at > coalesce((SELECT max(created_at) FROM chat_messages
+        WHERE conversation_id = ${conversationId} AND sender_type <> 'customer'), now() - interval '10 minutes')
+      ORDER BY created_at`);
+    const partes = (r.rows || []).map((x: any) => String(x.content || '').trim()).filter(Boolean);
+    if (partes.length > 1) {
+      // a ultima pode ser audio com transcricao que ainda nao foi gravada: usa a recebida
+      partes[partes.length - 1] = incomingText;
+      incomingText = partes.slice(-6).join('\n');
+    }
+  } catch { }
+  const anterior = _filaConversa.get(conversationId) || Promise.resolve();
+  const atual = anterior.then(() => _reactiveInbound(conversationId, phone, incomingText)).catch(() => {});
+  _filaConversa.set(conversationId, atual);
+  await atual;
+  if (_filaConversa.get(conversationId) === atual) _filaConversa.delete(conversationId);
+}
+
+async function _reactiveInbound(conversationId: string, phone: string, incomingText: string): Promise<void> {
   try {
     if (!incomingText || !incomingText.trim()) { await trilha(conversationId, phone, incomingText, 'texto_vazio'); return; }
     await trilha(conversationId, phone, incomingText, 'entrou');
