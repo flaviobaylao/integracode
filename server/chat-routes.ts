@@ -5,7 +5,7 @@ import { registerEnvioTexto, enviarTexto } from './envio-texto';
 import { registerRetomada } from './retomada';
 import { registerIntegraChat } from './integra-chat';
 import { registerWaCloud } from './wa-cloud';
-import { registerWaQr } from './wa-qr';
+import { registerWaQr, qrDonoDoCanal, segredoQr } from './wa-qr';
 import { registerPromessaPagamento } from './promessa-pagamento';
 import { authenticateUser, requireRole } from "./authMiddleware";
 import { planilhaPadrao, enviarPlanilha } from "./excel-export";
@@ -1952,8 +1952,19 @@ export function registerChatRoutes(app: Express): void {
     try {
       let { event, instance, data } = req.body;
       debugInfo.steps.push('1-parse-body');
+      // Mensagem que chegou pela conexao QR do proprio Integra (2630/7169). So vale com o segredo
+      // interno do processo: ninguem de fora consegue se passar por ela.
+      const _viaQr = !!(req.body && req.body.__qr) && req.headers['x-integra-qr'] === segredoQr();
+      if (_viaQr) {
+        event = 'messages.upsert';
+        data = req.body.data;
+        (data as any).__channelId = 'qr-' + String(req.body.__qr.sessao);
+        (data as any).__channelPhone = String(req.body.__qr.numero || '');
+        (data as any).__viaQr = true;
+        debugInfo.steps.push('via-qr');
+      }
       // Captura crua antecipada (qualquer payload, mesmo nao reconhecido) p/ diagnostico de formato
-      try {
+      if (!_viaQr) try {
         await db.execute(sql`INSERT INTO webhook_debug_log (raw_payload, raw_remote_jid, extracted_phone, normalized_phone, mapping_found, mapped_to) VALUES (${JSON.stringify(req.body || {}).substring(0, 40000)}, ${'EARLY-RAW'}, ${String((req.headers && req.headers['content-type']) || '').substring(0, 120)}, ${String((req.headers && req.headers['content-length']) || '')}, ${false}, ${null})`);
       } catch {}
       
@@ -2041,6 +2052,15 @@ export function registerChatRoutes(app: Express): void {
           if (digits) {
             const source = String(lm.Source || lm.source || '').toLowerCase();
             const isFromMe = source === 'member' || !!(lm.SentByOrganizationMember || lm.sentByOrganizationMember);
+            // 2630/7169 conectados por QR no Integra: a mensagem do CLIENTE entra por la. Aqui ela
+            // seria a mesma mensagem uma 2a vez (e a IA responderia 2x) — ignora.
+            {
+              const _chPh = chat.Channel && (chat.Channel.PhoneNumber || chat.Channel.phoneNumber || chat.Channel.Phone);
+              if (!isFromMe && qrDonoDoCanal(_chPh)) {
+                debugInfo.steps.push('umbler-ignorado-canal-qr');
+                return res.json({ received: false, reason: 'Canal recebido direto pelo Integra (QR)' });
+              }
+            }
             const mtypeRaw = String(lm.MessageType || lm.messageType || 'Text').toLowerCase();
             const caption = String(lm.Content != null ? lm.Content : (lm.content != null ? lm.content : ''));
             let file = lm.File || lm.file || null;
@@ -2412,6 +2432,28 @@ export function registerChatRoutes(app: Express): void {
       if (isDuplicate) {
         console.log(`⏭️  [WEBHOOK-MIRROR] Mensagem duplicada ignorada: ${messageId}`);
         return res.json({ success: true, duplicate: true, debug: debugInfo });
+      }
+
+      // A MESMA mensagem do cliente pelos dois caminhos (QR do Integra e Umbler), com ids
+      // diferentes — acontece na troca de um para o outro (QR caiu/voltou). Se ja existe
+      // mensagem do cliente que veio pelo OUTRO caminho com o mesmo texto (15 min) ou a
+      // mesma midia (2 min), e repeticao: nao grava e a IA nao responde de novo.
+      if (!isFromMe) {
+        const _viaQrAqui = !!(data as any).__viaQr;
+        const _agora = Date.now();
+        const _txt = String(finalContent || '').trim();
+        const _rep = existingMessages.some((m: any) => {
+          if (m.senderType !== 'customer') return false;
+          const _outroCaminho = String(m.externalId || '').startsWith('qr-') !== _viaQrAqui;
+          if (!_outroCaminho) return false;
+          const _idade = _agora - new Date(m.createdAt as any).getTime();
+          if (finalMessageType === 'text') return _idade < 15 * 60 * 1000 && !!_txt && String(m.content || '').trim() === _txt;
+          return _idade < 2 * 60 * 1000 && m.messageType === finalMessageType;
+        });
+        if (_rep) {
+          console.log(`⏭️  [WEBHOOK-QR/UMBLER] Mesma mensagem pelo outro caminho ignorada: ${normalizedPhone} | ${_txt.substring(0, 40)}`);
+          return res.json({ success: true, duplicate: true, outroCaminho: true, debug: debugInfo });
+        }
       }
 
       // 🔁 ANTI-ECO (webhook): o Umbler reenvia p/ cá as mensagens ENVIADAS por nós — às vezes 2x,

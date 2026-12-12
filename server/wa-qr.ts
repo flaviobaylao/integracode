@@ -1,15 +1,33 @@
 // Conexao direta por QR code (como o WhatsApp Web) para os numeros 2630 e 7169 — opcao (b)
 // do plano "WhatsApp direto no Integra", aprovada pelo Flavio em 11/12/2026.
 //
-// MODO TESTE: o Integra entra como mais um aparelho conectado ao numero (o Umbler continua
-// conectado). Mensagens recebidas e enviadas pelo celular/Umbler sao so GUARDADAS em
-// wa_qr_eventos para comparar; nada entra no chat e o Integra nao envia nada.
+// ENTRADA (12/12/2026): o Integra entra como mais um aparelho conectado ao numero. Toda
+// mensagem RECEBIDA de cliente entra no chat por aqui (mesmo caminho do webhook, com a IA).
+// Enquanto o numero esta conectado, o webhook do Umbler ignora a mensagem do cliente desse
+// numero — uma mensagem, uma entrada, uma resposta. As respostas continuam saindo pelo Umbler.
+// Tudo continua guardado em wa_qr_eventos.
 //
 // A sessao fica no banco (wa_qr_auth), porque o disco do Railway se perde a cada deploy.
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
+import { randomBytes } from "crypto";
+
+// Segredo do processo para a entrega interna ao webhook do chat (ninguem de fora tem).
+const SEGREDO = randomBytes(24).toString("hex");
+export function segredoQr() { return SEGREDO; }
+
+// Este numero (como o Umbler escreve) esta conectado por QR agora? Entao a mensagem do
+// cliente entra pelo QR e o Umbler nao deve entrega-la de novo.
+export function qrDonoDoCanal(fone: any): boolean {
+  const d = String(fone || "").replace(/\D/g, "");
+  if (d.length < 8) return false;
+  for (const s of Array.from(sessoes.values())) {
+    if (s.estado === "conectado" && s.numero && String(s.numero).slice(-8) === d.slice(-8)) return true;
+  }
+  return false;
+}
 
 type Estado = "desconectado" | "conectando" | "aguardando_qr" | "conectado" | "erro";
 interface Sessao { sock: any; estado: Estado; qr: string | null; qrEm: number; erro: string | null; numero: string | null; tentativas: number; parar: boolean }
@@ -123,11 +141,16 @@ async function conectar(sessao: string) {
         setTimeout(() => { if (!s.parar) conectar(sessao).catch(() => {}); }, espera);
       }
     });
-    // MODO TESTE: so registra.
     sock.ev.on("messages.upsert", async (ev: any) => {
       for (const m of ev.messages || []) {
         if (m?.key?.remoteJid === "status@broadcast") continue;
         await registrar(sessao, m.key?.fromMe ? "enviada" : "recebida", m);
+        if (!m?.key?.fromMe) {
+          // So o que acabou de chegar (nao historico antigo reenviado na reconexao).
+          const ts = segundos(m.messageTimestamp);
+          if (ts && Date.now() / 1000 - ts > 10 * 60) continue;
+          entregarAoChat(sessao, m).catch((e) => console.error("[WA-QR] entrada:", e?.message || e));
+        }
       }
     });
     sock.ev.on("messages.update", async (ups: any[]) => {
@@ -138,6 +161,100 @@ async function conectar(sessao: string) {
     console.error(`[WA-QR] ${sessao}:`, s.erro);
   }
   return s;
+}
+
+function segundos(t: any): number {
+  if (t == null) return 0;
+  if (typeof t === "number") return t;
+  if (typeof t?.toNumber === "function") return t.toNumber();
+  if (typeof t === "object" && "low" in t) return Number(t.low) >>> 0;
+  return Number(t) || 0;
+}
+
+// Desembrulha mensagem temporaria / visualizacao unica / documento com legenda.
+function conteudo(msg: any): any {
+  let c = msg || {};
+  for (let i = 0; i < 4; i++) {
+    const inner = c.ephemeralMessage?.message || c.viewOnceMessage?.message || c.viewOnceMessageV2?.message
+      || c.viewOnceMessageV2Extension?.message || c.documentWithCaptionMessage?.message;
+    if (!inner) break;
+    c = inner;
+  }
+  return c;
+}
+
+// Monta a mensagem no formato que o webhook do chat ja entende e entrega a ele.
+async function entregarAoChat(sessao: string, m: any) {
+  const s = sessoes.get(sessao);
+  const key = m?.key || {};
+  let jid = String(key.remoteJid || "");
+  if (!jid || jid.endsWith("@g.us") || jid.endsWith("@newsletter") || jid.endsWith("@broadcast")) return;
+  if (jid.endsWith("@lid")) jid = String(key.remoteJidAlt || key.senderPn || key.participantPn || "");
+  const fone = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
+  if (!fone || !key.id) return;
+  const c = conteudo(m.message);
+  if (!c || c.protocolMessage || c.reactionMessage || c.senderKeyDistributionMessage && Object.keys(c).length === 1 || c.pollUpdateMessage) return;
+
+  let message: any = null; let base64: string | undefined; let mimetype: string | undefined;
+  const texto = c.conversation || c.extendedTextMessage?.text
+    || c.buttonsResponseMessage?.selectedDisplayText || c.listResponseMessage?.title
+    || c.templateButtonReplyMessage?.selectedDisplayText || c.interactiveResponseMessage?.body?.text;
+  const midia = c.imageMessage ? "imageMessage" : c.audioMessage ? "audioMessage" : c.videoMessage ? "videoMessage"
+    : c.documentMessage ? "documentMessage" : c.stickerMessage ? "stickerMessage" : null;
+  if (texto) message = { conversation: String(texto) };
+  else if (c.locationMessage || c.liveLocationMessage) {
+    const l = c.locationMessage || c.liveLocationMessage;
+    message = { conversation: `📍 Localização: https://maps.google.com/?q=${l.degreesLatitude},${l.degreesLongitude}${l.name ? " (" + l.name + ")" : ""}` };
+  } else if (c.contactMessage || c.contactsArrayMessage) {
+    const nomes = c.contactMessage ? [c.contactMessage.displayName] : (c.contactsArrayMessage.contacts || []).map((x: any) => x.displayName);
+    message = { conversation: `👤 Contato: ${nomes.filter(Boolean).join(", ") || "(sem nome)"}` };
+  } else if (midia) {
+    const info = c[midia] || {};
+    mimetype = String(info.mimetype || (midia === "stickerMessage" ? "image/webp" : "application/octet-stream")).split(";")[0];
+    const tamanho = Number(info.fileLength?.toNumber?.() ?? info.fileLength ?? 0);
+    const tipo = midia === "stickerMessage" ? "imageMessage" : midia;
+    if (tamanho > 15 * 1024 * 1024) {
+      message = { conversation: `[${tipo === "videoMessage" ? "Vídeo" : "Arquivo"} grande (${Math.round(tamanho / 1048576)} MB) — veja no celular]` };
+    } else {
+      try {
+        const baileys: any = await import("baileys");
+        const pino = (await import("pino")).default;
+        const buf: Buffer = await baileys.downloadMediaMessage(m, "buffer", {}, { logger: pino({ level: "silent" }), reuploadRequest: s?.sock?.updateMediaMessage });
+        base64 = Buffer.from(buf).toString("base64");
+        message = { [tipo]: { mimetype, caption: info.caption || undefined, fileName: info.fileName || undefined } };
+      } catch (e: any) {
+        console.error("[WA-QR] baixar mídia:", e?.message || e);
+        message = { conversation: `[${tipo.replace("Message", "")} recebido — não foi possível baixar, veja no celular]` };
+        base64 = undefined;
+      }
+    }
+  } else {
+    return; // tipo que o chat nao mostra (enquete, chamada etc.) — fica so no registro
+  }
+
+  const corpo = {
+    __qr: { sessao, numero: s?.numero || null },
+    data: {
+      key: { remoteJid: `${fone}@s.whatsapp.net`, fromMe: false, id: `qr-${key.id}` },
+      message, pushName: m.pushName || undefined,
+      messageTimestamp: segundos(m.messageTimestamp) || Math.floor(Date.now() / 1000),
+      ...(base64 ? { base64, mimetype } : {}),
+    },
+  };
+  const porta = process.env.PORT || "8080";
+  let ultimoErro = "";
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${porta}/api/chat/webhook/messages`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-integra-qr": SEGREDO },
+        body: JSON.stringify(corpo), signal: AbortSignal.timeout(90000),
+      });
+      if (r.ok) return;
+      ultimoErro = `HTTP ${r.status}`;
+    } catch (e: any) { ultimoErro = e?.message || String(e); }
+    await new Promise((ok) => setTimeout(ok, 3000 * (tentativa + 1)));
+  }
+  await registrar(sessao, "falha_entrada", { key, erro: ultimoErro });
 }
 
 async function desconectar(sessao: string, sair: boolean) {
@@ -174,7 +291,7 @@ export function registerWaQr(app: Express) {
     const cont: any = await db.execute(sql`SELECT sessao, tipo, count(*)::int AS n, max(created_at) AS ultimo FROM wa_qr_eventos
       WHERE created_at > now() - interval '24 hours' GROUP BY sessao, tipo`).catch(() => ({ rows: [] }));
     res.json({
-      modo: "teste",
+      modo: "entrada",
       sessoes: NOMES.map((n) => {
         const s = sessoes.get(n);
         return {
@@ -184,6 +301,24 @@ export function registerWaQr(app: Express) {
         };
       }),
     });
+  });
+  // Reentrega ao chat as mensagens recebidas pelo QR desde uma hora (as que ja estao no chat
+  // sao ignoradas pelo proprio webhook). Usado uma vez para as que chegaram antes desta versao.
+  app.post("/api/wa-qr/reprocessar", authenticateUser, async (req: Request, res: Response) => {
+    if (!soAdmin(req, res)) return;
+    const desde = new Date(String(req.body?.desde || ""));
+    if (isNaN(desde.getTime())) return res.status(400).json({ error: "desde inválido" });
+    const r: any = await db.execute(sql`SELECT sessao, corpo FROM wa_qr_eventos WHERE tipo = 'recebida' AND de_mim = false
+      AND created_at >= ${desde.toISOString()}::timestamptz ORDER BY created_at`);
+    const baileys: any = await import("baileys");
+    let n = 0;
+    for (const x of r?.rows || []) {
+      try {
+        const m = JSON.parse(JSON.stringify(x.corpo), baileys.BufferJSON?.reviver);
+        await entregarAoChat(x.sessao, m); n++;
+      } catch (e: any) { console.error("[WA-QR] reprocessar:", e?.message || e); }
+    }
+    res.json({ entregues: n });
   });
   app.post("/api/wa-qr/:nome/conectar", authenticateUser, async (req: Request, res: Response) => {
     if (!soAdmin(req, res)) return;
