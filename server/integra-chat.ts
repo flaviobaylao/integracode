@@ -202,8 +202,10 @@ export function registerIntegraChat(app: Express): void {
     } catch (e: any) { res.status(500).json({ error: "Não foi possível cancelar" }); }
   });
 
+  let cachePrev: { em: number; dados: any } | null = null;
   app.get("/api/integra-chat/previews", authenticateUser, async (req, res) => {
     try {
+      if (cachePrev && Date.now() - cachePrev.em < 4000) return res.json(cachePrev.dados);
       await garantirTabelas();
       const dias = Math.min(Math.max(parseInt(String(req.query.dias || "120"), 10) || 120, 1), 730);
       const r: any = await db.execute(sql`
@@ -234,10 +236,41 @@ export function registerIntegraChat(app: Express): void {
       const e: any = await db.execute(sql`SELECT conversation_id, finalizada_em FROM integra_chat_estado`);
       const finalizadas: Record<string, string> = {};
       for (const x of (e?.rows || [])) finalizadas[x.conversation_id] = isoUtc(x.finalizada_em) as string;
-      res.json({ previews: out, finalizadas, esperando });
+      const dados = { previews: out, finalizadas, esperando };
+      cachePrev = { em: Date.now(), dados };
+      res.json(dados);
     } catch (e: any) {
       console.error("[INTEGRA-CHAT] previews:", e?.message || e);
       res.status(500).json({ error: "Erro ao carregar prévias" });
+    }
+  });
+
+  // Mensagens paginadas. A rota antiga devolve a conversa INTEIRA (ha conversas internas com
+  // mais de 11 mil mensagens, ~6 MB) e a tela travava consultando isso a cada 2 s.
+  //   ?limite=N            ultimas N (padrao 200, max 500)
+  //   ?antes=ISO           as N anteriores a essa data (botao "carregar anteriores")
+  app.get("/api/integra-chat/conversations/:id/mensagens", authenticateUser, async (req, res) => {
+    try {
+      const id = String(req.params.id);
+      const limite = Math.min(Math.max(parseInt(String(req.query.limite || "200"), 10) || 200, 1), 500);
+      const antes = req.query.antes ? new Date(String(req.query.antes)) : null;
+      const r: any = antes && !isNaN(antes.getTime())
+        ? await db.execute(sql`SELECT id, conversation_id, sender_id, sender_type, content, message_type, media_url, metadata, is_read, external_id, ack, created_at
+            FROM chat_messages WHERE conversation_id = ${id} AND created_at < (${antes.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+            ORDER BY created_at DESC LIMIT ${limite + 1}`)
+        : await db.execute(sql`SELECT id, conversation_id, sender_id, sender_type, content, message_type, media_url, metadata, is_read, external_id, ack, created_at
+            FROM chat_messages WHERE conversation_id = ${id} ORDER BY created_at DESC LIMIT ${limite + 1}`);
+      const rows = r?.rows || [];
+      const temMais = rows.length > limite;
+      const msgs = rows.slice(0, limite).reverse().map((m: any) => ({
+        id: m.id, conversationId: m.conversation_id, senderId: m.sender_id, senderType: m.sender_type,
+        content: m.content, messageType: m.message_type, mediaUrl: m.media_url, metadata: m.metadata,
+        isRead: m.is_read, externalId: m.external_id, ack: m.ack, createdAt: isoUtc(m.created_at),
+      }));
+      res.json({ mensagens: msgs, temMais });
+    } catch (e: any) {
+      console.error("[INTEGRA-CHAT] mensagens:", e?.message || e);
+      res.status(500).json({ error: "Erro ao carregar mensagens" });
     }
   });
 

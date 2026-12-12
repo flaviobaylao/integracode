@@ -32,6 +32,7 @@ const CHAVE_FILTRO = "integra-chat:filtro-salvo";
 function mediaUrl(url?: string | null) {
   if (!url) return "";
   if (url.startsWith("data:") || /^https?:\/\//.test(url)) return url;
+  if (!url.startsWith("/")) return "";
   return `${window.location.origin}${url.startsWith("/") ? "" : "/"}${url}`;
 }
 function iniciais(nome?: string | null) {
@@ -72,6 +73,23 @@ function previaTexto(p: any) {
   if (t === "document") return "📄 " + (p.filename || p.content || "Documento");
   if (t === "location") return "📍 Localização";
   return String(p.content || "").replace(/\s+/g, " ");
+}
+// Midia antiga que nao existe mais no servidor (links do WhatsApp vencem; arquivos do
+// armazenamento antigo foram apagados): mostra um aviso em vez de ficar tentando carregar.
+function MidiaIndisponivel({ tipo }: { tipo: string }) {
+  return <div className="text-xs italic text-gray-500 bg-gray-50 border border-dashed rounded-lg px-3 py-2">{tipo} não está mais disponível</div>;
+}
+function Imagem({ url }: { url: string }) {
+  const [erro, setErro] = useState(false);
+  if (erro) return <MidiaIndisponivel tipo="Imagem" />;
+  return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt="" loading="lazy" onError={() => setErro(true)} className="rounded-lg max-w-[300px] max-h-[320px] object-cover" /></a>;
+}
+function Midia({ url, tipo }: { url: string; tipo: "audio" | "video" }) {
+  const [erro, setErro] = useState(false);
+  if (erro) return <MidiaIndisponivel tipo={tipo === "audio" ? "Áudio" : "Vídeo"} />;
+  return tipo === "audio"
+    ? <audio controls preload="none" src={url} onError={() => setErro(true)} className="w-[260px] max-w-full" />
+    : <video controls preload="none" src={url} onError={() => setErro(true)} className="rounded-lg max-w-[300px]" />;
 }
 function Ticks({ ack, em, className = "" }: { ack?: number; em?: string | Date; className?: string }) {
   if (ack === undefined || ack === null) return null;
@@ -127,6 +145,7 @@ export default function IntegraChat() {
   const [legenda, setLegenda] = useState("");
   const [arrastando, setArrastando] = useState(false);
   const [novaAberta, setNovaAberta] = useState(false);
+  const [qtdLista, setQtdLista] = useState(150);
   const [novoFone, setNovoFone] = useState("");
   const [novoNome, setNovoNome] = useState("");
   const [modo, setModo] = useState<"mensagem" | "nota">("mensagem");
@@ -155,8 +174,8 @@ export default function IntegraChat() {
   }, []);
 
   // ---------- dados
-  const { data: conversasRaw = [], isLoading: carregandoLista } = useQuery<any[]>({ queryKey: ["/api/chat/conversations"], refetchInterval: 3000 });
-  const { data: previewsData } = useQuery<{ previews: Record<string, any>; finalizadas: Record<string, string>; esperando: Record<string, boolean> }>({ queryKey: ["/api/integra-chat/previews"], refetchInterval: 4000 });
+  const { data: conversasRaw = [], isLoading: carregandoLista } = useQuery<any[]>({ queryKey: ["/api/chat/conversations"], refetchInterval: 6000 });
+  const { data: previewsData } = useQuery<{ previews: Record<string, any>; finalizadas: Record<string, string>; esperando: Record<string, boolean> }>({ queryKey: ["/api/integra-chat/previews"], refetchInterval: 6000 });
   const previews = previewsData?.previews || {};
   const finalizadas = previewsData?.finalizadas || {};
   const esperandoMap = previewsData?.esperando || {};
@@ -242,17 +261,46 @@ export default function IntegraChat() {
     arr.sort((a: any, b: any) => (maisAntigas ? t(a) - t(b) : t(b) - t(a)));
     return arr;
   }, [filtradasSemAba, aba, maisAntigas, previews, finalizadas, esperandoMap]);
+  useEffect(() => { setQtdLista(150); }, [aba, busca, filtros, maisAntigas]);
 
   const conv = conversasRaw.find((c: any) => c.id === selecionada);
   const qtdFiltros = filtros.etiquetas.length + filtros.atendentes.length + filtros.canais.length
     + (filtros.semEtiqueta ? 1 : 0) + (filtros.semAtendente ? 1 : 0) + (filtros.periodo !== "qualquer" ? 1 : 0);
 
   // ---------- mensagens
-  const { data: mensagensRaw = [], isLoading: carregandoMsgs } = useQuery<any[]>({
-    queryKey: ["/api/chat/conversations", selecionada, "messages"],
-    enabled: !!selecionada, refetchInterval: 2000,
-    queryFn: async () => { const r = await fetch(`/api/chat/conversations/${selecionada}/messages`, { credentials: "include" }); if (!r.ok) throw new Error("Falha ao buscar mensagens"); return r.json(); },
+  // Mensagens: so as ultimas 200 ao abrir e as ultimas 40 a cada 3 s (junta pelo id).
+  // "Carregar anteriores" busca mais 200 para tras.
+  const [antigas, setAntigas] = useState<any[]>([]);
+  const [temMaisAntigas, setTemMaisAntigas] = useState(false);
+  const [carregandoAntigas, setCarregandoAntigas] = useState(false);
+  const { data: iniData, isLoading: carregandoMsgs } = useQuery<any>({
+    queryKey: ["/api/integra-chat/conversations", selecionada, "mensagens-ini"], enabled: !!selecionada, staleTime: Infinity,
+    queryFn: async () => { const r = await fetch(`/api/integra-chat/conversations/${selecionada}/mensagens?limite=200`, { credentials: "include" }); if (!r.ok) throw new Error("Falha ao buscar mensagens"); return r.json(); },
   });
+  const { data: recentesData } = useQuery<any>({
+    queryKey: ["/api/chat/conversations", selecionada, "messages"], enabled: !!selecionada, refetchInterval: 3000,
+    queryFn: async () => { const r = await fetch(`/api/integra-chat/conversations/${selecionada}/mensagens?limite=40`, { credentials: "include" }); if (!r.ok) throw new Error("Falha ao buscar mensagens"); return r.json(); },
+  });
+  useEffect(() => { setAntigas([]); setTemMaisAntigas(false); }, [selecionada]);
+  useEffect(() => { if (iniData) setTemMaisAntigas(!!iniData.temMais); }, [iniData]);
+  const mensagensRaw = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const x of antigas) m.set(x.id, x);
+    for (const x of (iniData?.mensagens || [])) m.set(x.id, x);
+    for (const x of (recentesData?.mensagens || [])) m.set(x.id, x);
+    return Array.from(m.values());
+  }, [antigas, iniData, recentesData]);
+  async function carregarAnteriores() {
+    if (!selecionada || carregandoAntigas || !mensagensRaw.length) return;
+    setCarregandoAntigas(true);
+    try {
+      const primeira = mensagensRaw.reduce((a: any, b: any) => (new Date(a.createdAt) < new Date(b.createdAt) ? a : b));
+      const r = await fetch(`/api/integra-chat/conversations/${selecionada}/mensagens?limite=200&antes=${encodeURIComponent(primeira.createdAt)}`, { credentials: "include" });
+      const d = await r.json();
+      setAntigas(prev => [...(d.mensagens || []), ...prev]);
+      setTemMaisAntigas(!!d.temMais);
+    } catch { } finally { setCarregandoAntigas(false); }
+  }
   const mensagens = useMemo(() => {
     const arr = [...mensagensRaw].sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
     // O envio pelo Umbler volta como eco "system" igual a mensagem "agent" ja gravada: mostra uma so.
@@ -278,9 +326,12 @@ export default function IntegraChat() {
   const qtdAchados = termo ? mensagens.filter(m => String(m.content || "").toLowerCase().includes(termo)).length : 0;
 
   const ultimaQtd = useRef(0);
+  const ultimoId = useRef<string>("");
   useEffect(() => {
-    if (linhaTempo.length !== ultimaQtd.current) { fimRef.current?.scrollIntoView({ block: "end" }); ultimaQtd.current = linhaTempo.length; }
-  }, [linhaTempo.length, selecionada]);
+    const ult = linhaTempo[linhaTempo.length - 1]?.id || "";
+    if (ult !== ultimoId.current) { fimRef.current?.scrollIntoView({ block: "end" }); ultimoId.current = ult; }
+    ultimaQtd.current = linhaTempo.length;
+  }, [linhaTempo, selecionada]);
 
   // marca como lida ao abrir
   useEffect(() => {
@@ -289,7 +340,7 @@ export default function IntegraChat() {
       .then(() => queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] })).catch(() => {});
     const u = new URL(window.location.href); u.searchParams.set("c", selecionada); window.history.replaceState(null, "", u.toString());
     setBuscaConversa(""); setBuscaConversaAberta(false); setTexto(""); setArquivo(null); setLegenda(""); setModo("mensagem");
-    ultimaQtd.current = 0;
+    ultimaQtd.current = 0; ultimoId.current = "";
   }, [selecionada]);
 
   // ---------- regras de envio (as mesmas do chat antigo)
@@ -516,9 +567,9 @@ export default function IntegraChat() {
     const url = mediaUrl(m.mediaUrl);
     const tipo = m.messageType;
     const legendaM = m.content && !/^\[(imagem|áudio|audio|vídeo|video|documento)\]$/i.test(String(m.content).trim()) ? m.content : "";
-    if (tipo === "image" && url) return <div><a href={url} target="_blank" rel="noreferrer"><img src={url} alt="" className="rounded-lg max-w-[300px] max-h-[320px] object-cover" /></a>{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
-    if (tipo === "audio" && url) return <div><audio controls src={url} className="w-[260px] max-w-full" />{legendaM && /🎤|transcri/i.test(legendaM) && <div className="mt-1 text-xs text-gray-500 italic whitespace-pre-wrap">{legendaM}</div>}</div>;
-    if (tipo === "video" && url) return <div><video controls src={url} className="rounded-lg max-w-[300px]" />{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
+    if (tipo === "image" && url) return <div><Imagem url={url} />{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
+    if (tipo === "audio" && url) return <div><Midia url={url} tipo="audio" />{legendaM && /🎤|transcri/i.test(legendaM) && <div className="mt-1 text-xs text-gray-500 italic whitespace-pre-wrap">{legendaM}</div>}</div>;
+    if (tipo === "video" && url) return <div><Midia url={url} tipo="video" />{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
     if (tipo === "document" && url) return (
       <div>
         <a href={url} target="_blank" rel="noreferrer" className="flex items-center gap-2 bg-white/70 border rounded-lg px-3 py-2 hover:bg-white">
@@ -679,10 +730,10 @@ export default function IntegraChat() {
               <span className="flex items-center gap-2"><button className="text-[#3b5bdb]" onClick={() => setMostrarFiltros(true)}>Editar</button><button onClick={limparFiltros} className="text-gray-500"><X className="h-3 w-3" /></button></span>
             </div>
           )}
-          <div className="flex-1 overflow-y-auto" data-testid="lista-conversas">
+          <div className="flex-1 overflow-y-auto" data-testid="lista-conversas" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && qtdLista < lista.length) setQtdLista(q => q + 150); }}>
             {carregandoLista && <div className="p-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
             {!carregandoLista && lista.length === 0 && <div className="p-6 text-center text-gray-400 text-xs">Nenhuma conversa aqui</div>}
-            {lista.slice(0, 400).map((c: any) => {
+            {lista.slice(0, qtdLista).map((c: any) => {
               const p = previews[c.id];
               const nome = nomeConversa(c);
               const ets = (etiquetasPorConversa[c.id] || []).map(id => etiquetaPorId[id]).filter(Boolean);
@@ -838,6 +889,13 @@ export default function IntegraChat() {
               <div className="flex-1 overflow-y-auto px-6 py-4 relative" data-testid="mensagens">
                 {arrastando && <div className="absolute inset-2 z-10 rounded-xl border-2 border-dashed border-[#3b5bdb] bg-[#3b5bdb]/5 flex items-center justify-center text-[#3b5bdb] font-medium">Solte o arquivo para enviar</div>}
                 {carregandoMsgs && <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
+                {temMaisAntigas && !carregandoMsgs && (
+                  <div className="flex justify-center mb-3">
+                    <button onClick={carregarAnteriores} disabled={carregandoAntigas} className="text-xs px-3 py-1 rounded-full bg-white shadow-sm text-[#3b5bdb] hover:bg-gray-50" data-testid="carregar-anteriores">
+                      {carregandoAntigas ? "Carregando…" : "Carregar mensagens anteriores"}
+                    </button>
+                  </div>
+                )}
                 {(() => {
                   let diaAnterior = "";
                   return linhaTempo.map((m: any, i: number) => {
