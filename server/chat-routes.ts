@@ -1977,6 +1977,7 @@ export function registerChatRoutes(app: Express): void {
           (data as any).__channelPhone = _n;
         }
         (data as any).__viaQr = true;
+        (data as any).__humanoCelular = req.body.__qr.humano ? String(req.body.__qr.sessao) : null;
         debugInfo.steps.push('via-qr');
       }
       // Captura crua antecipada (qualquer payload, mesmo nao reconhecido) p/ diagnostico de formato
@@ -2534,10 +2535,13 @@ export function registerChatRoutes(app: Express): void {
         }
       }
       
+      // Resposta que uma PESSOA deu pelo celular (ou pelo Umbler) no 2630/7169: entra como
+      // atendente, e a IA sai da conversa — igual a quem responde pelo Integra Chat.
+      const _celular = isFromMe && (data as any).__humanoCelular ? String((data as any).__humanoCelular) : null;
       const savedMsg = await storage.createChatMessage({
         conversationId: conversation.id,
-        senderId: isFromMe ? 'system' : (customer?.id || 'unknown'),
-        senderType: isFromMe ? 'system' : 'customer',
+        senderId: isFromMe ? (_celular ? 'celular:' + _celular : 'system') : (customer?.id || 'unknown'),
+        senderType: isFromMe ? (_celular ? 'agent' : 'system') : 'customer',
         content: finalContent,
         messageType: finalMessageType,
         mediaUrl: storedMediaUrl,
@@ -2546,6 +2550,12 @@ export function registerChatRoutes(app: Express): void {
         // mensagem nossa (isFromMe) já entra como lida.
         isRead: isFromMe
       });
+      if (_celular) {
+        try {
+          const { humanoAssumiu } = await import('./ia-fila');
+          await humanoAssumiu(conversation.id);
+        } catch (e: any) { console.error('[QR-CELULAR]', e?.message || e); }
+      }
 
       // 🎤 Transcricao de audio recebido (OpenAI Whisper) — atualiza a mensagem.
       // dez/2026: antes era fire-and-forget e a IA era acionada com "[Mídia: audio]" antes do
