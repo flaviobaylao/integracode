@@ -13,7 +13,8 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { CalendarDays, Search, X, ChevronDown, ChevronUp } from "lucide-react";
+import { CalendarDays, Search, X, ChevronDown, ChevronUp, ArrowUp, ArrowDown, ArrowUpDown, Info } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface Produto { nome: string; qtd: number; unit: number; total: number }
 interface Pedido {
@@ -55,6 +56,9 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   a_faturar: { label: "A faturar", cls: "bg-amber-100 text-amber-800" },
   faturado: { label: "Faturado", cls: "bg-violet-100 text-violet-800" },
   impresso: { label: "Impresso", cls: "bg-violet-100 text-violet-800" },
+  bsb: { label: "BSB", cls: "bg-violet-100 text-violet-800" },
+  aguardando_rota: { label: "Aguardando rota", cls: "bg-orange-100 text-orange-800" },
+  aguardando_rota_bsb: { label: "Aguardando rota BSB", cls: "bg-orange-100 text-orange-800" },
   outras_cidades: { label: "Outras cidades", cls: "bg-orange-100 text-orange-800" },
   em_rota: { label: "Em rota", cls: "bg-blue-100 text-blue-800" },
   em_rota_bsb: { label: "Em rota BSB", cls: "bg-blue-100 text-blue-800" },
@@ -63,6 +67,28 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   devolvida: { label: "Devolvido", cls: "bg-red-100 text-red-800" },
 };
 const ORDEM_GRUPO: Record<string, number> = { hoje: 0, programado: 1, fora: 2 };
+// Status exibido: "Em rota" so quando a rota e de HOJE. Rota de dia futuro = "Programado".
+// Rota de dia passado sem entrega = "Nao entregue" (o job da meia-noite devolve o card para Aguardando rota).
+function statusDe(p: { stage: string; grupo: string }) {
+  const emRota = p.stage === "em_rota" || p.stage === "em_rota_bsb";
+  if (emRota && p.grupo === "programado") return { label: "Programado", cls: "bg-sky-100 text-sky-800" };
+  if (emRota && p.grupo === "fora") return { label: "Não entregue", cls: "bg-red-100 text-red-800" };
+  return STATUS[p.stage] || { label: p.stage, cls: "bg-gray-100 text-gray-700" };
+}
+// Legenda do "i" da coluna Status, na ordem do fluxo.
+const LEGENDA: { label: string; cls: string; txt: string }[] = [
+  { label: "Pedido", cls: STATUS.pedido.cls, txt: "Pedido lançado pelo vendedor, ainda não liberado para faturar." },
+  { label: "A faturar", cls: STATUS.a_faturar.cls, txt: "Liberado, aguardando a emissão da nota fiscal." },
+  { label: "Faturado", cls: STATUS.faturado.cls, txt: "Nota fiscal emitida." },
+  { label: "Impresso", cls: STATUS.impresso.cls, txt: "Nota impressa, pedido em separação." },
+  { label: "Aguardando rota", cls: STATUS.aguardando_rota.cls, txt: "Pronto, esperando a Logística colocar numa rota. Inclui o que não foi entregue no dia da rota." },
+  { label: "Outras cidades", cls: STATUS.outras_cidades.cls, txt: "Entrega fora das rotas de Goiânia (outra cidade/transportadora)." },
+  { label: "Programado", cls: "bg-sky-100 text-sky-800", txt: "Já está numa rota de um dia futuro." },
+  { label: "Em rota", cls: STATUS.em_rota.cls, txt: "Na rota de hoje, com o motorista." },
+  { label: "Entregue", cls: STATUS.entregue.cls, txt: "Entrega confirmada pelo motorista." },
+  { label: "Não entregue", cls: "bg-red-100 text-red-800", txt: "A rota já passou e não houve entrega. À meia-noite volta para Aguardando rota." },
+];
+type SortKey = "cliente" | "vendedor" | "nf" | "valor" | "faturamento" | "entrega" | "cidade" | "status" | "dias";
 
 type Filtro = "todos" | "hoje" | "programado" | "fora";
 
@@ -86,6 +112,14 @@ export default function EntregasProgramadas() {
   const [aberto, setAberto] = useState<Pedido | null>(null);
   // Recolhido por padrao: mostra so o cabecalho e um resumo de uma linha.
   const [expandido, setExpandido] = useState(false);
+  // Ordenacao por coluna (clique no cabecalho: A→Z, Z→A, volta ao padrao).
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const ordenarPor = (k: SortKey) => {
+    if (sortKey !== k) { setSortKey(k); setSortDir("asc"); }
+    else if (sortDir === "asc") setSortDir("desc");
+    else { setSortKey(null); setSortDir("asc"); }
+  };
 
   const pedidos = data?.pedidos || [];
   const gestor = !!data?.gestor;
@@ -120,12 +154,50 @@ export default function EntregasProgramadas() {
     let l = base;
     if (dia) l = l.filter((p) => p.grupo !== "fora" && p.rotaData === dia);
     else if (filtro !== "todos") l = l.filter((p) => p.grupo === filtro);
-    return [...l].sort((a, b) =>
+    const padrao = (a: Pedido, b: Pedido) =>
       (ORDEM_GRUPO[a.grupo] - ORDEM_GRUPO[b.grupo]) ||
       String(a.rotaData || "").localeCompare(String(b.rotaData || "")) ||
       a.cidade.localeCompare(b.cidade) ||
-      a.cliente.localeCompare(b.cliente));
-  }, [base, filtro, dia]);
+      a.cliente.localeCompare(b.cliente);
+    if (!sortKey) return [...l].sort(padrao);
+    const hojeStr = data?.hoje || "";
+    const val = (p: Pedido): string | number | null => {
+      switch (sortKey) {
+        case "cliente": return p.cliente;
+        case "vendedor": return p.vendedor || null;
+        case "nf": return p.nf || p.pedido || null;
+        case "valor": return p.valor;
+        case "faturamento": return p.implantadoEm;
+        case "entrega": return p.rotaData ? `${p.rotaData}|${String(p.parada ?? 999).padStart(3, "0")}` : null;
+        case "cidade": return p.cidade;
+        case "status": return statusDe(p).label;
+        case "dias": return p.implantadoEm ? diffDias(p.implantadoEm, p.entregaDia || hojeStr || p.implantadoEm) : null;
+      }
+    };
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...l].sort((a, b) => {
+      const va = val(a), vb = val(b);
+      if (va == null && vb == null) return padrao(a, b);
+      if (va == null) return 1; // vazios sempre no fim
+      if (vb == null) return -1;
+      const c = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), "pt-BR", { numeric: true, sensitivity: "base" });
+      return c * dir || padrao(a, b);
+    });
+  }, [base, filtro, dia, sortKey, sortDir, data?.hoje]);
+  const subtotal = useMemo(() => lista.reduce((s, p) => s + p.valor, 0), [lista]);
+
+  const Th = ({ k, children, center = true, className = "" }: { k: SortKey; children: any; center?: boolean; className?: string }) => {
+    const ativo = sortKey === k;
+    const Icone = !ativo ? ArrowUpDown : sortDir === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <th className={`px-2 py-2 bg-gray-50 align-bottom ${center ? "text-center" : "text-left"} ${className}`} aria-sort={ativo ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+        <button type="button" onClick={() => ordenarPor(k)} className={`inline-flex items-center gap-1 uppercase tracking-wide hover:text-gray-900 ${ativo ? "text-gray-900" : ""} ${center ? "justify-center" : ""}`} title="Ordenar">
+          <span className="leading-tight">{children}</span>
+          <Icone className={`h-3 w-3 shrink-0 ${ativo ? "" : "opacity-40"}`} />
+        </button>
+      </th>
+    );
+  };
 
   const escolherCidadeDia = (d: string | null, c: string) => {
     setCidade(c);
@@ -269,20 +341,47 @@ export default function EntregasProgramadas() {
                 <table className="w-full text-sm min-w-[1040px]">
                   <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-600 sticky top-0 z-10 shadow-[0_1px_0_0_#e5e7eb]">
                     <tr>
-                      <th className="text-left px-3 py-2 bg-gray-50 align-bottom">Cliente</th>
-                      {gestor && <th className="text-left px-2 py-2 bg-gray-50 whitespace-nowrap align-bottom">Vendedor</th>}
-                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">NF</th>
-                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Valor</th>
-                      <th className="px-2 py-2 bg-gray-50 text-center leading-tight align-bottom" title="Data em que o pedido foi implantado no faturamento">Data de<br />faturamento</th>
-                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Entrega</th>
-                      <th className="px-2 py-2 bg-gray-50 text-center leading-tight align-bottom" title="Dias corridos entre o faturamento e a entrega. Sem rota: dias até hoje (com +).">Dias corridos<br />desde o faturamento</th>
-                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Cidade</th>
-                      <th className="px-2 py-2 bg-gray-50 text-center whitespace-nowrap align-bottom">Status</th>
+                      <Th k="cliente" center={false} className="px-3">Cliente</Th>
+                      {gestor && <Th k="vendedor" center={false} className="whitespace-nowrap">Vendedor</Th>}
+                      <Th k="nf" className="whitespace-nowrap">NF</Th>
+                      <th className="px-2 py-2 bg-gray-50 align-bottom text-center whitespace-nowrap" aria-sort={sortKey === "valor" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                        <button type="button" onClick={() => ordenarPor("valor")} className={`inline-flex items-center gap-1 uppercase tracking-wide hover:text-gray-900 ${sortKey === "valor" ? "text-gray-900" : ""}`} title="Ordenar">
+                          Valor {sortKey !== "valor" ? <ArrowUpDown className="h-3 w-3 opacity-40" /> : sortDir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+                        </button>
+                        <div className="normal-case tracking-normal text-[10px] font-normal text-gray-500 tabular-nums" title="Subtotal dos pedidos do filtro atual" data-testid="ep-subtotal">Σ {brl(subtotal)}</div>
+                      </th>
+                      <Th k="faturamento">Data de<br />faturamento</Th>
+                      <Th k="entrega" className="whitespace-nowrap">Entrega</Th>
+                      <Th k="dias">Dias corridos<br />desde o faturamento</Th>
+                      <Th k="cidade" className="whitespace-nowrap">Cidade</Th>
+                      <th className="px-2 py-2 bg-gray-50 align-bottom text-center whitespace-nowrap" aria-sort={sortKey === "status" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
+                        <span className="inline-flex items-center gap-1">
+                          <button type="button" onClick={() => ordenarPor("status")} className={`inline-flex items-center gap-1 uppercase tracking-wide hover:text-gray-900 ${sortKey === "status" ? "text-gray-900" : ""}`} title="Ordenar">
+                            Status {sortKey !== "status" ? <ArrowUpDown className="h-3 w-3 opacity-40" /> : sortDir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+                          </button>
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button type="button" aria-label="O que significa cada status" className="text-gray-500 hover:text-blue-700" data-testid="ep-status-info"><Info className="h-3.5 w-3.5" /></button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-80 p-3 normal-case tracking-normal text-left">
+                              <div className="text-sm font-semibold text-gray-900 mb-2">O que significa cada status</div>
+                              <div className="flex flex-col gap-1.5">
+                                {LEGENDA.map((l) => (
+                                  <div key={l.label} className="flex items-start gap-2 text-xs text-gray-700">
+                                    <span className={`rounded px-1.5 py-0.5 font-bold whitespace-nowrap ${l.cls}`}>{l.label}</span>
+                                    <span className="pt-0.5">{l.txt}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                        </span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {lista.slice(0, limite).map((p) => {
-                      const st = STATUS[p.stage] || { label: p.stage, cls: "bg-gray-100 text-gray-700" };
+                      const st = statusDe(p);
                       const doc = p.nf || p.pedido || "—";
                       return (
                         <tr key={p.id} className="border-t hover:bg-gray-50">
@@ -314,7 +413,7 @@ export default function EntregasProgramadas() {
                 </table>
               </div>
               <div className="flex flex-wrap justify-between gap-2 mt-2 text-xs text-gray-500">
-                <span>{Math.min(limite, lista.length)} de {lista.length} pedidos · {brl(lista.reduce((s, p) => s + p.valor, 0))} · ordem: hoje → próximos dias → fora de rota. Sem NF, aparece o nº do pedido.</span>
+                <span>{Math.min(limite, lista.length)} de {lista.length} pedidos · {brl(subtotal)} · {sortKey ? "ordenado pela coluna escolhida (clique de novo para inverter)" : "ordem: hoje → próximos dias → fora de rota"}. Sem NF, aparece o nº do pedido.</span>
                 {lista.length > limite && <button type="button" onClick={() => setLimite(lista.length)} className="font-semibold text-blue-700 hover:underline">Ver todos</button>}
               </div>
             </div>
