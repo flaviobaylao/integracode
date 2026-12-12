@@ -870,6 +870,12 @@ export async function sendUmblerTalkText(toPhone: string, text: string, fromPhon
   if (!digits) return { success: false, error: 'Telefone do cliente vazio' };
   // 🔕 nov/2026: número sem notificações — só passa resposta a conversa (cliente falou nas últimas 24h).
   try { const { envioTextoBarrado } = await import('./notificacoes-bloqueio'); if (await envioTextoBarrado(digits)) { console.warn('[SEM-NOTIFICACAO] texto barrado para', digits); return { success: false, error: 'notificacoes_bloqueadas' }; } } catch {}
+  // 2630/7169 conectados por QR no Integra: sai direto por la (sem Umbler).
+  {
+    const { enviarPeloQr } = await import('./wa-qr');
+    const rq = await enviarPeloQr(_from || '5562992682630', digits, { texto: text });
+    if (rq) return rq;
+  }
   const cfg = await resolveUmblerTalkConfig();
   if ('error' in cfg) return { success: false, error: 'Umbler Talk config: ' + cfg.error };
   try {
@@ -926,6 +932,11 @@ export async function sendUmblerTalkMedia(toPhone: string, fileUrl: string, capt
   if (!fileUrl) return { success: false, error: 'URL de midia vazia' };
   // 🔕 nov/2026: mesma regra do texto.
   try { const { envioTextoBarrado } = await import('./notificacoes-bloqueio'); if (await envioTextoBarrado(digits)) { console.warn('[SEM-NOTIFICACAO] mídia barrada para', digits); return { success: false, error: 'notificacoes_bloqueadas' }; } } catch {}
+  {
+    const { enviarPeloQr } = await import('./wa-qr');
+    const rq = await enviarPeloQr(fromPhoneOverride || '5562992682630', digits, { url: fileUrl, legenda: caption });
+    if (rq) return rq;
+  }
   const cfg = await resolveUmblerTalkConfig();
   if ('error' in cfg) return { success: false, error: 'Umbler Talk config: ' + cfg.error };
   try {
