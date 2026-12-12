@@ -724,7 +724,7 @@ export async function autoSendToBillingPipeline(salesCard: any, createdByEmail: 
     let _selloutDf = false;
     if (!_infoDist.sellout) {
       try { _selloutDf = await selloutPorVendedorDf(customer, pedidoSellerId, (customer as any)?.sellerId); } catch {}
-      if (_selloutDf) console.log(`🟣 [BILLING-PIPELINE] Pedido de Brasília de vendedor com Amorix (${pedidoSellerName || pedidoSellerId}) — vai para a raia Amorix, sem NF.`);
+      if (_selloutDf) console.log(`🟣 [BILLING-PIPELINE] Pedido de cidade/vendedor atendido pela Amorix (${pedidoSellerName || pedidoSellerId}) — vai para a raia Amorix, sem NF.`);
     }
 
     const item = await storage.createBillingPipelineItem({
