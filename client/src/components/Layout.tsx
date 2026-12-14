@@ -463,6 +463,22 @@ export default function Layout({ children, activeView, setActiveView, user }: La
       ],
     },
     {
+      // 14/12/2026: tudo do Integra Chat num icone so do menu.
+      groupLabel: 'Integra Chat',
+      color: 'bg-cyan-600',
+      bgColor: 'bg-cyan-50',
+      textColor: 'text-cyan-700',
+      hexColor: '#0891b2',
+      icon: 'fas fa-comment-dots',
+      items: [
+        { id: 'integra-chat', label: 'Conversas', icon: 'fas fa-comment-dots', available: true, badge: null },
+        { id: 'chat-gestao', label: 'Gestão do Atendimento', icon: 'fas fa-chart-column', available: canAccessReports, badge: null },
+        { id: 'chat-conexoes', label: 'Conexões do WhatsApp', icon: 'fas fa-qrcode', available: user?.role === 'admin', badge: null },
+        { id: 'chat-atendentes', label: 'Atendentes', icon: 'fas fa-headset', available: canAccessReports, badge: null },
+        { id: 'chat-respostas', label: 'Respostas Rápidas', icon: 'fas fa-bolt', available: true, badge: null },
+      ],
+    },
+    {
       groupLabel: 'Comunicação',
       color: 'bg-teal-500',
       bgColor: 'bg-teal-50',
@@ -470,7 +486,6 @@ export default function Layout({ children, activeView, setActiveView, user }: La
       hexColor: '#14b8a6',
       icon: 'fas fa-comments',
       items: [
-        { id: 'integra-chat', label: 'Integra Chat', icon: 'fas fa-comment-dots', available: true, badge: null },
         { id: 'whatsapp', label: 'WhatsApp', icon: 'fab fa-whatsapp', available: canAccessReports, badge: null },
         { id: 'telefones-clientes', label: 'Telefones de Clientes', icon: 'fas fa-address-book', available: canAccessReports || isTelemarketing, badge: null },
         { id: 'central-atendimento', label: 'Central de Atendimento', icon: 'fas fa-headset', available: isTelemarketing || isVendedor, badge: null },
@@ -611,7 +626,7 @@ export default function Layout({ children, activeView, setActiveView, user }: La
     return roleLabels[role as keyof typeof roleLabels] || role;
   };
 
-  const TMK_WHITELIST = ['dashboard', 'integra-chat', 'extrato-cliente', 'sales-cards', 'sales-schedule', 'visit-routes', 'rota-do-dia', 'fechamento-config', 'repescagem', 'customers', 'clientes-ativos', 'clientes-virtuais-hoje', 'central-atendimento', 'financeiro', 'fin-receivables', 'fin-overdue', 'resumo-visitas', 'hotsite-orders', 'canais', 'carrinhos-loja', 'leads', 'sdr-digital', 'entregas-do-dia', 'billing-pipeline', 'gestao-carteiras', 'chamados', 'abertura-estoque', 'recebimento-estoque', 'trocas-recorrentes', 'gestao-trocas', 'minha-agenda'];
+  const TMK_WHITELIST = ['dashboard', 'integra-chat', 'chat-respostas', 'extrato-cliente', 'sales-cards', 'sales-schedule', 'visit-routes', 'rota-do-dia', 'fechamento-config', 'repescagem', 'customers', 'clientes-ativos', 'clientes-virtuais-hoje', 'central-atendimento', 'financeiro', 'fin-receivables', 'fin-overdue', 'resumo-visitas', 'hotsite-orders', 'canais', 'carrinhos-loja', 'leads', 'sdr-digital', 'entregas-do-dia', 'billing-pipeline', 'gestao-carteiras', 'chamados', 'abertura-estoque', 'recebimento-estoque', 'trocas-recorrentes', 'gestao-trocas', 'minha-agenda'];
   // Concessão explícita por usuário: se um usuário CONFIGURADO tem "ver" salvo no
   // card, o item aparece mesmo que o papel dele não libere por padrão (ex.: um
   // telemarketing com acesso a Financeiro/Faturamento). É aditivo — não afrouxa
@@ -748,6 +763,11 @@ export default function Layout({ children, activeView, setActiveView, user }: La
     // Integra Chat (central de conversas) — tela própria, fora do Layout
     if (itemId === 'integra-chat') {
       navigate('/chat');
+      return;
+    }
+    const _rotasChat: Record<string, string> = { 'chat-gestao': '/chat/gestao', 'chat-conexoes': '/chat/conexoes', 'chat-atendentes': '/telemarketing/agentes', 'chat-respostas': '/telemarketing/templates' };
+    if (_rotasChat[itemId]) {
+      navigate(_rotasChat[itemId]);
       return;
     }
 
