@@ -1351,8 +1351,22 @@ export function registerChangeRequestsRoutes(app: Express) {
     const status = String((req.body || {}).status || "");
     if (!VALID_RESOLUTION.has(status)) return res.status(400).json({ error: "status de resolução inválido" });
     const note = (req.body || {}).note ? String((req.body || {}).note).slice(0, 2000) : null;
+    // 📎 14/dez/2026 — anexos (imagens/arquivos, inclusive colados com Ctrl+V) também na resolução.
+    const anexosIn = lerAnexos((req.body || {}).attachments);
+    if (anexosIn.erro) return res.status(400).json({ error: anexosIn.erro });
     // 💬 Anexa a resposta do admin ao histórico (texto = observação; senão o rótulo do resultado).
-    const adminMsg = mkMsg("admin", u, note || RESOLUTION_LABEL[status] || status, "resolution", { status });
+    const adminMsg: any = mkMsg("admin", u, note || RESOLUTION_LABEL[status] || status, "resolution", { status });
+    if (anexosIn.ok.length > 0) {
+      const salvos: any[] = [];
+      for (const a of anexosIn.ok) {
+        const ins = rowsOf(await db.execute(sql`
+          INSERT INTO change_request_attachments (change_request_id, message_id, name, mime, size, data, created_by)
+          VALUES (${id}, ${adminMsg.id}, ${a.name}, ${a.mime}, ${a.size}, ${a.base64}, ${u?.id || null})
+          RETURNING id`));
+        salvos.push({ id: String(ins[0].id), name: a.name, mime: a.mime, size: a.size });
+      }
+      adminMsg.attachments = salvos;
+    }
     const updated = rowsOf(await db.execute(sql`
       UPDATE change_requests
       SET status = ${status}, resolution_note = ${note},
