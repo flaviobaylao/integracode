@@ -470,6 +470,7 @@ export default function Layout({ children, activeView, setActiveView, user }: La
       hexColor: '#14b8a6',
       icon: 'fas fa-comments',
       items: [
+        { id: 'integra-chat', label: 'Integra Chat', icon: 'fas fa-comment-dots', available: true, badge: null },
         { id: 'whatsapp', label: 'WhatsApp', icon: 'fab fa-whatsapp', available: canAccessReports, badge: null },
         { id: 'telefones-clientes', label: 'Telefones de Clientes', icon: 'fas fa-address-book', available: canAccessReports || isTelemarketing, badge: null },
         { id: 'central-atendimento', label: 'Central de Atendimento', icon: 'fas fa-headset', available: isTelemarketing || isVendedor, badge: null },
@@ -610,7 +611,7 @@ export default function Layout({ children, activeView, setActiveView, user }: La
     return roleLabels[role as keyof typeof roleLabels] || role;
   };
 
-  const TMK_WHITELIST = ['dashboard', 'extrato-cliente', 'sales-cards', 'sales-schedule', 'visit-routes', 'rota-do-dia', 'fechamento-config', 'repescagem', 'customers', 'clientes-ativos', 'clientes-virtuais-hoje', 'central-atendimento', 'financeiro', 'fin-receivables', 'fin-overdue', 'resumo-visitas', 'hotsite-orders', 'canais', 'carrinhos-loja', 'leads', 'sdr-digital', 'entregas-do-dia', 'billing-pipeline', 'gestao-carteiras', 'chamados', 'abertura-estoque', 'recebimento-estoque', 'trocas-recorrentes', 'gestao-trocas', 'minha-agenda'];
+  const TMK_WHITELIST = ['dashboard', 'integra-chat', 'extrato-cliente', 'sales-cards', 'sales-schedule', 'visit-routes', 'rota-do-dia', 'fechamento-config', 'repescagem', 'customers', 'clientes-ativos', 'clientes-virtuais-hoje', 'central-atendimento', 'financeiro', 'fin-receivables', 'fin-overdue', 'resumo-visitas', 'hotsite-orders', 'canais', 'carrinhos-loja', 'leads', 'sdr-digital', 'entregas-do-dia', 'billing-pipeline', 'gestao-carteiras', 'chamados', 'abertura-estoque', 'recebimento-estoque', 'trocas-recorrentes', 'gestao-trocas', 'minha-agenda'];
   // Concessão explícita por usuário: se um usuário CONFIGURADO tem "ver" salvo no
   // card, o item aparece mesmo que o papel dele não libere por padrão (ex.: um
   // telemarketing com acesso a Financeiro/Faturamento). É aditivo — não afrouxa
@@ -741,6 +742,12 @@ export default function Layout({ children, activeView, setActiveView, user }: La
 
     if (itemId === 'agentes-ia') {
       navigate('/admin/agentes');
+      return;
+    }
+
+    // Integra Chat (central de conversas) — tela própria, fora do Layout
+    if (itemId === 'integra-chat') {
+      navigate('/chat');
       return;
     }
 
@@ -1153,6 +1160,15 @@ export default function Layout({ children, activeView, setActiveView, user }: La
           {/* Atalhos (até 10) — Inbox de Solicitações fixo p/ admin */}
           <div className="flex items-center justify-end gap-2 ml-auto">
             <button
+              onClick={() => handleMenuItemClick('integra-chat')}
+              title="Integra Chat"
+              data-testid="header-integra-chat"
+              className="relative w-10 h-10 rounded-lg flex items-center justify-center transition-transform hover:scale-110 shadow-sm"
+              style={{ backgroundColor: '#3b5bdb15', color: '#3b5bdb' }}
+            >
+              <i className="fas fa-comment-dots text-base"></i>
+            </button>
+            <button
               onClick={() => handleMenuItemClick('chamados')}
               title={chamadosBadge > 0 ? `Chamados — ${chamadosBadge} na entrada` : 'Chamados'}
               data-testid="header-chamados"
@@ -1166,7 +1182,7 @@ export default function Layout({ children, activeView, setActiveView, user }: La
                 </span>
               )}
             </button>
-            {shortcutIds.filter((id) => id !== 'chamados').map((favId) => {
+            {shortcutIds.filter((id) => id !== 'chamados' && id !== 'integra-chat').map((favId) => {
               const info = itemIndex.get(favId);
               if (!info) return null;
               return (
@@ -1186,6 +1202,15 @@ export default function Layout({ children, activeView, setActiveView, user }: La
         </div>
 
         <div className="flex items-center space-x-4">
+          <button
+            onClick={() => handleMenuItemClick('integra-chat')}
+            title="Integra Chat"
+            data-testid="header-integra-chat-mobile"
+            className="md:hidden w-10 h-10 rounded-lg flex items-center justify-center shadow-sm"
+            style={{ backgroundColor: '#3b5bdb15', color: '#3b5bdb' }}
+          >
+            <i className="fas fa-comment-dots text-base"></i>
+          </button>
           <div className="flex items-center space-x-3">
             <div className="text-right hidden sm:block">
               <p className="text-sm font-medium text-gray-800">
