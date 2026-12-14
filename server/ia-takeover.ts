@@ -324,7 +324,8 @@ export async function reactiveInbound(conversationId: string, phone: string, inc
       AND sender_type = 'customer' AND created_at > coalesce((SELECT max(created_at) FROM chat_messages
         WHERE conversation_id = ${conversationId} AND sender_type <> 'customer'), now() - interval '10 minutes')
       ORDER BY created_at`);
-    const partes = (r.rows || []).map((x: any) => String(x.content || '').trim()).filter(Boolean);
+    const { textoParaIA } = await import('./agent-runtime');
+    const partes = (r.rows || []).map((x: any) => textoParaIA(String(x.content || '').trim())).filter(Boolean);
     if (partes.length > 1) {
       // a ultima pode ser audio com transcricao que ainda nao foi gravada: usa a recebida
       partes[partes.length - 1] = incomingText;
@@ -498,7 +499,7 @@ export async function takeoverTick(force = false): Promise<{ ran: boolean; reaso
 
   let assumidas = 0;
   const detalhes: any[] = [];
-  const { maybeRunAgent } = await import('./agent-runtime');
+  const { maybeRunAgent, textoParaIA } = await import('./agent-runtime');
   for (const row of rows) {
     try {
       if (!(await canalLiberaIA(row.id, row.customer_phone))) continue; // liga/desliga por número (2630/1841)
@@ -507,7 +508,7 @@ export async function takeoverTick(force = false): Promise<{ ran: boolean; reaso
       await maybeRunAgent({
         phone: row.customer_phone,
         conversationId: row.id,
-        incomingText: String(row.last_text || ''),
+        incomingText: textoParaIA(String(row.last_text || '')),
         sendText: (to: string, text: string) => replyVia(row.id, to, text),
         sendImage: (url: string) => replyImageVia(row.id, row.customer_phone, url),
         channel: 'whatsapp',

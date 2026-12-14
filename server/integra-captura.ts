@@ -138,7 +138,7 @@ export async function devolverParaIA(conversationId: string, motivo: "inatividad
     }
     if (ultima && String(ultima.sender_type) === "customer") {
       const { reactiveInbound } = await import("./ia-takeover");
-      reactiveInbound(conversationId, String(conv.customer_phone || ""), String(ultima.content || "")).catch(() => { });
+      reactiveInbound(conversationId, String(conv.customer_phone || ""), (await import("./agent-runtime")).textoParaIA(String(ultima.content || ""))).catch(() => { });
       return { acao: "respondeu_cliente" };
     }
     return { acao: "aguardando_cliente" };

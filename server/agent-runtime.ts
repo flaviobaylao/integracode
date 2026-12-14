@@ -1615,7 +1615,8 @@ export async function maybeRunAgent(opts: { phone: string; conversationId: strin
     const hist = (h.rows || []).reverse().map((m: any) => {
       const sid = String(m.sender_id || '');
       const humano = m.sender_type !== 'customer' && !sid.startsWith('agent:') && sid !== 'system';
-      return { role: m.sender_type === 'customer' ? 'user' : 'assistant', content: (humano ? '[Atendente humano da Honest escreveu:] ' : '') + String(m.content || '') };
+      const txt = m.sender_type === 'customer' ? textoParaIA(String(m.content || '')) : String(m.content || '');
+      return { role: m.sender_type === 'customer' ? 'user' : 'assistant', content: (humano ? '[Atendente humano da Honest escreveu:] ' : '') + txt };
     });
     if (!hist.length || hist[hist.length - 1].role !== 'user') hist.push({ role: 'user', content: opts.incomingText });
     let chosenId = (!isIG && routing === 'keyword') ? pickAgentByKeyword(opts.incomingText, defId) : defId;
@@ -1686,4 +1687,17 @@ export function ferramentasDoAtendente(): Array<{ name: string; description: str
   return [...TOOL_DEFS, ORDER_TOOL, PIX_TOOL, CARD_LINK_TOOL, WHATSAPP_TOOL]
     .filter(Boolean)
     .map((t: any) => ({ name: String(t.name), description: String(t.description || '').slice(0, 400) }));
+}
+
+
+// Audio do cliente: a mensagem fica gravada como "🎤 <transcricao>". So o emoji fazia o modelo
+// achar que recebeu um audio que nao consegue ouvir (caso Cinthia, 14/12: "Recebi seu audio,
+// mas nao consigo ouvi-lo"). Aqui o texto vai rotulado como transcricao, e o audio sem
+// transcricao vai dito claramente, para a IA pedir que o cliente escreva.
+export function textoParaIA(conteudo: string): string {
+  const t = String(conteudo || '').trim();
+  if (/^🎤\s*\(áudio transcrito\)/i.test(t)) return t;
+  if (t.startsWith('🎤')) return '🎤 (áudio do cliente, já transcrito — responda ao que ele falou) ' + t.replace(/^🎤\s*/, '');
+  if (/^\[Mídia: audio\]$/i.test(t)) return '[O cliente mandou um áudio que não pôde ser transcrito. Peça com gentileza que ele escreva a mensagem.]';
+  return conteudo;
 }
