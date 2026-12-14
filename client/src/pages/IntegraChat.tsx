@@ -11,7 +11,7 @@ import {
   MessageSquare, Users, Plus, Filter, Search, X, ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronLeft,
   ChevronRight, User, ArrowRightLeft, Check, CheckCheck, Clock, RotateCcw, Paperclip, Smile, Send,
   MessageSquareText, MapPin, Tag, Home, Bot, BarChart3, Settings, Headphones, FileText, Loader2,
-  Lock, Hourglass, Download, Phone, Copy, Forward, StickyNote, CalendarClock, PenLine, Trash2, Mic, Square, Bell, BellOff,
+  Lock, LockOpen, Mail, MailOpen, ListChecks, CheckCircle2, Hourglass, Download, Phone, Copy, Forward, StickyNote, CalendarClock, PenLine, Trash2, Mic, Square, Bell, BellOff,
 } from "lucide-react";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
@@ -132,6 +132,12 @@ export default function IntegraChat() {
   const [aba, setAba] = useState<Aba>("entrada");
   const [busca, setBusca] = useState("");
   const [maisAntigas, setMaisAntigas] = useState(false);
+  // Acoes em massa (como no Umbler): selecionar varias conversas e aplicar uma acao.
+  const [modoSelecao, setModoSelecao] = useState(false);
+  const [selecaoMassa, setSelecaoMassa] = useState<Set<string>>(new Set());
+  const [acaoMassa, setAcaoMassa] = useState<string>("finalizar");
+  const [etiquetaMassa, setEtiquetaMassa] = useState<string>("");
+  const [menuAcaoAberto, setMenuAcaoAberto] = useState(false);
   const [mostrarFiltros, setMostrarFiltros] = useState(false);
   const [filtros, setFiltros] = useState<Filtros>(() => {
     try { const s = localStorage.getItem(CHAVE_FILTRO); return s ? { ...FILTRO_VAZIO, ...JSON.parse(s) } : FILTRO_VAZIO; } catch { return FILTRO_VAZIO; }
@@ -316,6 +322,38 @@ export default function IntegraChat() {
   useEffect(() => { setQtdLista(150); }, [aba, busca, filtros, maisAntigas]);
 
   const conv = conversasRaw.find((c: any) => c.id === selecionada);
+
+  const ACOES_MASSA: { v: string; r: string; icone: any }[] = [
+    { v: "finalizar", r: "Finalizar conversas", icone: CheckCircle2 },
+    { v: "adicionar_etiqueta", r: "Adicionar etiqueta", icone: Tag },
+    { v: "remover_etiqueta", r: "Remover etiqueta", icone: Tag },
+    { v: "marcar_lida", r: "Marcar como lida", icone: MailOpen },
+    { v: "marcar_nao_lida", r: "Marcar como não lida", icone: Mail },
+    { v: "tornar_privada", r: "Tornar conversa privada", icone: Lock },
+    { v: "liberar", r: "Liberar conversa", icone: LockOpen },
+    { v: "executar_bot", r: "Executar bot", icone: Bot },
+  ];
+  const acaoMassaInfo = ACOES_MASSA.find(a => a.v === acaoMassa) || ACOES_MASSA[0];
+  const precisaEtiqueta = acaoMassa === "adicionar_etiqueta" || acaoMassa === "remover_etiqueta";
+  const idsVisiveis = lista.slice(0, qtdLista).map((c: any) => String(c.id));
+  const todasMarcadas = idsVisiveis.length > 0 && idsVisiveis.every((id: string) => selecaoMassa.has(id));
+  function alternarSelecao(id: string) {
+    setSelecaoMassa(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  }
+  function fecharSelecao() { setModoSelecao(false); setSelecaoMassa(new Set()); setMenuAcaoAberto(false); }
+  useEffect(() => { setSelecaoMassa(new Set()); }, [aba]);
+  const aplicarMassa = useMutation({
+    mutationFn: () => postar("/api/integra-chat/acoes-em-massa", { ids: Array.from(selecaoMassa), acao: acaoMassa, labelId: precisaEtiqueta ? etiquetaMassa : undefined }),
+    onSuccess: (d: any) => {
+      const falhas = (d?.erros || []).length;
+      toast({ title: `${acaoMassaInfo.r}: ${d?.ok || 0} de ${d?.total || 0}`, description: falhas ? `${falhas} não foram alteradas: ${d.erros[0].erro}` : undefined, variant: falhas && !d?.ok ? "destructive" : undefined });
+      setSelecaoMassa(new Set());
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/previews"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/conversation-labels"] });
+    },
+    onError: (e: any) => toast({ title: "Não foi possível aplicar", description: e?.message, variant: "destructive" }),
+  });
   const qtdFiltros = filtros.etiquetas.length + filtros.atendentes.length + filtros.canais.length
     + (filtros.semEtiqueta ? 1 : 0) + (filtros.semAtendente ? 1 : 0) + (filtros.periodo !== "qualquer" ? 1 : 0);
 
@@ -796,7 +834,55 @@ export default function IntegraChat() {
             <BotaoIcone dica={maisAntigas ? "Mais antigas primeiro" : "Mais recentes primeiro"} onClick={() => setMaisAntigas(v => !v)} testid="ordenar">
               {maisAntigas ? <ArrowUpWideNarrow className="h-4 w-4" /> : <ArrowDownWideNarrow className="h-4 w-4" />}
             </BotaoIcone>
+            <BotaoIcone dica="Selecionar conversas (ações em massa)" ativo={modoSelecao} onClick={() => (modoSelecao ? fecharSelecao() : setModoSelecao(true))} testid="modo-selecao">
+              <ListChecks className="h-4 w-4" />
+            </BotaoIcone>
           </div>
+          {modoSelecao && (
+            <div className="mx-3 mb-2 p-2 rounded-lg border bg-white space-y-2" data-testid="barra-acoes-massa">
+              <div className="flex items-center gap-2">
+                <button onClick={() => setSelecaoMassa(todasMarcadas ? new Set() : new Set(idsVisiveis))} data-testid="selecionar-todas"
+                  className={`h-4 w-4 rounded border flex items-center justify-center ${todasMarcadas ? "border-[#3b5bdb] bg-[#3b5bdb]" : "border-gray-400"}`}
+                  title={todasMarcadas ? "Desmarcar todas" : "Marcar todas da lista"}>
+                  {todasMarcadas && <Check className="h-3 w-3 text-white" />}
+                </button>
+                <span className="flex-1 font-semibold text-xs">{selecaoMassa.size ? `${selecaoMassa.size} selecionada${selecaoMassa.size > 1 ? "s" : ""}` : "Selecione uma conversa"}</span>
+                <button onClick={fecharSelecao} className="text-gray-500" title="Sair da seleção"><X className="h-4 w-4" /></button>
+              </div>
+              <div className="flex items-center gap-2">
+                <Popover open={menuAcaoAberto} onOpenChange={setMenuAcaoAberto}>
+                  <PopoverTrigger asChild>
+                    <button className="flex-1 h-8 px-2 rounded-lg border flex items-center gap-2 text-xs text-left" data-testid="escolher-acao-massa">
+                      <acaoMassaInfo.icone className="h-3.5 w-3.5 text-gray-600" /><span className="flex-1 truncate">{acaoMassaInfo.r}</span><ChevronRight className="h-3.5 w-3.5 rotate-90 text-gray-400" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-60 p-1">
+                    {ACOES_MASSA.map(a => (
+                      <button key={a.v} onClick={() => { setAcaoMassa(a.v); setMenuAcaoAberto(false); }} data-testid={`acao-massa-${a.v}`}
+                        className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-sm text-left ${acaoMassa === a.v ? "bg-[#e3e8fb]" : "hover:bg-gray-50"}`}>
+                        {acaoMassa === a.v ? <Check className="h-4 w-4 text-[#3b5bdb]" /> : <a.icone className="h-4 w-4 text-gray-500" />}{a.r}
+                      </button>
+                    ))}
+                  </PopoverContent>
+                </Popover>
+                <button disabled={!selecaoMassa.size || (precisaEtiqueta && !etiquetaMassa) || aplicarMassa.isPending}
+                  onClick={() => {
+                    const n = selecaoMassa.size;
+                    if ((acaoMassa === "finalizar" || acaoMassa === "liberar" || acaoMassa === "executar_bot") && n > 1 && !window.confirm(`${acaoMassaInfo.r} em ${n} conversas?`)) return;
+                    aplicarMassa.mutate();
+                  }}
+                  className="h-8 px-3 rounded-lg text-white text-xs font-medium disabled:opacity-40" style={{ background: AZUL }} data-testid="aplicar-acao-massa">
+                  {aplicarMassa.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Aplicar"}
+                </button>
+              </div>
+              {precisaEtiqueta && (
+                <select value={etiquetaMassa} onChange={e => setEtiquetaMassa(e.target.value)} className="w-full h-8 px-2 rounded-lg border text-xs bg-white" data-testid="etiqueta-acao-massa">
+                  <option value="">Escolha a etiqueta…</option>
+                  {etiquetas.map((e: any) => <option key={e.id} value={e.id}>{e.name}</option>)}
+                </select>
+              )}
+            </div>
+          )}
           <div className="mx-3 mb-2 p-1 rounded-full bg-[#eef1fb] grid grid-cols-3 gap-1">
             {([["entrada", "Entrada"], ["esperando", "Esperando"], ["finalizados", "Finalizados"]] as [Aba, string][]).map(([v, r]) => (
               <button key={v} onClick={() => setAba(v)} data-testid={`aba-${v}`}
@@ -822,8 +908,13 @@ export default function IntegraChat() {
               const at = c.assignedAgentId ? agentePorId[c.assignedAgentId] : null;
               const naoLidas = c.unreadCount || 0;
               return (
-                <button key={c.id} onClick={() => abrirConversa(c.id)} data-testid={`conversa-${c.id}`}
-                  className={`w-full text-left px-3 py-2.5 border-b border-gray-100 flex gap-3 ${selecionada === c.id ? "bg-[#e3e8fb]" : "hover:bg-gray-50"}`}>
+                <button key={c.id} onClick={() => (modoSelecao ? alternarSelecao(String(c.id)) : abrirConversa(c.id))} data-testid={`conversa-${c.id}`}
+                  className={`w-full text-left px-3 py-2.5 border-b border-gray-100 flex gap-3 ${(modoSelecao ? selecaoMassa.has(String(c.id)) : selecionada === c.id) ? "bg-[#e3e8fb]" : "hover:bg-gray-50"}`}>
+                  {modoSelecao && (
+                    <span className={`mt-3 h-4 w-4 shrink-0 rounded border flex items-center justify-center ${selecaoMassa.has(String(c.id)) ? "border-[#3b5bdb] bg-[#3b5bdb]" : "border-gray-400 bg-white"}`} data-testid={`marcar-${c.id}`}>
+                      {selecaoMassa.has(String(c.id)) && <Check className="h-3 w-3 text-white" />}
+                    </span>
+                  )}
                   <div className="relative">
                     <Avatar nome={nome} tamanho={42} />
                     <span className="absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-[#7048e8] ring-2 ring-white flex items-center justify-center" title={nomeCanal(c.channelPhone)}>
