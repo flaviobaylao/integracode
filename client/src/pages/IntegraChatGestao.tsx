@@ -18,7 +18,7 @@ const AZUL = "#3b5bdb";
 // Paleta categorica validada (dataviz): IA = azul, humano = laranja, 3o = aqua. Sem resposta = cinza neutro.
 const COR = { ia: "#257de0", humano: "#f47230", terceiro: "#00b894", sem: "#9ca3af", grade: "#eef0f4", eixo: "#6b7280" };
 const DIAS_SEMANA = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
-const CANAIS = [{ v: "", r: "Todos os números" }, { v: "1841", r: "1841 (oficial)" }, { v: "7169", r: "7169" }, { v: "2630", r: "2630" }];
+const CANAIS = [{ v: "", r: "Todos os números" }, { v: "1841", r: "1841 (oficial)" }, { v: "7169", r: "7169" }, { v: "2630", r: "2630" }, { v: "6422", r: "6422 (Letícia)" }, { v: "8875", r: "8875 (Gilmar)" }];
 
 const hojeBR = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
 const addDias = (d: string, n: number) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
