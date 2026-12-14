@@ -16,10 +16,12 @@
 // (manual ou automática). A troca vai para o histórico do cadastro e a agenda é refeita na hora;
 // visitas que a agenda nova colocaria na MESMA semana do atendimento são canceladas (ele acabou
 // de ser atendido). Varredura: 2 min depois de subir o servidor e a cada 15 min.
+import type { Express } from "express";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { logCustomerChanges } from "./customerAudit";
 import { semanaDoMesDaData } from "../shared/visitSchedule";
+import { authenticateUser } from "./authMiddleware";
 
 const rows = (r: any): any[] => (Array.isArray(r) ? r : r?.rows || []);
 const ATIVACAO = "2026-12-14";
@@ -170,11 +172,31 @@ export async function varrerSemanaQuinzenal(): Promise<number> {
   return trocados;
 }
 
+let ultimaRodada: { em: string; trocados?: number; erro?: string } | null = null;
+async function rodarRegistrando(): Promise<{ em: string; trocados?: number; erro?: string }> {
+  const em = new Date().toISOString();
+  try { const n = await varrerSemanaQuinzenal(); ultimaRodada = { em, trocados: n }; }
+  catch (e: any) { ultimaRodada = { em, erro: String(e?.message || e) }; console.warn("[semana-quinzenal] varredura:", e?.message); }
+  return ultimaRodada!;
+}
+
+/** Admin: GET mostra a última rodada; POST roda agora (para conferir sem esperar os 15 min). */
+export function registerSemanaQuinzenalAdmin(app: Express): void {
+  app.get("/api/admin/semana-quinzenal", authenticateUser, (req: any, res) => {
+    if (req.currentUser?.role !== "admin") return res.status(403).json({ message: "Só admin" });
+    res.json({ ultimaRodada });
+  });
+  app.post("/api/admin/semana-quinzenal/rodar", authenticateUser, async (req: any, res) => {
+    if (req.currentUser?.role !== "admin") return res.status(403).json({ message: "Só admin" });
+    res.json(await rodarRegistrando());
+  });
+}
+
 let iniciado = false;
 export function iniciarSemanaQuinzenal(): void {
   if (iniciado) return;
   iniciado = true;
-  const rodar = () => { varrerSemanaQuinzenal().catch((e) => console.warn("[semana-quinzenal] varredura:", e?.message)); };
+  const rodar = () => { void rodarRegistrando(); };
   setTimeout(rodar, 2 * 60 * 1000);
   setInterval(rodar, 15 * 60 * 1000);
 }
