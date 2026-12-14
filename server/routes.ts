@@ -5464,12 +5464,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // material reciclavel): vendedor, telemarketing, motorista e industria NUNCA os
   // recebem, para nao entrarem em pedido por engano.
   const PAPEIS_ITENS_INTERNOS = ['admin', 'coordinator', 'administrative'];
+  // Quem pode VENDER item de uso interno marcado como indisponivel (chaves dos destinos de Chamados).
+  const USUARIOS_LIBERADOS_ITENS_INTERNOS = ['flavio', 'lanucy'];
 
   app.get('/api/products', authenticateUser, async (req: any, res) => {
     try {
       const products = await storage.getProducts();
-      const podeVerInternos = PAPEIS_ITENS_INTERNOS.includes(req.currentUser?.role || '');
-      res.json(podeVerInternos ? products : products.filter((p: any) => p.internalOnly !== true));
+      // ITENS DE USO INTERNO MARCADOS "AINDA NAO DISPONIVEL" (dez/2026, regra do Flavio):
+      // so Flavio e Lanucy (destinos 'flavio' e 'lanucy' dos Chamados) podem lancar
+      // pedido com eles (ex.: bombonas plasticas) — e enxergam os itens internos mesmo
+      // fora dos papeis acima. Para os demais continuam "ainda nao disponivel". O flag
+      // do banco NAO muda: a tela de Produtos segue mostrando o estado real; o front
+      // so libera o item quando vem vendaLiberadaParaUsuario.
+      const uid = String(req.currentUser?.id || '');
+      let liberado = false;
+      if (uid && products.some((p: any) => p.internalOnly === true)) {
+        try {
+          const { getDestinos } = await import('./chamados-routes');
+          liberado = (await getDestinos()).some((d) => USUARIOS_LIBERADOS_ITENS_INTERNOS.includes(d.key) && d.userIds.includes(uid));
+        } catch { liberado = false; }
+      }
+      const podeVerInternos = liberado || PAPEIS_ITENS_INTERNOS.includes(req.currentUser?.role || '');
+      const visiveis: any[] = podeVerInternos ? products : products.filter((p: any) => p.internalOnly !== true);
+      if (!liberado) return res.json(visiveis);
+      res.json(visiveis.map((p: any) => (p.internalOnly === true && p.availableForSale === false)
+        ? { ...p, vendaLiberadaParaUsuario: true } : p));
     } catch (error) {
       console.error("Error fetching products:", error);
       res.status(500).json({ message: "Failed to fetch products" });
