@@ -138,6 +138,33 @@ export default function IntegraChat() {
   });
   const [selecionada, setSelecionada] = useState<string | null>(() => new URLSearchParams(window.location.search).get("c"));
   const [painelContato, setPainelContato] = useState(false);
+  // Largura da lista de conversas: arrastável pela borda (desktop), lembrada por navegador.
+  const LISTA_MIN = 260, LISTA_MAX = 720;
+  const [larguraLista, setLarguraLista] = useState<number>(() => {
+    try { const v = Number(localStorage.getItem("integrachat_largura_lista")); return v >= LISTA_MIN && v <= LISTA_MAX ? v : 340; } catch { return 340; }
+  });
+  const [arrastandoDivisor, setArrastandoDivisor] = useState(false);
+  function iniciarArraste(e: React.PointerEvent) {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = larguraLista;
+    let atual = w0;
+    setArrastandoDivisor(true);
+    const mover = (ev: PointerEvent) => {
+      const max = Math.min(LISTA_MAX, window.innerWidth - 420);
+      atual = Math.max(LISTA_MIN, Math.min(max, w0 + ev.clientX - x0));
+      setLarguraLista(atual);
+    };
+    const soltar = () => {
+      window.removeEventListener("pointermove", mover);
+      window.removeEventListener("pointerup", soltar);
+      document.body.style.cursor = ""; document.body.style.userSelect = "";
+      setArrastandoDivisor(false);
+      try { localStorage.setItem("integrachat_largura_lista", String(Math.round(atual))); } catch { }
+    };
+    document.body.style.cursor = "col-resize"; document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", mover);
+    window.addEventListener("pointerup", soltar);
+  }
   // Celular: uma tela por vez (lista OU conversa), como o WhatsApp. O botão "voltar" do
   // aparelho volta da conversa para a lista.
   const [celular, setCelular] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches);
@@ -729,7 +756,7 @@ export default function IntegraChat() {
         )}
 
         {/* LISTA DE CONVERSAS */}
-        <div className={`${celular ? (conv ? "hidden" : "w-full") : "w-[340px] shrink-0 border-r"} bg-white flex flex-col`}>
+        <div className={`${celular ? (conv ? "hidden" : "w-full") : "shrink-0 border-r"} bg-white flex flex-col`} style={celular ? undefined : { width: larguraLista }}>
           <div className={`h-14 flex items-center justify-between px-3 ${celular ? "text-white" : ""}`} style={celular ? { background: AZUL } : undefined}>
             <div className="flex items-center gap-1">
               {celular && <button onClick={() => navegar("/")} className="h-9 w-9 -ml-1 rounded-full flex items-center justify-center" title="Voltar ao Integra" data-testid="voltar-integra"><ChevronLeft className="h-5 w-5" /></button>}
@@ -834,6 +861,15 @@ export default function IntegraChat() {
             })}
           </div>
         </div>
+        {!celular && (
+          <div
+            onPointerDown={iniciarArraste}
+            onDoubleClick={() => { setLarguraLista(340); try { localStorage.removeItem("integrachat_largura_lista"); } catch { } }}
+            className={`w-1.5 -ml-1 shrink-0 cursor-col-resize z-10 transition-colors ${arrastandoDivisor ? "bg-[#3b5bdb]/40" : "hover:bg-[#3b5bdb]/25"}`}
+            title="Arraste para ajustar a largura (duplo clique volta ao padrão)"
+            data-testid="divisor-lista-conversa"
+          />
+        )}
 
         {/* CONVERSA */}
         {!conv ? (
