@@ -211,6 +211,51 @@ export function registerIntegraCaptura(app: Express) {
     }
   });
 
+  // Conversas presas em cadastro de atendente apagado/desativado (admin). aplicar=false so
+  // mostra o que faria. Regra: finalizada -> sem responsavel; aberta -> cadastro ATIVO da
+  // mesma pessoa (pelo e-mail/nome do historico); sem dono identificavel -> sem responsavel.
+  app.post("/api/integra-chat/admin/reatribuir-orfas", authenticateUser, async (req: Request, res: Response) => {
+    const u = (req as any).currentUser || (req as any).user;
+    if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
+    const aplicar = req.body?.aplicar === true;
+    try {
+      const r: any = await db.execute(sql`
+        WITH orfas AS (
+          SELECT c.id, c.assigned_agent_id, c.status::text AS status FROM chat_conversations c
+          WHERE c.assigned_agent_id IS NOT NULL AND c.assigned_agent_id <> 'chatgpt'
+            AND NOT EXISTS (SELECT 1 FROM chat_agents a WHERE a.id = c.assigned_agent_id AND a.is_active = true)),
+        quem AS (
+          SELECT DISTINCT ON (o.id) o.id, o.status,
+            lower(coalesce(ag.email, h.assigned_agent_name, '')) AS chave
+          FROM orfas o
+          LEFT JOIN chat_agents ag ON ag.id = o.assigned_agent_id
+          LEFT JOIN chat_assignment_history h ON h.conversation_id = o.id AND h.assigned_agent_id = o.assigned_agent_id
+          ORDER BY o.id, h.created_at DESC NULLS LAST)
+        SELECT q.id, q.status, q.chave,
+          (SELECT a.id FROM chat_agents a WHERE a.is_active = true AND q.chave <> ''
+             AND (lower(a.email) = q.chave OR lower(a.name) = q.chave) ORDER BY a.created_at DESC LIMIT 1) AS novo_id,
+          (SELECT a.name FROM chat_agents a WHERE a.is_active = true AND q.chave <> ''
+             AND (lower(a.email) = q.chave OR lower(a.name) = q.chave) ORDER BY a.created_at DESC LIMIT 1) AS novo_nome
+        FROM quem q`);
+      const resumo: Record<string, number> = {};
+      let n = 0;
+      for (const x of r.rows || []) {
+        const destino = String(x.status) === "resolved" ? null : (x.novo_id || null);
+        const k = destino ? String(x.novo_nome) : (String(x.status) === "resolved" ? "sem responsável (finalizada)" : "sem responsável (dono não identificado)");
+        resumo[k] = (resumo[k] || 0) + 1;
+        if (aplicar) {
+          await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = ${destino}, assigned_agent_color = NULL WHERE id = ${String(x.id)}`);
+          if (destino) await historico(String(x.id), destino, String(x.novo_nome), u?.name || "admin", "reatribuicao_cadastro_antigo");
+          n++;
+        }
+      }
+      res.json({ total: (r.rows || []).length, aplicadas: n, resumo });
+    } catch (e: any) {
+      console.error("[CAPTURA] reatribuir:", e?.message || e);
+      res.status(500).json({ error: e?.message || "falhou" });
+    }
+  });
+
   app.post("/api/integra-chat/conversations/:id/devolver-ia", authenticateUser, async (req: Request, res: Response) => {
     try {
       const u = (req as any).currentUser || (req as any).user;
