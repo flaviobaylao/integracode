@@ -87,7 +87,7 @@ async function selectElegiveis(mins: number, limit: number, minsAtendente: numbe
       AND c.customer_phone NOT LIKE '%@g.us%'
       AND coalesce(cu.tags, '') NOT LIKE '%grupo%'
       AND c.status <> 'resolved'
-      -- REGRA DO FLAVIO (14/12): finaliza depois de X min (padrao 360 = 6 h) SEM O CLIENTE
+      -- REGRA DO FLAVIO (14/12): finaliza depois de X min (padrao 120 = 2 h; Flavio, 14/12) SEM O CLIENTE
       -- FALAR — vale para toda conversa, da IA ou do atendente. Antes eram 120 min de
       -- silencio geral (60 min nas do atendente).
       AND NOT EXISTS (
@@ -199,7 +199,7 @@ export async function finalizarTick(force = false): Promise<{ ran: boolean; reas
   const waMode = await getSetting('agents_runtime_mode', 'off');
   if (waMode === 'off' && !force) return { ran: false, reason: 'canal_off', encerradas: 0, enviadas: 0, puladasTeste: 0, detalhes: [] };
 
-  const mins = Math.max(1, parseInt(await getSetting('ia_finalizar_min', '360'), 10) || 360);
+  const mins = Math.max(1, parseInt(await getSetting('ia_finalizar_min', '120'), 10) || 120);
   const despedida = (await getSetting('ia_despedida', DEFAULT_DESPEDIDA)).slice(0, 500);
   const tests = testPhones();
   // Prazo proprio da conversa em andamento com atendente (padrao 60 min).
@@ -284,7 +284,7 @@ export function registerIaFinalizar(app: any) {
     if (!guard(req)) return res.status(403).json({ error: 'forbidden' });
     const on = (await getSetting('ia_regra_finalizar_on', 'off')) === 'on';
     const waMode = await getSetting('agents_runtime_mode', 'off');
-    const mins = Math.max(1, parseInt(await getSetting('ia_finalizar_min', '360'), 10) || 360);
+    const mins = Math.max(1, parseInt(await getSetting('ia_finalizar_min', '120'), 10) || 120);
     // O 3o argumento faltava aqui: make_interval(mins => NULL) fazia a previa explodir.
     const minsAtendente = Math.max(5, parseInt(await getSetting('chat_close_atendente_min', '60'), 10) || 60);
     const rows = await selectElegiveis(mins, 50, minsAtendente);

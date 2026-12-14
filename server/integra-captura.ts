@@ -79,7 +79,7 @@ export async function encerrarResponsavel(conversationId: string): Promise<void>
   try { const { liberarIA } = await import("./ia-fila"); await liberarIA(conversationId); } catch { }
 }
 
-// FINALIZACAO POR INATIVIDADE (regra do Flavio, 14/12): 6 h sem o cliente falar -> finalizada.
+// FINALIZACAO POR INATIVIDADE (regra do Flavio, 14/12): 2 h (ia_finalizar_min) sem o cliente falar -> finalizada.
 // Guarda quem era o atendente: se o cliente voltar a escrever, a conversa cai direto nele.
 export async function marcarFinalizadaInatividade(conversationId: string): Promise<void> {
   try {
@@ -89,8 +89,8 @@ export async function marcarFinalizadaInatividade(conversationId: string): Promi
     const x = r.rows?.[0] || {};
     const at = [x.k, x.a].map((v: any) => String(v || '')).find(v => v && v !== 'chatgpt') || null;
     await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por, ultimo_atendente)
-      VALUES (${conversationId}, now(), 'auto-6h', ${at})
-      ON CONFLICT (conversation_id) DO UPDATE SET finalizada_em = now(), finalizada_por = 'auto-6h', ultimo_atendente = EXCLUDED.ultimo_atendente`);
+      VALUES (${conversationId}, now(), 'auto-inativ', ${at})
+      ON CONFLICT (conversation_id) DO UPDATE SET finalizada_em = now(), finalizada_por = 'auto-inativ', ultimo_atendente = EXCLUDED.ultimo_atendente`);
   } catch (e: any) { console.error('[FINALIZA-6H] estado', e?.message || e); }
   await encerrarResponsavel(conversationId);
 }
@@ -108,7 +108,7 @@ export async function reabrirComAtendente(conversationId: string): Promise<strin
           WHERE a1.id = e.ultimo_atendente ORDER BY (a2.id = a1.id) DESC, a2.created_at DESC LIMIT 1) AS ativo_id
       FROM integra_chat_estado e
       JOIN chat_conversations c ON c.id = e.conversation_id
-      WHERE e.conversation_id = ${conversationId} AND e.finalizada_por = 'auto-6h'
+      WHERE e.conversation_id = ${conversationId} AND e.finalizada_por = 'auto-inativ'
         AND c.assigned_agent_id IS NULL LIMIT 1`);
     const x = r.rows?.[0];
     if (!x?.ativo_id) return null;
@@ -118,7 +118,7 @@ export async function reabrirComAtendente(conversationId: string): Promise<strin
     await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = ${ag.id}, status = 'assigned', updated_at = now() WHERE id = ${conversationId}`);
     await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${'ia_transferida:' + conversationId}, ${new Date().toISOString()}, 'reabertura')
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = 'reabertura'`);
-    await db.execute(sql`UPDATE integra_chat_estado SET finalizada_por = 'auto-6h-reaberta' WHERE conversation_id = ${conversationId}`);
+    await db.execute(sql`UPDATE integra_chat_estado SET finalizada_por = 'auto-inativ-reaberta' WHERE conversation_id = ${conversationId}`);
     await historico(conversationId, String(ag.id), String(ag.name), 'sistema', 'Cliente voltou a escrever: conversa reaberta com o último atendente');
     await msgSistema(conversationId, `🔁 Cliente voltou a escrever. Conversa reaberta com ${ag.name}.`);
     return String(ag.name);
@@ -244,7 +244,7 @@ async function inatividadeTick() {
       WHERE c.status::text = 'resolved'
         AND (e.conversation_id IS NULL OR e.finalizada_em < (coalesce(c.last_message_time, c.created_at) AT TIME ZONE 'UTC'))
       ON CONFLICT (conversation_id) DO UPDATE SET finalizada_em = now(),
-        finalizada_por = CASE WHEN integra_chat_estado.finalizada_por LIKE 'auto-6h%' THEN integra_chat_estado.finalizada_por ELSE 'sincronia' END`);
+        finalizada_por = CASE WHEN integra_chat_estado.finalizada_por LIKE 'auto-inativ%' THEN integra_chat_estado.finalizada_por ELSE 'sincronia' END`);
   } catch (e: any) { console.error("[CAPTURA] varredura:", e?.message || e); }
 }
 
