@@ -765,15 +765,18 @@ async function iaComAConversa(conversationId: string): Promise<boolean> {
   return true;
 }
 
+export async function iaComAConversaPublica(conversationId: string): Promise<boolean> { return iaComAConversa(conversationId); }
+
 export type Veredito = { ok: true } | { ok: false; code: string; message: string };
 
 // Pode ESCREVER nesta conversa?
 export async function podeEnviar(conversationId: string, userId: string, role?: string): Promise<Veredito> {
   try {
     const isAdmin = role === 'admin' || role === 'coordinator';
+    // Regra do Flavio (14/12/2026): conversa com a IA so aceita atendente que CAPTURAR
+    // a conversa (botao "Capturar" no Integra Chat). Vale para todos, inclusive admin.
     if (await iaComAConversa(conversationId)) {
-      if (isAdmin && (await getSetting('ia_trava_admin', 'off')) !== 'on') return { ok: true };
-      return { ok: false, code: 'IA_ATENDENDO', message: 'A IA está atendendo este cliente. Ela libera a conversa quando o cliente pedir para falar com uma pessoa.' };
+      return { ok: false, code: 'IA_ATENDENDO', message: 'A IA está atendendo este cliente. Capture a conversa no Integra Chat para responder.' };
     }
     const r: any = await db.execute(sql`SELECT target_user_id, exclusivo, status, deadline_at FROM ia_handoff WHERE conversation_id = ${conversationId} LIMIT 1`);
     const h = r.rows?.[0];

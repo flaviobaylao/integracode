@@ -3930,6 +3930,16 @@ export function registerChatRoutes(app: Express): void {
         }
       } catch (e: any) { console.error('[CHAT-LIST] janela 24h', e?.message || e); }
 
+      // Nome do responsavel mesmo quando a conversa ficou presa num cadastro ANTIGO de
+      // atendente (desativado/recriado): usa o cadastro atual da mesma pessoa (mesmo e-mail).
+      const nomeResponsavel: Record<string, string> = {};
+      try {
+        const todos: any = await db.execute(sql`SELECT id, name, email, is_active FROM chat_agents`);
+        const ativoPorEmail: Record<string, string> = {};
+        for (const r of (todos.rows || [])) if (r.is_active && r.email) ativoPorEmail[String(r.email).toLowerCase()] = String(r.name);
+        for (const r of (todos.rows || [])) nomeResponsavel[String(r.id)] = (r.email && ativoPorEmail[String(r.email).toLowerCase()]) || String(r.name || r.email || '');
+      } catch (e: any) { console.error('[CHAT-LIST] nomes de atendentes', e?.message || e); }
+
       // Enriquecer conversas com dados relacionados
       const enrichedConversations = filteredConversations.map((conv: any) => {
         const assignedAgent = agents.find(a => a.id === conv.assignedAgentId);
@@ -3968,7 +3978,7 @@ export function registerChatRoutes(app: Express): void {
           agentId: conv.agentId,
           agentName: creatorAgent?.name,
           assignedAgentId: conv.assignedAgentId,
-          assignedAgentName: conv.assignedAgentId === 'chatgpt' ? 'ChatGPT' : assignedAgent?.name || null,
+          assignedAgentName: conv.assignedAgentId === 'chatgpt' ? 'ChatGPT' : assignedAgent?.name || (conv.assignedAgentId ? (nomeResponsavel[String(conv.assignedAgentId)] || null) : null),
           assignedAgentColor: conv.assignedAgentColor || null,
           lastAttendedAt: conv.lastAttendedAt,
           status: conv.status,

@@ -281,10 +281,18 @@ function lembrarEnvio(id: string, destino: string, texto: string) {
   if (_envios.size > 3000) { const lim = Date.now() - 6 * 3600e3; for (const [k, v] of Array.from(_envios)) if (v.em < lim) _envios.delete(k); }
 }
 async function aplicarVisto(id: string, status: number) {
-  const e = _envios.get(id);
-  if (!e) return;
   const ack = status >= 4 ? 3 : status === 3 ? 2 : status === 2 ? 1 : 0;
   if (!ack) return;
+  // 1) Pelo id da mensagem: respostas dadas pelo celular/Umbler (gravadas com external_id
+  //    'qr-<id>') e envios do Integra que guardaram o id na entrega.
+  try {
+    const r: any = await db.execute(sql`UPDATE chat_messages SET ack = GREATEST(coalesce(ack, 0), ${ack})
+      WHERE (external_id = ${'qr-' + id} OR (metadata->'delivery'->>'messageId') = ${'qr-' + id})
+        AND created_at > now() - interval '3 days' RETURNING id`);
+    if (r.rows?.length) return;
+  } catch (x: any) { console.error("[WA-QR] visto por id:", x?.message || x); }
+  const e = _envios.get(id);
+  if (!e) return;
   try {
     await db.execute(sql`UPDATE chat_messages SET ack = GREATEST(coalesce(ack, 0), ${ack}) WHERE id = (
       SELECT m.id FROM chat_messages m JOIN chat_conversations c ON c.id = m.conversation_id
@@ -412,6 +420,14 @@ export function registerWaQr(app: Express) {
   setTimeout(async () => {
     try {
       await garantirTabelas();
+      // Vistos que chegaram antes desta versao (ficam em wa_qr_eventos): aplica de novo.
+      try {
+        const ev: any = await db.execute(sql`SELECT corpo FROM wa_qr_eventos WHERE tipo = 'status' AND created_at > now() - interval '2 days' ORDER BY created_at`);
+        for (const x of ev.rows || []) {
+          const u = x.corpo || {};
+          if (u?.key?.fromMe && u?.key?.id && u?.update?.status !== undefined) await aplicarVisto(String(u.key.id), Number(u.update.status));
+        }
+      } catch (x: any) { console.error("[WA-QR] vistos antigos:", x?.message || x); }
       // Conversas gravadas com o numero sem o 9 (primeira versao da entrada pelo QR).
       await db.execute(sql`UPDATE chat_conversations SET channel_phone = '5562993227169' WHERE channel_phone = '556293227169'`).catch(() => {});
       await db.execute(sql`UPDATE chat_conversations SET channel_phone = '5562992682630' WHERE channel_phone = '556292682630'`).catch(() => {});

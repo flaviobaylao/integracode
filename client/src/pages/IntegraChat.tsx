@@ -305,7 +305,14 @@ export default function IntegraChat() {
     queryFn: async () => { const r = await fetch(`/api/integra-chat/conversations/${selecionada}/mensagens?limite=40`, { credentials: "include" }); if (!r.ok) throw new Error("Falha ao buscar mensagens"); return r.json(); },
   });
   useEffect(() => { setAntigas([]); setTemMaisAntigas(false); }, [selecionada]);
-  useEffect(() => { if (iniData) setTemMaisAntigas(!!iniData.temMais); }, [iniData]);
+  useEffect(() => {
+    if (!iniData) return;
+    setTemMaisAntigas(!!iniData.temMais);
+    // Ao abrir: vai para a última mensagem depois de desenhar (imagens mudam a altura).
+    const t1 = setTimeout(() => fimRef.current?.scrollIntoView({ block: "end" }), 50);
+    const t2 = setTimeout(() => fimRef.current?.scrollIntoView({ block: "end" }), 600);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [iniData]);
   const mensagensRaw = useMemo(() => {
     const m = new Map<string, any>();
     for (const x of antigas) m.set(x.id, x);
@@ -375,6 +382,23 @@ export default function IntegraChat() {
   const janelaTrava = !!(conv?.janela24h?.oficial && !conv?.janela24h?.aberta && conv?.janela24h?.bloqueia);
   const donoNome = iaAtendendo ? "IA de Atendimento" : (agentePorId[conv?.assignedAgentId]?.name || "outro atendente");
   const podeEnviar = !!conv && !travada && !janelaTrava;
+  // Captura da conversa da IA (regra do Flavio, 14/12): só responde quem capturar.
+  const { data: capturaData } = useQuery<any>({
+    queryKey: ["/api/integra-chat/conversations", selecionada, "captura"], enabled: !!selecionada, refetchInterval: 8000,
+    queryFn: async () => { const r = await fetch(`/api/integra-chat/conversations/${selecionada}/captura`, { credentials: "include" }); return r.ok ? r.json() : null; },
+  });
+  const capturaAtual = capturaData?.captura || null;
+  const capturadaPorMim = !!capturaAtual && String(capturaAtual.userId) === String((user as any)?.id);
+  const capturar = useMutation({
+    mutationFn: () => postar(`/api/integra-chat/conversations/${selecionada}/capturar`, {}),
+    onSuccess: () => { toast({ title: "Conversa capturada", description: "A IA saiu. Ao terminar, finalize a conversa. Sem resposta sua por 1 hora, ela volta para a IA." }); invalidar(); queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", selecionada, "captura"] }); },
+    onError: (e: any) => toast({ title: "Não capturou", description: e.message, variant: "destructive" }),
+  });
+  const devolverIA = useMutation({
+    mutationFn: () => postar(`/api/integra-chat/conversations/${selecionada}/devolver-ia`, {}),
+    onSuccess: () => { toast({ title: "Conversa devolvida para a IA" }); invalidar(); queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", selecionada, "captura"] }); },
+    onError: (e: any) => toast({ title: "Não devolveu", description: e.message, variant: "destructive" }),
+  });
   const convFinalizada = !!conv && finalizada(conv);
 
   const invalidar = () => {
@@ -787,7 +811,16 @@ export default function IntegraChat() {
                         {c.iaAtendendo && <span className="px-1.5 py-px rounded border border-violet-300 text-violet-700 text-[10px]">IA atendendo</span>}
                         {ets.slice(0, 3).map((e: any) => <span key={e.id} className="px-1.5 py-px rounded border text-[10px] truncate max-w-[90px]" style={{ borderColor: e.color || "#94a3b8", color: e.color || "#475569" }}>{e.name}</span>)}
                       </div>
-                      {at && <span title={at.name} className="h-5 w-5 rounded-full text-white text-[9px] font-semibold flex items-center justify-center" style={{ background: c.assignedAgentColor || corDe(at.name) }}>{iniciais(at.name)}</span>}
+                      {(() => {
+                        // Quem responde pela conversa: IA, o atendente atribuído ou ninguém.
+                        const nomeResp = at?.name || (c.assignedAgentName && c.assignedAgentName !== "ChatGPT" ? c.assignedAgentName : "");
+                        if (c.iaAtendendo || c.assignedAgentName === "ChatGPT") return <span className="shrink-0 px-1.5 py-px rounded-full bg-violet-100 text-violet-700 text-[10px] font-medium" title="Atendida pela IA" data-testid="responsavel">🤖 IA</span>;
+                        if (nomeResp) {
+                          const primeiro = String(nomeResp).split(/[\s@.]/)[0];
+                          return <span className="shrink-0 max-w-[110px] truncate px-1.5 py-px rounded-full text-white text-[10px] font-medium" style={{ background: c.assignedAgentColor || corDe(nomeResp) }} title={`Responsável: ${nomeResp}`} data-testid="responsavel">👤 {primeiro.charAt(0).toUpperCase() + primeiro.slice(1)}</span>;
+                        }
+                        return <span className="shrink-0 px-1.5 py-px rounded-full border border-dashed text-gray-400 text-[10px]" title="Sem atendente responsável" data-testid="responsavel">sem responsável</span>;
+                      })()}
                       <span className="text-[10px] text-gray-400 border rounded px-1 py-px">{nomeCanal(c.channelPhone) || "—"}</span>
                     </div>
                   </div>
@@ -979,8 +1012,20 @@ export default function IntegraChat() {
               {/* campo de envio */}
               <div className={`${celular ? "px-1.5 pb-1.5" : "px-4 pb-3"} shrink-0`}>
                 {travada && (
-                  <div className="mb-2 px-3 py-2 rounded-lg bg-violet-50 text-violet-800 text-xs flex items-center gap-2"><Lock className="h-3.5 w-3.5" />
-                    {iaAtendendo ? "A IA está conduzindo este atendimento. Ela libera a conversa quando o cliente pedir uma pessoa." : `Conversa em atendimento por ${donoNome}. Peça a transferência.`}
+                  <div className="mb-2 px-3 py-2 rounded-lg bg-violet-50 text-violet-800 text-xs flex items-center gap-2"><Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span className="flex-1">{iaAtendendo ? "A IA está atendendo esta conversa. Para responder, capture a conversa." : `Conversa em atendimento por ${donoNome}. Peça a transferência.`}</span>
+                    {iaAtendendo && (
+                      <button onClick={() => capturar.mutate()} disabled={capturar.isPending} data-testid="capturar"
+                        className="shrink-0 h-8 px-3 rounded-full text-white text-xs font-semibold disabled:opacity-50" style={{ background: AZUL }}>
+                        {capturar.isPending ? "Capturando…" : "Capturar conversa"}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {capturaAtual && !convFinalizada && (
+                  <div className="mb-2 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 text-xs flex items-center gap-2" data-testid="captura-info">
+                    <span className="flex-1">{capturadaPorMim ? "Você capturou esta conversa. Ao terminar, finalize. Sem resposta sua por 1 hora, ela volta para a IA." : `Capturada por ${capturaAtual.nome || "outro atendente"}.`}</span>
+                    {(capturadaPorMim || gestor) && <button onClick={() => devolverIA.mutate()} disabled={devolverIA.isPending} className="shrink-0 text-emerald-700 font-medium underline" data-testid="devolver-ia">Devolver à IA</button>}
                   </div>
                 )}
                 {convFinalizada && (
@@ -1118,7 +1163,7 @@ export default function IntegraChat() {
                   <Info rotulo="Cliente no Integra" valor={conv.customerLinked ? (conv.customerName || "Vinculado") : "Não vinculado"} />
                   <Info rotulo="Vendedor da carteira" valor={vendedorData?.sellerName || "—"} />
                   <Info rotulo="Canal" valor={nomeCanal(conv.channelPhone) || "—"} />
-                  <Info rotulo="Atendente" valor={conv.iaAtendendo ? "IA de Atendimento" : (agentePorId[conv.assignedAgentId]?.name || "Sem atendente")} />
+                  <Info rotulo="Atendente" valor={conv.iaAtendendo ? "IA de Atendimento" : (agentePorId[conv.assignedAgentId]?.name || conv.assignedAgentName || "Sem atendente")} />
                   <Info rotulo="Criada em" valor={conv.createdAt ? format(new Date(conv.createdAt), "dd/MM/yyyy HH:mm") : "—"} />
                   {conv.customerId && conv.customerLinked && (
                     <button onClick={() => navegar(`/extrato-cliente?customerId=${conv.customerId}`)} className="w-full h-8 rounded-lg border text-[#3b5bdb] font-medium hover:bg-[#eef1fb]">Abrir extrato do cliente</button>

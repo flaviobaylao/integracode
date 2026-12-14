@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
+import { registerIntegraCaptura } from "./integra-captura";
 import multer from "multer";
 import { execFile } from "child_process";
 import { promises as fs } from "fs";
@@ -148,6 +149,7 @@ async function enviarAgendadas() {
 }
 
 export function registerIntegraChat(app: Express): void {
+  registerIntegraCaptura(app);
   garantirTabelas().catch((e) => console.error("[INTEGRA-CHAT] tabelas:", e?.message || e));
   setInterval(() => { enviarAgendadas(); }, 30000);
 
@@ -286,6 +288,14 @@ export function registerIntegraChat(app: Express): void {
           VALUES (${id}, now(), ${user?.id || null})
           ON CONFLICT (conversation_id) DO UPDATE SET finalizada_em = now(), finalizada_por = EXCLUDED.finalizada_por`);
         await db.execute(sql`UPDATE chat_conversations SET status = 'resolved', updated_at = now() WHERE id = ${id}`);
+        // Finalizou: registra o atendimento de quem era o responsavel e tira o responsavel;
+        // a IA fica livre para o proximo contato do cliente.
+        try {
+          const r: any = await db.execute(sql`SELECT a.user_id FROM chat_conversations c JOIN chat_agents a ON a.id = c.assigned_agent_id WHERE c.id = ${id} LIMIT 1`);
+          const uid = r.rows?.[0]?.user_id;
+          if (uid) { const { storage } = await import("./storage"); await storage.logVirtualAttendance(id, String(uid), new Date()); }
+        } catch { }
+        try { const { encerrarResponsavel } = await import("./integra-captura"); await encerrarResponsavel(id); } catch { }
       } else {
         await db.execute(sql`DELETE FROM integra_chat_estado WHERE conversation_id = ${id}`);
         await db.execute(sql`UPDATE chat_conversations SET status = 'in-progress', updated_at = now() WHERE id = ${id} AND status = 'resolved'`);
