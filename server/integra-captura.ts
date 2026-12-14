@@ -362,9 +362,10 @@ export function registerIntegraCaptura(app: Express) {
         FROM conv v
         JOIN alvo a ON a.f8 = v.f8 AND a.ddd = v.ddd AND a.n = 1
         JOIN cli novo ON novo.id = a.id
-        LEFT JOIN cli atual ON atual.id = v.customer_id
-        WHERE coalesce(v.customer_id, '') <> novo.id
-          AND (atual.id IS NULL OR atual.is_active = false OR atual.f8 <> v.f8)
+        -- So conversa ja ligada a um cliente do Integra (as ligadas so ao contato do chat nao sao erro).
+        JOIN cli atual ON atual.id = v.customer_id
+        WHERE v.customer_id <> novo.id
+          AND (atual.is_active = false OR atual.f8 <> v.f8)
         ORDER BY v.ult DESC NULLS LAST
         LIMIT 500`);
       const linhas = (r.rows || []).map((x: any) => ({
