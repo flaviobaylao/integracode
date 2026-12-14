@@ -29,6 +29,13 @@
   ],
   "shortcuts": [
     {
+      "name": "Integra Chat",
+      "short_name": "Chat",
+      "description": "Conversas do WhatsApp da Honest",
+      "url": "/chat?utm_source=pwa_shortcut",
+      "icons": [{ "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    },
+    {
       "name": "Meus Cards",
       "short_name": "Cards",
       "description": "Ver cards de visita do dia",
