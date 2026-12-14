@@ -814,9 +814,10 @@ export default function IntegraChat() {
                 <button onClick={fecharConversa} className={`text-gray-500 hover:text-gray-700 ${celular ? "h-9 w-9 flex items-center justify-center shrink-0" : ""}`} data-testid="voltar-lista"><ChevronLeft className={celular ? "h-6 w-6" : "h-4 w-4"} /></button>
                 <Avatar nome={nomeConversa(conv)} tamanho={34} />
                 <div className={`min-w-0 ${celular ? "flex-1" : ""}`} onClick={() => { if (celular) setPainelContato(true); }}>
-                  <div className="font-semibold truncate">{nomeConversa(conv)}</div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
-                    <span>{formatarFone(conv.customerPhone)}</span><span>·</span><span>{nomeCanal(conv.channelPhone)}</span>
+                  <div className="font-semibold truncate leading-tight">{nomeConversa(conv)}</div>
+                  <div className={`flex items-center gap-1.5 text-[11px] text-gray-500 ${celular ? "whitespace-nowrap overflow-hidden" : ""}`}>
+                    <span className="truncate">{formatarFone(conv.customerPhone)}</span><span>·</span><span className="truncate">{nomeCanal(conv.channelPhone)}</span>
+                    {!celular && <>
                     {(etiquetasPorConversa[conv.id] || []).map(id => etiquetaPorId[id]).filter(Boolean).map((e: any) =>
                       <span key={e.id} className="px-1.5 rounded border text-[10px]" style={{ borderColor: e.color, color: e.color }}>{e.name}</span>)}
                     <Popover>
@@ -838,6 +839,7 @@ export default function IntegraChat() {
                         </div>
                       </PopoverContent>
                     </Popover>
+                    </>}
                   </div>
                 </div>
                 {!celular && <div className="flex-1" />}
