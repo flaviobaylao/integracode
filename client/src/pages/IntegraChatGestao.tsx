@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, LineChart, Line,
+  ResponsiveContainer, ComposedChart, Bar, Line, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
 } from "recharts";
 import { Loader2, RefreshCw, ArrowLeft, MessageSquare, Clock, ShoppingCart, Users, Eye, AlertTriangle } from "lucide-react";
 import { useTableSort, SortableTh, exportSheetsToExcel, ExportExcelButton } from "@/lib/tableTools";
@@ -73,6 +73,165 @@ const DicaTooltip = ({ active, payload, label, formato }: any) => {
   );
 };
 
+// ── Graficos mutaveis ────────────────────────────────────────────────────────
+// Cada grafico troca de forma (empilhado, lado a lado, linhas, area) e esconde/mostra
+// series clicando na legenda. Cores seguem a SERIE (nunca a posicao): esconder uma
+// nao repinta as outras.
+type TipoGrafico = "empilhado" | "lado" | "linha" | "area";
+type Serie = { key: string; nome: string; cor: string };
+const TIPOS: { v: TipoGrafico; r: string }[] = [
+  { v: "empilhado", r: "Empilhado" }, { v: "lado", r: "Lado a lado" }, { v: "linha", r: "Linhas" }, { v: "area", r: "Área" },
+];
+
+function SeletorTipo({ valor, onChange, permitidos }: { valor: TipoGrafico; onChange: (t: TipoGrafico) => void; permitidos?: TipoGrafico[] }) {
+  return (
+    <div className="inline-flex rounded-lg border bg-white overflow-hidden text-[11px]">
+      {TIPOS.filter(t => !permitidos || permitidos.includes(t.v)).map(t => (
+        <button key={t.v} onClick={() => onChange(t.v)} className={`px-2 h-7 ${valor === t.v ? "text-white" : "text-gray-600 hover:bg-gray-50"}`}
+          style={valor === t.v ? { background: AZUL } : undefined}>{t.r}</button>
+      ))}
+    </div>
+  );
+}
+
+function GraficoMutavel({ dados, xKey, series, tipoInicial = "empilhado", formato, eixoY, altura = 256, onClicarX, permitidos, horizontal, ocultasIniciais }: {
+  dados: any[]; xKey: string; series: Serie[]; tipoInicial?: TipoGrafico; formato?: (v: number) => string; eixoY?: (v: number) => string;
+  altura?: number; onClicarX?: (linha: any) => void; permitidos?: TipoGrafico[]; horizontal?: boolean; ocultasIniciais?: string[];
+}) {
+  const [tipo, setTipo] = useState<TipoGrafico>(tipoInicial);
+  const [ocultas, setOcultas] = useState<Set<string>>(new Set(ocultasIniciais || []));
+  const alternar = (k: string) => setOcultas(o => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const visiveis = series.filter(sr => !ocultas.has(sr.key));
+  const ultima = visiveis[visiveis.length - 1]?.key;
+  const eixoCat = { dataKey: xKey, tick: { fontSize: 11, fill: COR.eixo }, tickLine: false, axisLine: false, interval: "preserveStartEnd" as const };
+  const eixoVal = { tick: { fontSize: 11, fill: COR.eixo }, tickLine: false, axisLine: false, width: 52, tickFormatter: eixoY || ((v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 100) / 10}k` : String(v))) };
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex flex-wrap gap-1.5">
+          {series.map(sr => (
+            <button key={sr.key} onClick={() => alternar(sr.key)} title={ocultas.has(sr.key) ? "Mostrar" : "Esconder"}
+              className={`flex items-center gap-1.5 h-6 px-2 rounded-full border text-[11px] ${ocultas.has(sr.key) ? "text-gray-400 bg-white line-through" : "text-gray-700 bg-gray-50"}`}>
+              <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: ocultas.has(sr.key) ? "#d1d5db" : sr.cor }} />{sr.nome}
+            </button>
+          ))}
+        </div>
+        <SeletorTipo valor={tipo} onChange={setTipo} permitidos={permitidos} />
+      </div>
+      <div style={{ height: horizontal ? Math.max(altura, dados.length * 26 + 40) : altura }}>
+        <ResponsiveContainer>
+          <ComposedChart data={dados} layout={horizontal ? "vertical" : "horizontal"} barCategoryGap="22%"
+            onClick={(e: any) => onClicarX && e?.activePayload?.[0]?.payload && onClicarX(e.activePayload[0].payload)}>
+            <CartesianGrid stroke={COR.grade} vertical={!!horizontal} horizontal={!horizontal} />
+            {horizontal ? <><XAxis type="number" {...eixoVal} /><YAxis type="category" {...eixoCat} width={140} interval={0} /></>
+              : <><XAxis {...eixoCat} /><YAxis {...eixoVal} /></>}
+            <Tooltip content={<DicaTooltip formato={formato} />} cursor={{ fill: "rgba(59,91,219,0.06)" }} />
+            {visiveis.map(sr => {
+              if (tipo === "linha") return <Line key={sr.key} dataKey={sr.key} name={sr.nome} stroke={sr.cor} strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />;
+              if (tipo === "area") return <Area key={sr.key} dataKey={sr.key} name={sr.nome} stroke={sr.cor} fill={sr.cor} fillOpacity={0.18} strokeWidth={2} stackId="a" connectNulls isAnimationActive={false} />;
+              const topo = tipo === "lado" || sr.key === ultima;
+              return <Bar key={sr.key} dataKey={sr.key} name={sr.nome} fill={sr.cor} stroke="#fff" strokeWidth={1}
+                stackId={tipo === "empilhado" ? "b" : undefined} isAnimationActive={false} maxBarSize={horizontal ? 22 : 40}
+                radius={topo ? (horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0]) : 0} />;
+            })}
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+// Catalogo do "Monte seu grafico": medidas disponiveis em cada corte.
+type Corte = "tempo" | "canal" | "atendente" | "cliente" | "hora" | "semana";
+const CORTES: { v: Corte; r: string }[] = [
+  { v: "tempo", r: "Período (dia/semana/mês)" }, { v: "canal", r: "Número" }, { v: "atendente", r: "Atendente" },
+  { v: "cliente", r: "Cliente (top 15)" }, { v: "hora", r: "Hora do dia" }, { v: "semana", r: "Dia da semana" },
+];
+type Medida = { k: string; r: string; cortes: Corte[]; fmt?: "brl" | "tempo" | "pct" };
+const MEDIDAS: Medida[] = [
+  { k: "recebidas", r: "Mensagens de clientes", cortes: ["tempo", "canal", "cliente", "hora", "semana"] },
+  { k: "ia", r: "Enviadas pela IA", cortes: ["tempo", "canal", "cliente"] },
+  { k: "humano", r: "Enviadas por atendentes", cortes: ["tempo", "canal", "cliente"] },
+  { k: "avisos", r: "Avisos e disparos", cortes: ["tempo", "canal"] },
+  { k: "conversas", r: "Conversas", cortes: ["tempo", "canal", "atendente"] },
+  { k: "novas", r: "Conversas novas", cortes: ["tempo"] },
+  { k: "turnos", r: "Turnos de atendimento", cortes: ["tempo", "canal", "cliente"] },
+  { k: "respIa", r: "Respondidos pela IA", cortes: ["tempo", "canal"] },
+  { k: "respHumano", r: "Respondidos por atendente", cortes: ["tempo", "canal"] },
+  { k: "semResposta", r: "Sem resposta", cortes: ["tempo", "canal", "cliente"] },
+  { k: "pctSem", r: "% sem resposta", cortes: ["tempo", "canal"], fmt: "pct" },
+  { k: "medHumanoMin", r: "1ª resposta atendente (min)", cortes: ["tempo"] },
+  { k: "medIaMin", r: "1ª resposta IA (min)", cortes: ["tempo"] },
+  { k: "medMin", r: "1ª resposta mediana (min)", cortes: ["atendente"] },
+  { k: "mensagens", r: "Mensagens do atendente", cortes: ["atendente"] },
+  { k: "turnosRespondidos", r: "Turnos respondidos", cortes: ["atendente"] },
+  { k: "pedidosChat", r: "Pedidos de clientes do chat", cortes: ["tempo"] },
+  { k: "pedidosIa", r: "Pedidos da IA", cortes: ["tempo"] },
+  { k: "pedidos", r: "Pedidos", cortes: ["atendente"] },
+  { k: "valorChat", r: "R$ clientes do chat", cortes: ["tempo"], fmt: "brl" },
+  { k: "valorIa", r: "R$ pedidos da IA", cortes: ["tempo"], fmt: "brl" },
+  { k: "valor", r: "R$ pedidos", cortes: ["atendente"], fmt: "brl" },
+  { k: "capturas", r: "Capturas da IA", cortes: ["tempo"] },
+  { k: "devolvidasIa", r: "Devolvidas à IA", cortes: ["tempo"] },
+  { k: "finalizada_manual", r: "Finalizadas pelo atendente", cortes: ["tempo"] },
+  { k: "finalizada_auto", r: "Finalizadas por inatividade", cortes: ["tempo"] },
+  { k: "pctLidas", r: "% lidas pelo cliente", cortes: ["tempo"], fmt: "pct" },
+];
+// Ordem fixa de cores por posicao NA LISTA DE MEDIDAS ESCOLHIDAS (no maximo 4).
+const CORES_SERIES = [COR.ia, COR.humano, COR.terceiro, "#7c3aed"];
+
+function MonteSeuGrafico({ dias, rotulo, data }: { dias: any[]; rotulo: (d: string) => string; data: any }) {
+  const [corte, setCorte] = useState<Corte>("tempo");
+  const [medidas, setMedidas] = useState<string[]>(["recebidas", "turnos"]);
+  const disponiveis = MEDIDAS.filter(m => m.cortes.includes(corte));
+  const escolhidas = medidas.filter(k => disponiveis.some(m => m.k === k)).slice(0, 4);
+  const trocarCorte = (c: Corte) => {
+    setCorte(c);
+    const d = MEDIDAS.filter(m => m.cortes.includes(c)).map(m => m.k);
+    const ficam = medidas.filter(k => d.includes(k));
+    setMedidas(ficam.length ? ficam : [d[0]]);
+  };
+  const alternar = (k: string) => setMedidas(ms => ms.includes(k) ? ms.filter(x => x !== k) : [...ms.filter(x => disponiveis.some(m => m.k === x)), k].slice(-4));
+
+  const linhas: any[] = useMemo(() => {
+    const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
+    if (corte === "tempo") return dias.map(d => ({ ...d, x: rotulo(d.dia), pctSem: pct(d.semResposta || 0, d.turnos || 0), pctLidas: pct(d.lidas || 0, d.rastreadas || 0) }));
+    if (corte === "canal") return (data?.canais || []).map((c: any) => ({ ...c, x: c.canal, pctSem: pct(c.semResposta, c.turnos) }));
+    if (corte === "atendente") return (data?.atendentes || []).map((a: any) => ({ ...a, x: a.nome, medMin: a.medSeg == null ? null : Math.round(a.medSeg / 6) / 10 })).slice(0, 15);
+    if (corte === "cliente") return (data?.clientes || []).slice(0, 15).map((c: any) => ({ ...c, x: c.contato ? `${c.nome} · ${c.contato}` : c.nome }));
+    const g: Record<number, number> = {};
+    for (const h of data?.heatmap || []) { const k = corte === "hora" ? h.hora : h.dow; g[k] = (g[k] || 0) + h.n; }
+    if (corte === "hora") return Array.from({ length: 24 }, (_, h) => ({ x: `${h}h`, recebidas: g[h] || 0 }));
+    return DIAS_SEMANA.map((d, i) => ({ x: d, recebidas: g[i + 1] || 0 }));
+  }, [corte, dias, data, rotulo]);
+
+  const fmtDe = (k: string) => { const f = MEDIDAS.find(m => m.k === k)?.fmt; return f === "brl" ? brl : f === "pct" ? (v: number) => (v == null ? "—" : `${v}%`) : int; };
+  const series: Serie[] = escolhidas.map((k, i) => ({ key: k, nome: MEDIDAS.find(m => m.k === k)?.r || k, cor: CORES_SERIES[i] }));
+  const horizontal = corte === "atendente" || corte === "cliente";
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <span className="text-[12px] text-gray-500">Ver por</span>
+        <select value={corte} onChange={e => trocarCorte(e.target.value as Corte)} className="h-8 border rounded-lg px-2 bg-white text-[12px]">
+          {CORTES.map(c => <option key={c.v} value={c.v}>{c.r}</option>)}
+        </select>
+        <span className="text-[12px] text-gray-500 ml-2">Medidas (até 4)</span>
+        <div className="flex flex-wrap gap-1">
+          {disponiveis.map(m => (
+            <button key={m.k} onClick={() => alternar(m.k)}
+              className={`h-7 px-2 rounded-lg border text-[11px] ${escolhidas.includes(m.k) ? "text-white border-transparent" : "bg-white text-gray-600"}`}
+              style={escolhidas.includes(m.k) ? { background: AZUL } : undefined}>{m.r}</button>
+          ))}
+        </div>
+      </div>
+      {series.length > 1 && new Set(escolhidas.map(k => MEDIDAS.find(m => m.k === k)?.fmt || "n")).size > 1 &&
+        <p className="text-[11px] text-amber-700 mb-2">As medidas escolhidas têm unidades diferentes (quantidade, R$, %, minutos) e dividem o mesmo eixo — para comparar, prefira uma de cada vez.</p>}
+      <GraficoMutavel key={corte + escolhidas.join(",")} dados={linhas} xKey="x" series={series} tipoInicial={corte === "tempo" ? "linha" : "lado"}
+        formato={series.length === 1 ? fmtDe(series[0].key) : undefined} horizontal={horizontal} altura={300} />
+    </div>
+  );
+}
+
 export default function IntegraChatGestao() {
   const [, navegar] = useLocation();
   const hoje = hojeBR();
@@ -80,8 +239,12 @@ export default function IntegraChatGestao() {
   const [ate, setAte] = useState(hoje);
   const [canal, setCanal] = useState("");
   const [diaAberto, setDiaAberto] = useState<string>(hoje);
+  const [agrupar, setAgrupar] = useState<"dia" | "semana" | "mes">("dia");
 
-  const chave = `/api/integra-chat/gestao?de=${de}&ate=${ate}&canal=${canal}`;
+  const chave = `/api/integra-chat/gestao?de=${de}&ate=${ate}&canal=${canal}&agrupar=${agrupar}`;
+  const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const rotulo = useMemo(() => (d: string) => agrupar === "mes" ? `${MESES[Number(d.slice(5, 7)) - 1]}/${d.slice(2, 4)}` : agrupar === "semana" ? `sem ${diaCurto(d)}` : diaCurto(d), [agrupar]);
+  const porQuando = agrupar === "mes" ? "por mês" : agrupar === "semana" ? "por semana" : "por dia";
   const { data, isLoading, isFetching, error, refetch } = useQuery<any>({ queryKey: [chave], staleTime: 60_000 });
   const chaveDia = `/api/integra-chat/gestao/dia?dia=${diaAberto}&canal=${canal}`;
   const { data: dataDia, isFetching: carregandoDia } = useQuery<any>({ queryKey: [chaveDia], staleTime: 60_000 });
@@ -94,10 +257,10 @@ export default function IntegraChatGestao() {
 
   const r = data?.resumo || {};
   const dias: any[] = useMemo(() => (data?.dias || []).map((d: any) => ({
-    ...d, rotulo: diaCurto(d.dia),
+    ...d, rotulo: rotulo(d.dia),
     medIaMin: d.medIaSeg == null ? null : Math.round(d.medIaSeg / 6) / 10,
     medHumanoMin: d.medHumanoSeg == null ? null : Math.round(d.medHumanoSeg / 6) / 10,
-  })), [data]);
+  })), [data, rotulo]);
 
   // Heatmap dia da semana x hora (mensagens de clientes).
   const heat = useMemo(() => {
@@ -164,6 +327,9 @@ export default function IntegraChatGestao() {
             <select value={canal} onChange={e => setCanal(e.target.value)} className="h-8 border rounded-lg px-2 bg-white">
               {CANAIS.map(c => <option key={c.v} value={c.v}>{c.r}</option>)}
             </select>
+            <select value={agrupar} onChange={e => setAgrupar(e.target.value as any)} className="h-8 border rounded-lg px-2 bg-white" title="Agrupar os gráficos de tempo">
+              <option value="dia">Por dia</option><option value="semana">Por semana</option><option value="mes">Por mês</option>
+            </select>
             <button onClick={() => refetch()} className="h-8 w-8 rounded-lg border bg-white flex items-center justify-center" title="Atualizar">
               <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
             </button>
@@ -186,71 +352,31 @@ export default function IntegraChatGestao() {
             <Tile icone={ShoppingCart} titulo="Pedidos ligados ao chat" valor={brl((r.valorChat || 0) + (r.valorIa || 0))} sub={`${int(r.pedidosChat)} de clientes do chat (${brl(r.valorChat)}) · ${int(r.pedidosIa)} feitos pela IA (${brl(r.valorIa)})`} />
           </div>
 
-          {/* Atendimentos por dia */}
+          {/* Graficos de tempo — cada um troca de forma e esconde series pela legenda */}
           <div className="grid xl:grid-cols-2 gap-4">
-            <Cartao titulo="Turnos por dia — quem respondeu" sub="Cada vez que o cliente escreve depois de uma resposta nossa. Clique num dia para ver o detalhe.">
-              <div className="h-64">
-                <ResponsiveContainer>
-                  <BarChart data={dias} barCategoryGap="25%" onClick={(e: any) => e?.activePayload?.[0]?.payload?.dia && setDiaAberto(e.activePayload[0].payload.dia)}>
-                    <CartesianGrid stroke={COR.grade} vertical={false} />
-                    <XAxis dataKey="rotulo" tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-                    <YAxis tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} allowDecimals={false} width={32} />
-                    <Tooltip content={<DicaTooltip />} cursor={{ fill: "rgba(59,91,219,0.06)" }} />
-                    <Legend iconType="square" wrapperStyle={{ fontSize: 12 }} />
-                    <Bar dataKey="respIa" name="IA" stackId="t" fill={COR.ia} stroke="#fff" strokeWidth={1} />
-                    <Bar dataKey="respHumano" name="Atendente" stackId="t" fill={COR.humano} stroke="#fff" strokeWidth={1} />
-                    <Bar dataKey="semResposta" name="Sem resposta" stackId="t" fill={COR.sem} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+            <Cartao titulo={`Turnos ${porQuando} — quem respondeu`} sub={agrupar === "dia" ? "Cada vez que o cliente escreve depois de uma resposta nossa. Clique num dia para ver o detalhe." : "Cada vez que o cliente escreve depois de uma resposta nossa."}>
+              <GraficoMutavel dados={dias} xKey="rotulo" tipoInicial="empilhado"
+                series={[{ key: "respIa", nome: "IA", cor: COR.ia }, { key: "respHumano", nome: "Atendente", cor: COR.humano }, { key: "semResposta", nome: "Sem resposta", cor: COR.sem }]}
+                onClicarX={agrupar === "dia" ? (l: any) => setDiaAberto(l.dia) : undefined} />
             </Cartao>
-            <Cartao titulo="Tempo da 1ª resposta por dia (mediana, minutos)" sub="Do cliente escrever até a primeira resposta nossa.">
-              <div className="h-64">
-                <ResponsiveContainer>
-                  <LineChart data={dias}>
-                    <CartesianGrid stroke={COR.grade} vertical={false} />
-                    <XAxis dataKey="rotulo" tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-                    <YAxis tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} width={32} />
-                    <Tooltip content={<DicaTooltip formato={(v: number) => (v == null ? "—" : `${v} min`)} />} />
-                    <Legend iconType="plainline" wrapperStyle={{ fontSize: 12 }} />
-                    <Line dataKey="medHumanoMin" name="Atendente" stroke={COR.humano} strokeWidth={2} dot={{ r: 3 }} connectNulls />
-                    <Line dataKey="medIaMin" name="IA" stroke={COR.ia} strokeWidth={2} dot={{ r: 3 }} connectNulls />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
+            <Cartao titulo={`Tempo da 1ª resposta ${porQuando} (mediana, minutos)`} sub="Do cliente escrever até a primeira resposta nossa.">
+              <GraficoMutavel dados={dias} xKey="rotulo" tipoInicial="linha" permitidos={["linha", "lado", "area"]}
+                formato={(v: number) => (v == null ? "—" : `${v} min`)}
+                series={[{ key: "medHumanoMin", nome: "Atendente", cor: COR.humano }, { key: "medIaMin", nome: "IA", cor: COR.ia }]} />
             </Cartao>
-            <Cartao titulo="Mensagens por dia" sub="Recebidas de clientes e enviadas por nós (avisos e disparos à parte).">
-              <div className="h-64">
-                <ResponsiveContainer>
-                  <BarChart data={dias} barCategoryGap="25%">
-                    <CartesianGrid stroke={COR.grade} vertical={false} />
-                    <XAxis dataKey="rotulo" tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-                    <YAxis tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} allowDecimals={false} width={36} />
-                    <Tooltip content={<DicaTooltip />} cursor={{ fill: "rgba(59,91,219,0.06)" }} />
-                    <Legend iconType="square" wrapperStyle={{ fontSize: 12 }} />
-                    <Bar dataKey="recebidas" name="Dos clientes" fill={COR.terceiro} radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="ia" name="IA" stackId="e" fill={COR.ia} stroke="#fff" strokeWidth={1} />
-                    <Bar dataKey="humano" name="Atendentes" stackId="e" fill={COR.humano} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+            <Cartao titulo={`Mensagens ${porQuando}`} sub="Recebidas de clientes e enviadas por nós. Avisos/disparos começam escondidos — clique na legenda para mostrar.">
+              <GraficoMutavel dados={dias} xKey="rotulo" tipoInicial="linha" ocultasIniciais={["avisos"]}
+                series={[{ key: "recebidas", nome: "Dos clientes", cor: COR.terceiro }, { key: "ia", nome: "IA", cor: COR.ia }, { key: "humano", nome: "Atendentes", cor: COR.humano }, { key: "avisos", nome: "Avisos/disparos", cor: COR.sem }]} />
             </Cartao>
-            <Cartao titulo="Pedidos ligados ao chat por dia (R$)" sub="Feitos pela IA, e pedidos de clientes que escreveram no chat nas 24 h anteriores.">
-              <div className="h-64">
-                <ResponsiveContainer>
-                  <BarChart data={dias} barCategoryGap="25%">
-                    <CartesianGrid stroke={COR.grade} vertical={false} />
-                    <XAxis dataKey="rotulo" tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-                    <YAxis tick={{ fontSize: 11, fill: COR.eixo }} tickLine={false} axisLine={false} width={52} tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(v))} />
-                    <Tooltip content={<DicaTooltip formato={brl} />} cursor={{ fill: "rgba(59,91,219,0.06)" }} />
-                    <Legend iconType="square" wrapperStyle={{ fontSize: 12 }} />
-                    <Bar dataKey="valorIa" name="Feitos pela IA" stackId="p" fill={COR.ia} stroke="#fff" strokeWidth={1} />
-                    <Bar dataKey="valorChat" name="Clientes do chat" stackId="p" fill={COR.humano} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+            <Cartao titulo={`Pedidos ligados ao chat ${porQuando} (R$)`} sub="Feitos pela IA, e pedidos de clientes que escreveram no chat nas 24 h anteriores.">
+              <GraficoMutavel dados={dias} xKey="rotulo" tipoInicial="empilhado" formato={brl}
+                series={[{ key: "valorIa", nome: "Feitos pela IA", cor: COR.ia }, { key: "valorChat", nome: "Clientes do chat", cor: COR.humano }]} />
             </Cartao>
           </div>
+
+          <Cartao titulo="Monte seu gráfico" sub="Escolha o corte e as medidas. Respeita o período, o número e o agrupamento escolhidos lá em cima.">
+            <MonteSeuGrafico dias={dias} rotulo={rotulo} data={data} />
+          </Cartao>
 
           <div className="grid xl:grid-cols-3 gap-4">
             {/* Heatmap */}

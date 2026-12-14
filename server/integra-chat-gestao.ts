@@ -96,7 +96,18 @@ function lerFiltros(req: Request) {
   // No maximo 120 dias por consulta.
   if (addDias(de, 120) < ate) de = addDias(ate, -120);
   const canal = String(req.query.canal || "").replace(/\D/g, "").slice(-4);
-  return { de, ate, canal };
+  const agrupar = (["semana", "mes"].includes(String(req.query.agrupar)) ? String(req.query.agrupar) : "dia") as Agrupar;
+  return { de, ate, canal, agrupar };
+}
+
+// Agrupamento do eixo do tempo (dia, semana comecando na segunda, mes). O mesmo no SQL e no JS.
+type Agrupar = "dia" | "semana" | "mes";
+const BUCKET = (ag: Agrupar, expr: string) =>
+  ag === "semana" ? `date_trunc('week', ${expr})::date::text` : ag === "mes" ? `date_trunc('month', ${expr})::date::text` : `(${expr})::date::text`;
+function bucketJS(ag: Agrupar, dia: string): string {
+  if (ag === "mes") return dia.slice(0, 8) + "01";
+  if (ag === "semana") { const x = new Date(dia + "T12:00:00Z"); const dow = (x.getUTCDay() + 6) % 7; return addDias(dia, -dow); }
+  return dia;
 }
 
 // Pedidos do periodo: da IA e "do chat" (cliente escreveu nas 24 h antes).
@@ -135,11 +146,12 @@ export function registerIntegraChatGestao(app: Express) {
   garantirIndice();
 
   app.get("/api/integra-chat/gestao", authenticateUser, requireRole(PAPEIS), async (req: Request, res: Response) => {
-    const { de, ate, canal } = lerFiltros(req);
+    const { de, ate, canal, agrupar } = lerFiltros(req);
     const W = "WITH " + base(de, ate, canal);
+    const B = (expr: string) => BUCKET(agrupar, expr);
     try {
       const [porDia, turnosDia, porHora, porCanal, porAtendente, respAtendente, porCliente, tipos, pedidos, eventos, portas, novas] = await Promise.all([
-        q(`${W} SELECT tl::date::text AS dia,
+        q(`${W} SELECT ${B("tl")} AS dia,
               count(DISTINCT cid) AS conversas,
               count(DISTINCT cid) FILTER (WHERE quem = 'cliente') AS conversas_cliente,
               count(*) FILTER (WHERE quem = 'cliente') AS recebidas,
@@ -149,7 +161,7 @@ export function registerIntegraChatGestao(app: Express) {
               count(*) FILTER (WHERE quem IN ('ia','humano') AND ack >= 3) AS lidas,
               count(*) FILTER (WHERE quem IN ('ia','humano') AND ack >= 1) AS rastreadas
             FROM m GROUP BY 1 ORDER BY 1`),
-        q(`${W} SELECT tl::date::text AS dia, count(*) AS turnos,
+        q(`${W} SELECT ${B("tl")} AS dia, count(*) AS turnos,
               count(*) FILTER (WHERE quem = 'ia') AS resp_ia,
               count(*) FILTER (WHERE quem = 'humano') AS resp_humano,
               count(*) FILTER (WHERE quem IS NULL AND t < now() AT TIME ZONE 'UTC' - interval '30 minutes') AS sem_resposta,
@@ -197,18 +209,18 @@ export function registerIntegraChatGestao(app: Express) {
         q(`${W} SELECT mt AS tipo, count(*) AS n FROM m WHERE quem = 'cliente' GROUP BY 1 ORDER BY 2 DESC`),
         q(pedidosSql(de, ate, canal)),
         q(`WITH lim AS (SELECT (DATE '${de}'::timestamp AT TIME ZONE '${TZ}') AS lo, (DATE '${addDias(ate, 1)}'::timestamp AT TIME ZONE '${TZ}') AS hi)
-            SELECT 'historico' AS fonte, coalesce(h.reason, 'sem motivo') AS tipo, ((h.created_at AT TIME ZONE 'UTC') AT TIME ZONE '${TZ}')::date::text AS dia, count(*) AS n
+            SELECT 'historico' AS fonte, coalesce(h.reason, 'sem motivo') AS tipo, ${B(`((h.created_at AT TIME ZONE 'UTC') AT TIME ZONE '${TZ}')`)} AS dia, count(*) AS n
               FROM chat_assignment_history h, lim WHERE (h.created_at AT TIME ZONE 'UTC') >= lim.lo AND (h.created_at AT TIME ZONE 'UTC') < lim.hi GROUP BY 1, 2, 3
             UNION ALL
             SELECT 'estado', CASE WHEN e.finalizada_por LIKE 'auto-inativ%' THEN 'finalizada_auto'
                                   WHEN e.finalizada_por IN ('sincronia','carga-inicial') THEN 'finalizada_outra'
                                   ELSE 'finalizada_manual' END,
-                   (e.finalizada_em AT TIME ZONE '${TZ}')::date::text, count(*)
+                   ${B(`(e.finalizada_em AT TIME ZONE '${TZ}')`)}, count(*)
               FROM integra_chat_estado e, lim WHERE e.finalizada_em >= lim.lo AND e.finalizada_em < lim.hi GROUP BY 1, 2, 3`).catch(() => []),
         q(`SELECT porta, count(*) AS n FROM ia_trilha
             WHERE criado_at >= (DATE '${de}'::timestamp AT TIME ZONE '${TZ}') AND criado_at < (DATE '${addDias(ate, 1)}'::timestamp AT TIME ZONE '${TZ}')
             GROUP BY 1 ORDER BY 2 DESC`).catch(() => []),
-        q(`SELECT ((c.created_at AT TIME ZONE 'UTC') AT TIME ZONE '${TZ}')::date::text AS dia, count(*) AS n
+        q(`SELECT ${B(`((c.created_at AT TIME ZONE 'UTC') AT TIME ZONE '${TZ}')`)} AS dia, count(*) AS n
             FROM chat_conversations c
             WHERE c.created_at >= (DATE '${de}'::timestamp AT TIME ZONE '${TZ}') AT TIME ZONE 'UTC'
               AND c.created_at < (DATE '${addDias(ate, 1)}'::timestamp AT TIME ZONE '${TZ}') AT TIME ZONE 'UTC'
@@ -220,7 +232,7 @@ export function registerIntegraChatGestao(app: Express) {
       // Junta tudo por dia (todos os dias do periodo, inclusive os zerados).
       const num = (v: any) => Number(v || 0);
       const dias: any[] = [];
-      for (let d = de; d <= ate; d = addDias(d, 1)) dias.push({ dia: d });
+      for (let d = de; d <= ate; d = addDias(d, 1)) { const b = bucketJS(agrupar, d); if (!dias.length || dias[dias.length - 1].dia !== b) dias.push({ dia: b }); }
       const porD: Record<string, any> = Object.fromEntries(dias.map(x => [x.dia, x]));
       for (const r of porDia) Object.assign(porD[r.dia] || {}, { conversas: num(r.conversas), conversasCliente: num(r.conversas_cliente), recebidas: num(r.recebidas), ia: num(r.ia), humano: num(r.humano), avisos: num(r.avisos), lidas: num(r.lidas), rastreadas: num(r.rastreadas) });
       for (const r of turnosDia) Object.assign(porD[r.dia] || {}, { turnos: num(r.turnos), respIa: num(r.resp_ia), respHumano: num(r.resp_humano), semResposta: num(r.sem_resposta), aguardando: num(r.aguardando), medIaSeg: r.med_ia == null ? null : Math.round(r.med_ia), medHumanoSeg: r.med_humano == null ? null : Math.round(r.med_humano), p90HumanoSeg: r.p90_humano == null ? null : Math.round(r.p90_humano) });
@@ -228,7 +240,7 @@ export function registerIntegraChatGestao(app: Express) {
       const pedIa = pedidos.filter((p: any) => p.da_ia);
       const pedChat = pedidos.filter((p: any) => !p.da_ia && p.cid);
       for (const p of pedidos) {
-        const d = porD[p.dia]; if (!d) continue;
+        const d = porD[bucketJS(agrupar, String(p.dia))]; if (!d) continue;
         if (p.da_ia) { d.pedidosIa = (d.pedidosIa || 0) + 1; d.valorIa = (d.valorIa || 0) + num(p.valor); }
         else { d.pedidosChat = (d.pedidosChat || 0) + 1; d.valorChat = (d.valorChat || 0) + num(p.valor); }
       }
@@ -259,7 +271,7 @@ export function registerIntegraChatGestao(app: Express) {
       for (const p of pedChat) { const k = String(p.vendedor || "?"); vendasPorVendedor[k] = vendasPorVendedor[k] || { n: 0, v: 0 }; vendasPorVendedor[k].n++; vendasPorVendedor[k].v += num(p.valor); }
 
       res.json({
-        filtros: { de, ate, canal: canal || null },
+        filtros: { de, ate, canal: canal || null, agrupar },
         resumo: {
           clientesQueEscreveram: num(clientesUnicos.n),
           conversasNovas: soma("novas"),
