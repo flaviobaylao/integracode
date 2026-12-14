@@ -126,6 +126,28 @@ export async function reabrirComAtendente(conversationId: string): Promise<strin
   } catch (e: any) { console.error('[REABRE-ATENDENTE]', e?.message || e); return null; }
 }
 
+// Captura (torna a conversa "privada" do atendente): ele assume, a IA sai.
+// Usada pelo botao Capturar e pela acao em massa "Tornar conversa privada".
+export async function capturarConversa(id: string, userId: string): Promise<{ ok: boolean; status?: number; error?: string; nome?: string }> {
+  await garantirTabela();
+  const ag = await agenteDoUsuario(userId);
+  if (!ag) return { ok: false, status: 403, error: "Seu usuário não é atendente do chat (Telemarketing → Agentes)." };
+  const atual = await capturaDe(id);
+  if (atual && String(atual.user_id) !== String(userId)) {
+    return { ok: false, status: 409, error: `Conversa já capturada por ${atual.agent_nome || "outro atendente"}.` };
+  }
+  await db.execute(sql`INSERT INTO integra_chat_captura (conversation_id, user_id, agent_id, agent_nome, capturada_em)
+    VALUES (${id}, ${userId}, ${ag.id}, ${ag.name}, now())
+    ON CONFLICT (conversation_id) DO UPDATE SET user_id = EXCLUDED.user_id, agent_id = EXCLUDED.agent_id, agent_nome = EXCLUDED.agent_nome, capturada_em = now()`);
+  await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = ${ag.id},
+    status = CASE WHEN status::text = 'resolved' THEN status ELSE 'in-progress' END, last_attended_at = now(), updated_at = now() WHERE id = ${id}`);
+  await db.execute(sql`DELETE FROM system_settings WHERE key = ${'ia_devolvida:' + id}`);
+  try { const { humanoAssumiu } = await import("./ia-fila"); await humanoAssumiu(id, userId); } catch { }
+  await historico(id, ag.id, ag.name, ag.name, "captura");
+  await msgSistema(id, `[Integra Chat] ${ag.name} capturou a conversa e assumiu o atendimento.`);
+  return { ok: true, nome: ag.name };
+}
+
 async function agenteDoUsuario(userId: string): Promise<{ id: string; name: string; color: string | null } | null> {
   try {
     const r: any = await db.execute(sql`SELECT id, name FROM chat_agents WHERE user_id = ${userId} AND is_active = true ORDER BY created_at DESC LIMIT 1`);
@@ -265,26 +287,11 @@ export function registerIntegraCaptura(app: Express) {
 
   app.post("/api/integra-chat/conversations/:id/capturar", authenticateUser, async (req: Request, res: Response) => {
     try {
-      await garantirTabela();
-      const id = String(req.params.id);
       const u = (req as any).currentUser || (req as any).user;
       if (!u?.id) return res.status(401).json({ error: "Faça login" });
-      const ag = await agenteDoUsuario(String(u.id));
-      if (!ag) return res.status(403).json({ error: "Seu usuário não é atendente do chat (Telemarketing → Agentes)." });
-      const atual = await capturaDe(id);
-      if (atual && String(atual.user_id) !== String(u.id)) {
-        return res.status(409).json({ error: `Conversa já capturada por ${atual.agent_nome || "outro atendente"}.` });
-      }
-      await db.execute(sql`INSERT INTO integra_chat_captura (conversation_id, user_id, agent_id, agent_nome, capturada_em)
-        VALUES (${id}, ${String(u.id)}, ${ag.id}, ${ag.name}, now())
-        ON CONFLICT (conversation_id) DO UPDATE SET user_id = EXCLUDED.user_id, agent_id = EXCLUDED.agent_id, agent_nome = EXCLUDED.agent_nome, capturada_em = now()`);
-      await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = ${ag.id},
-        status = CASE WHEN status::text = 'resolved' THEN status ELSE 'in-progress' END, last_attended_at = now(), updated_at = now() WHERE id = ${id}`);
-      await db.execute(sql`DELETE FROM system_settings WHERE key = ${'ia_devolvida:' + id}`);
-      try { const { humanoAssumiu } = await import("./ia-fila"); await humanoAssumiu(id, String(u.id)); } catch { }
-      await historico(id, ag.id, ag.name, ag.name, "captura");
-      await msgSistema(id, `[Integra Chat] ${ag.name} capturou a conversa e assumiu o atendimento.`);
-      res.json({ success: true, nome: ag.name });
+      const r = await capturarConversa(String(req.params.id), String(u.id));
+      if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+      res.json({ success: true, nome: r.nome });
     } catch (e: any) {
       console.error("[CAPTURA] capturar:", e?.message || e);
       res.status(500).json({ error: "Não foi possível capturar" });
