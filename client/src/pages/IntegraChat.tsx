@@ -407,7 +407,9 @@ export default function IntegraChat() {
   const gestor = (user as any)?.role === "admin" || (user as any)?.role === "coordinator";
   const donoOnline = !!conv?.assignedAgentId && online.some((a: any) => a.id === conv.assignedAgentId);
   const iaAtendendo = !!conv?.iaAtendendo;
-  const travada = iaAtendendo || (!gestor && !!conv?.assignedAgentId && conv.assignedAgentId !== "chatgpt" && conv.assignedAgentId !== meuAgenteId && donoOnline);
+  // Regra 14/12/2026: qualquer atendente pode interromper a IA (quem escreve assume). A tag
+  // da cadeia de entrada (dono/rodízio avisado) também não trava ninguém.
+  const travada = !conv?.tagCadeia && (!gestor && !!conv?.assignedAgentId && conv.assignedAgentId !== "chatgpt" && conv.assignedAgentId !== meuAgenteId && donoOnline);
   const janelaTrava = !!(conv?.janela24h?.oficial && !conv?.janela24h?.aberta && conv?.janela24h?.bloqueia);
   const donoNome = iaAtendendo ? "IA de Atendimento" : (agentePorId[conv?.assignedAgentId]?.name || "outro atendente");
   const podeEnviar = !!conv && !travada && !janelaTrava;
@@ -846,10 +848,10 @@ export default function IntegraChat() {
                       {(() => {
                         // Quem responde pela conversa: IA, o atendente atribuído ou ninguém.
                         const nomeResp = at?.name || (c.assignedAgentName && c.assignedAgentName !== "ChatGPT" ? c.assignedAgentName : "");
-                        if (c.iaAtendendo || c.assignedAgentName === "ChatGPT") return <span className="shrink-0 px-1.5 py-px rounded-full bg-violet-100 text-violet-700 text-[10px] font-medium" title="Atendida pela IA" data-testid="responsavel">🤖 IA</span>;
+                        if ((c.iaAtendendo && !(c.tagCadeia && nomeResp)) || c.assignedAgentName === "ChatGPT") return <span className="shrink-0 px-1.5 py-px rounded-full bg-violet-100 text-violet-700 text-[10px] font-medium" title="Atendida pela IA" data-testid="responsavel">🤖 IA</span>;
                         if (nomeResp) {
                           const primeiro = String(nomeResp).split(/[\s@.]/)[0];
-                          return <span className="shrink-0 max-w-[110px] truncate px-1.5 py-px rounded-full text-white text-[10px] font-medium" style={{ background: c.assignedAgentColor || corDe(nomeResp) }} title={`Responsável: ${nomeResp}`} data-testid="responsavel">👤 {primeiro.charAt(0).toUpperCase() + primeiro.slice(1)}</span>;
+                          return <span className="shrink-0 max-w-[110px] truncate px-1.5 py-px rounded-full text-white text-[10px] font-medium" style={{ background: c.assignedAgentColor || corDe(nomeResp) }} title={c.tagCadeia ? `Aguardando ${nomeResp} — a IA está atendendo enquanto isso` : `Responsável: ${nomeResp}`} data-testid="responsavel">{c.tagCadeia ? "⏳" : "👤"} {primeiro.charAt(0).toUpperCase() + primeiro.slice(1)}</span>;
                         }
                         return <span className="shrink-0 px-1.5 py-px rounded-full border border-dashed text-gray-400 text-[10px]" title="Sem atendente responsável" data-testid="responsavel">sem responsável</span>;
                       })()}
@@ -1061,6 +1063,11 @@ export default function IntegraChat() {
                         {capturar.isPending ? "Capturando…" : "Capturar conversa"}
                       </button>
                     )}
+                  </div>
+                )}
+                {!travada && iaAtendendo && !convFinalizada && (
+                  <div className="mb-2 px-3 py-1.5 rounded-lg bg-violet-50 text-violet-800 text-xs flex items-center gap-2" data-testid="aviso-ia-atendendo">
+                    <span>🤖</span><span className="flex-1">A IA está atendendo{conv?.tagCadeia && conv?.assignedAgentName ? ` (aguardando ${conv.assignedAgentName})` : ""}. Se você responder, assume a conversa e a IA sai.</span>
                   </div>
                 )}
                 {capturaAtual && !convFinalizada && (
