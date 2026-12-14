@@ -601,6 +601,24 @@ export async function handoffParaHumano(conversationId: string, phone: string, m
     // Contato para o atendente chamar. Vem formatado no aviso; `ig:` nunca e contato.
     const contato = await contatoParaAtendente(conversationId, phone);
 
+    // Numero exclusivo de vendedor: o pedido de atendimento vai SO para o dono do numero.
+    const excl = await donoExclusivo(conversationId);
+    if (excl) {
+      await atribuir(conversationId, excl.agent_id);
+      await db.execute(sql`INSERT INTO ia_handoff (conversation_id, customer_phone, owner_user_id, target_user_id, target_agent_id, exclusivo, motivo, status, notified_at, deadline_at)
+        VALUES (${conversationId}, ${phone}, ${excl.user_id}, ${excl.user_id}, ${excl.agent_id}, true, ${motivo || null}, 'waiting', now(), NULL)
+        ON CONFLICT (conversation_id) DO UPDATE SET customer_phone = EXCLUDED.customer_phone, owner_user_id = EXCLUDED.owner_user_id,
+          target_user_id = EXCLUDED.target_user_id, target_agent_id = EXCLUDED.target_agent_id, exclusivo = true,
+          motivo = EXCLUDED.motivo, status = 'waiting', notified_at = now(), deadline_at = NULL,
+          answered_at = NULL, updated_at = now()`);
+      await marcarTransferida(conversationId);
+      await msgSistema(conversationId, `[IA] Aguardando atendimento de ${excl.name} (número exclusivo).`);
+      await avisarAtendente(excl.phone, excl.name, cliente, true, contato);
+      await pushUsuario(excl.user_id, conversationId, `Cliente pediu atendimento: ${cliente}`, 'Número exclusivo — aguardando você');
+      console.log(`[IA-FILA] conv=${conversationId} -> ${excl.name} (numero exclusivo)`);
+      return { ok: true, alvo: excl.name, exclusivo: true };
+    }
+
     const owner = await donoDaCarteira(phone);
 
     // Sabado, domingo ou feriado: ninguem para assumir agora. A conversa fica marcada
@@ -756,6 +774,19 @@ async function donoComAgente(phone: string): Promise<{ user_id: string; agent_id
   return { user_id: owner, agent_id: String(a.agent_id), name: a.name, phone: phoneU };
 }
 
+// Numero exclusivo de vendedor (6422 Leticia, 8875 Gilmar): o "dono" da conversa e o dono do
+// numero, sempre — nao entra rodizio nem escalacao para outros atendentes.
+async function donoExclusivo(conversationId: string): Promise<{ user_id: string; agent_id: string; name: string; phone: string | null } | null> {
+  try {
+    const { agenteDoDono } = await import('./canal-exclusivo');
+    const a = await agenteDoDono(conversationId);
+    if (!a) return null;
+    let phoneU: string | null = null;
+    try { const x: any = await db.execute(sql`SELECT phone FROM users WHERE id = ${a.userId} LIMIT 1`); phoneU = x.rows?.[0]?.phone || null; } catch {}
+    return { user_id: a.userId, agent_id: a.id, name: a.name, phone: phoneU };
+  } catch { return null; }
+}
+
 async function pushUsuario(userId: string | null, conversationId: string, titulo: string, corpo: string): Promise<void> {
   if (!userId) return;
   try { const { avisarUsuario } = await import('./integra-push'); await avisarUsuario(userId, conversationId, titulo, corpo); } catch {}
@@ -782,6 +813,7 @@ async function gravarCadeia(conversationId: string, phone: string, owner: string
 
 /** Escalacao imediata (Flavio, Cinthia, Lanusse) — usada quando ninguem do rodizio esta online ou o rodizio venceu. */
 async function escalarCadeia(conversationId: string, phone: string, motivoTxt: string): Promise<string[]> {
+  { const ex = await donoExclusivo(conversationId); if (ex) return [ex.name]; } // numero exclusivo: fica com o dono
   const chefes = await escalacao();
   const cli = await nomeDoCliente(conversationId);
   const contato = await contatoParaAtendente(conversationId, phone);
@@ -798,6 +830,7 @@ async function escalarCadeia(conversationId: string, phone: string, motivoTxt: s
 
 /** Passa a conversa para o proximo da primeira linha ONLINE (rodizio). Sem ninguem online -> escalacao. */
 async function rodizioCadeia(conversationId: string, phone: string, owner: string | null, motivoTxt: string): Promise<string> {
+  { const ex = await donoExclusivo(conversationId); if (ex) return ex.name; } // numero exclusivo: fica com o dono
   const minutos = Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15);
   const equipe = await primeiraLinha();
   const daVez = await proximoDaVez(equipe);
@@ -832,8 +865,18 @@ export async function iniciarCadeiaEntrada(conversationId: string, phone: string
     const minutos = Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15);
     const cli = await nomeDoCliente(conversationId);
     const contato = await contatoParaAtendente(conversationId, fone);
-    const dono = fone.startsWith('ig:') ? null : await donoComAgente(fone);
     const util = await ehDiaUtil();
+    const excl = await donoExclusivo(conversationId);
+    if (excl) {
+      // Sem prazo: nao sobe para rodizio nem coordenacao — o numero e so do dono.
+      await atribuir(conversationId, excl.agent_id);
+      await gravarCadeia(conversationId, fone, excl.user_id, excl, util ? 'waiting' : 'proximo_dia_util', 'exclusivo', null);
+      await msgSistema(conversationId, `[Integra Chat] Número exclusivo de ${excl.name} — avisado(a). A IA está atendendo até ${excl.name} responder.`);
+      await avisarPendente(excl, conversationId, cli, contato, 'dono');
+      console.log(`[CADEIA] ${conversationId} -> numero exclusivo de ${excl.name}`);
+      return { etapa: 'exclusivo', alvo: excl.name };
+    }
+    const dono = fone.startsWith('ig:') ? null : await donoComAgente(fone);
 
     if (dono) {
       await atribuir(conversationId, dono.agent_id);
@@ -935,6 +978,7 @@ export type Veredito = { ok: true } | { ok: false; code: string; message: string
 // Pode ESCREVER nesta conversa?
 export async function podeEnviar(conversationId: string, userId: string, role?: string): Promise<Veredito> {
   try {
+    { const { podeNoCanal } = await import('./canal-exclusivo'); const v = await podeNoCanal(conversationId, userId, role); if (!v.ok) return { ok: false, code: 'NUMERO_EXCLUSIVO', message: v.message || 'Conversa de número exclusivo.' }; }
     const isAdmin = role === 'admin' || role === 'coordinator';
     // Regra do Flavio (14/12/2026): conversa com a IA so aceita atendente que CAPTURAR
     // a conversa (botao "Capturar" no Integra Chat). Vale para todos, inclusive admin.
@@ -961,6 +1005,7 @@ export async function podeEnviar(conversationId: string, userId: string, role?: 
 // (acompanhar a conversa da IA e util; escrever nela e que nao pode).
 export async function podeLer(conversationId: string, userId: string, role?: string): Promise<Veredito> {
   try {
+    { const { podeNoCanal } = await import('./canal-exclusivo'); const v = await podeNoCanal(conversationId, userId, role); if (!v.ok) return { ok: false, code: 'NUMERO_EXCLUSIVO', message: v.message || 'Conversa de número exclusivo.' }; }
     const isAdmin = role === 'admin' || role === 'coordinator' || role === 'administrative';
     if (isAdmin) return { ok: true };
     const r: any = await db.execute(sql`SELECT target_user_id, exclusivo, status, deadline_at FROM ia_handoff WHERE conversation_id = ${conversationId} LIMIT 1`);

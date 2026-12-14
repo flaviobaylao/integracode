@@ -260,7 +260,8 @@ export default function IntegraChat() {
   const nomeCanal = (fone?: string | null) => {
     if (!fone) return "";
     const c = canais.find((x: any) => String(x.phone).replace(/\D/g, "") === String(fone).replace(/\D/g, ""));
-    return c?.nome || `…${String(fone).slice(-4)}`;
+    const fixos: Record<string, string> = { "6422": "LETÍCIA 6422", "8875": "GILMAR 8875" }; // numeros exclusivos (QR, fora do Umbler)
+    return c?.nome || fixos[String(fone).replace(/\D/g, "").slice(-4)] || `…${String(fone).slice(-4)}`;
   };
   // chat_conversations.last_message_time vem 3h deslocado; a previa da ultima mensagem tem a hora certa.
   const horaConversa = (c: any) => previews[c.id]?.createdAt || c.lastMessageTime || c.createdAt;
@@ -596,8 +597,15 @@ export default function IntegraChat() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/chat/conversation-labels"] }),
     onError: (e: any) => toast({ title: "Etiquetas não salvas", description: e.message, variant: "destructive" }),
   });
+  // Numeros exclusivos (6422/8875) que este usuario pode usar para iniciar conversa.
+  const { data: meusNumeros } = useQuery<any>({ queryKey: ["/api/chat/meus-numeros"], staleTime: 300000 });
+  const [novoNumero, setNovoNumero] = useState<string>("");
+  useEffect(() => {
+    const ns = meusNumeros?.numeros || [];
+    if (ns.length === 1 && !["admin", "administrative", "coordinator"].includes(String((user as any)?.role || ""))) setNovoNumero(ns[0].telefone);
+  }, [meusNumeros]);
   const novaConversa = useMutation({
-    mutationFn: () => postar("/api/chat/conversations/start", { customerPhone: novoFone.replace(/\D/g, ""), customerName: novoNome || `Cliente ${novoFone}` }),
+    mutationFn: () => postar("/api/chat/conversations/start", { customerPhone: novoFone.replace(/\D/g, ""), customerName: novoNome || `Cliente ${novoFone}`, ...(novoNumero ? { channelPhone: novoNumero } : {}) }),
     onSuccess: (d: any) => {
       setNovaAberta(false); setNovoFone(""); setNovoNome("");
       queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] });
@@ -813,6 +821,12 @@ export default function IntegraChat() {
                 <div className="font-semibold">Nova conversa</div>
                 <input className="w-full border rounded-lg px-3 py-2" placeholder="Telefone com DDD" value={novoFone} onChange={e => setNovoFone(e.target.value)} data-testid="nova-fone" />
                 <input className="w-full border rounded-lg px-3 py-2" placeholder="Nome (opcional)" value={novoNome} onChange={e => setNovoNome(e.target.value)} />
+                {(meusNumeros?.numeros || []).length > 0 && (
+                  <select className="w-full border rounded-lg px-3 py-2 bg-white" value={novoNumero} onChange={e => setNovoNumero(e.target.value)} data-testid="nova-numero">
+                    <option value="">Número padrão da Honest</option>
+                    {(meusNumeros.numeros as any[]).map((n: any) => <option key={n.canal} value={n.telefone}>Número {n.canal} ({n.dono})</option>)}
+                  </select>
+                )}
                 <button disabled={novoFone.replace(/\D/g, "").length < 10 || novaConversa.isPending} onClick={() => novaConversa.mutate()}
                   className="w-full h-9 rounded-lg text-white font-medium disabled:opacity-50" style={{ background: AZUL }}>
                   {novaConversa.isPending ? "Abrindo…" : "Iniciar conversa"}

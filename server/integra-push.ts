@@ -90,7 +90,17 @@ export async function avisarMensagemCliente(conversationId: string, texto: strin
     const alvos: any = await db.execute(sql`SELECT id, user_id, endpoint, p256dh, auth FROM push_inscricoes
       WHERE (${c.resp_user || ""} <> '' AND user_id = ${c.resp_user || ""})
          OR (modo = 'todas' AND ${iaAtende ? "nao" : "sim"} = 'sim')`);
-    const rows = (alvos.rows || []) as any[];
+    let rows = (alvos.rows || []) as any[];
+    // Numero exclusivo de vendedor: so o dono e admin/administrativo recebem.
+    try {
+      const ce = await import("./canal-exclusivo");
+      const ex = await ce.exclusividadeDaConversa(conversationId);
+      if (ex && rows.length) {
+        const ur: any = await db.execute(sql`SELECT id, role FROM users WHERE id IN (${sql.join(rows.map((x: any) => sql`${String(x.user_id)}`), sql`, `)})`);
+        const papel: Record<string, string> = Object.fromEntries((ur.rows || []).map((u: any) => [String(u.id), String(u.role || "")]));
+        rows = rows.filter((x: any) => String(x.user_id) === ex.donoUserId || ce.PAPEIS_LIVRES.includes(papel[String(x.user_id)] || ""));
+      }
+    } catch { }
     if (!rows.length) return;
     // Rajada: no maximo 1 aviso a cada 20 s por conversa (o tag ja substitui o anterior).
     const agora = Date.now();

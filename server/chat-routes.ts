@@ -875,6 +875,8 @@ export async function sendUmblerTalkText(toPhone: string, text: string, fromPhon
     const { enviarPeloQr } = await import('./wa-qr');
     const rq = await enviarPeloQr(_from || '5562992682630', digits, { texto: text });
     if (rq) return rq;
+    // Numero exclusivo de vendedor so existe pelo QR: desconectado, a mensagem NAO sai por outro numero.
+    try { const { canalExclusivoDoTelefone } = await import('./canal-exclusivo'); if (canalExclusivoDoTelefone(_from)) return { success: false, error: 'numero_exclusivo_desconectado' }; } catch {}
   }
   const cfg = await resolveUmblerTalkConfig();
   if ('error' in cfg) return { success: false, error: 'Umbler Talk config: ' + cfg.error };
@@ -936,6 +938,7 @@ export async function sendUmblerTalkMedia(toPhone: string, fileUrl: string, capt
     const { enviarPeloQr } = await import('./wa-qr');
     const rq = await enviarPeloQr(fromPhoneOverride || '5562992682630', digits, { url: fileUrl, legenda: caption });
     if (rq) return rq;
+    try { const { canalExclusivoDoTelefone } = await import('./canal-exclusivo'); if (canalExclusivoDoTelefone(fromPhoneOverride)) return { success: false, error: 'numero_exclusivo_desconectado' }; } catch {}
   }
   const cfg = await resolveUmblerTalkConfig();
   if ('error' in cfg) return { success: false, error: 'Umbler Talk config: ' + cfg.error };
@@ -1373,6 +1376,21 @@ export function registerChatRoutes(app: Express): void {
     try {
       const { customerPhone, customerName } = req.body;
       const currentUser = (req as any).currentUser;
+      // Numero de saida escolhido (numeros exclusivos 6422/8875). Sem escolha, o dono de um
+      // numero exclusivo inicia pelo proprio numero.
+      let _numeroEscolhido: string | null = null;
+      try {
+        const ce = await import('./canal-exclusivo');
+        const meus = await ce.numerosDoUsuario(currentUser?.id, currentUser?.role);
+        const pedido = String(req.body?.channelPhone || '').replace(/\D/g, '');
+        if (pedido) {
+          const ok = meus.find(n => n.telefone.slice(-8) === pedido.slice(-8));
+          if (ce.canalExclusivoDoTelefone(pedido) && !ok) return res.status(403).json({ error: 'Você não pode iniciar conversa por este número.' });
+          if (ok) _numeroEscolhido = ok.telefone;
+        } else if (meus.length === 1 && !ce.PAPEIS_LIVRES.includes(String(currentUser?.role || ''))) {
+          _numeroEscolhido = meus[0].telefone;
+        }
+      } catch (e: any) { console.error('[START-CONVERSATION] numero', e?.message || e); }
       
       console.log(`🚀 [START-CONVERSATION] Requisição recebida:`, {
         phone: customerPhone,
@@ -1434,7 +1452,16 @@ export function registerChatRoutes(app: Express): void {
       // Conversa ABERTA PELO ATENDENTE: o cliente nao escreveu, entao nao ha canal de
       // entrada para espelhar. Carimba o canal de saida configurado (canal_saida_padrao)
       // para que ela e todas as respostas seguintes fiquem no MESMO numero.
+      // Conversa ja existente em numero exclusivo de OUTRO vendedor: nao pode ser tomada.
       try {
+        const { podeNoCanal } = await import('./canal-exclusivo');
+        const v = await podeNoCanal(conversation.id, currentUser?.id, currentUser?.role);
+        if (!v.ok) return res.status(403).json({ error: v.message });
+      } catch {}
+      if (_numeroEscolhido) {
+        await db.execute(sql`UPDATE chat_conversations SET channel_phone = ${_numeroEscolhido}, last_inbound_channel = NULL WHERE id = ${conversation.id}`).catch(() => {});
+        console.log(`📤 [START-CONVERSATION] Conversa pelo numero ${_numeroEscolhido}`);
+      } else try {
         const _saida = await canalSaidaPadrao();
         if (_saida) {
           await db.execute(sql`UPDATE chat_conversations SET channel_phone = ${_saida} WHERE id = ${conversation.id} AND (channel_phone IS NULL OR channel_phone = '')`);
@@ -2420,6 +2447,21 @@ export function registerChatRoutes(app: Express): void {
      } catch (e: any) { console.error('[CANAL-ESPELHO] erro', e?.message || e); }
    }
 
+   // Conversa feita pelo CELULAR de um numero exclusivo (vendedor escreveu primeiro, pelo
+   // proprio WhatsApp): a conversa passa a ser desse numero — so o dono ve e responde.
+   if (isFromMe && (data as any).__humanoCelular && (data as any).__channelPhone) {
+     try {
+       const { canalExclusivoDoTelefone } = await import('./canal-exclusivo');
+       const _cp = String((data as any).__channelPhone).replace(/\D/g, '');
+       if (canalExclusivoDoTelefone(_cp)) {
+         await db.execute(sql`UPDATE chat_conversations SET channel_phone = ${_cp} WHERE id = ${conversation.id}`);
+         const { agenteDoDono } = await import('./canal-exclusivo');
+         const ag = await agenteDoDono(conversation.id);
+         if (ag) await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = ${ag.id}, last_attended_at = now() WHERE id = ${conversation.id} AND (assigned_agent_id IS NULL OR assigned_agent_id = 'chatgpt')`);
+       }
+     } catch (e: any) { console.error('[CANAL-ESPELHO] celular', e?.message || e); }
+   }
+
    if (!isFromMe && (data as any).__channelId === 'ajqNf-Vjp4yjcaJf') {
      try {
        await db.execute(sql`UPDATE chat_conversations SET last_inbound_channel='oficial_1841', window_open_until = now() + interval '24 hours' WHERE id = ${conversation.id}`);
@@ -2607,6 +2649,8 @@ export function registerChatRoutes(app: Express): void {
       if (!isFromMe) {
         debugInfo.steps.push('10a-ai-trigger');
         try {
+          // Numero exclusivo: se a conversa estava com outro atendente, passa para o dono do numero.
+          try { const { garantirDonoNaConversa } = await import('./canal-exclusivo'); await garantirDonoNaConversa(conversation.id); } catch (e: any) { console.error('[WEBHOOK-AI] numero exclusivo', e?.message || e); }
           const currentConversation = await storage.getChatConversation(conversation.id);
           const nomeUp = (identifiedName || '').toUpperCase();
           if (nomeUp.includes('SPAM') || nomeUp.includes('GRUPO')) {
@@ -3868,6 +3912,16 @@ export function registerChatRoutes(app: Express): void {
           filteredConversations = conversations.filter(c => !c.assignedAgentId && !c.agentId);
         }
       }
+      // 📵 Numeros exclusivos de vendedor (6422 Leticia, 8875 Gilmar): o dono ve TODAS as
+      // conversas do seu numero (inclusive as que a IA esta atendendo) e ninguem mais ve —
+      // so admin/administrativo.
+      try {
+        const ce = await import('./canal-exclusivo');
+        const doNumero = await ce.filtrarListaPorCanal(conversations.filter((c: any) => ce.canalExclusivoDoTelefone(c.channelPhone)), currentUser?.id, currentUser?.role);
+        const ja = new Set(filteredConversations.map((c: any) => c.id));
+        filteredConversations = await ce.filtrarListaPorCanal(filteredConversations, currentUser?.id, currentUser?.role);
+        for (const c of doNumero) if (!ja.has(c.id)) filteredConversations.push(c);
+      } catch (e: any) { console.error('[CHAT] numero exclusivo', e?.message || e); }
 
       // 🤖 Quais conversas estao COM A IA agora (para o ChatCenter pintar o card).
       // Uma consulta so: front-line ligado + IA ligada + conversa nao transferida.
