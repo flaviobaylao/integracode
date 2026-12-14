@@ -451,6 +451,47 @@ export function registerWaQr(app: Express) {
     } catch (e: any) { console.error("[WA-QR] religar:", e?.message || e); }
   }, 15000);
 
+  // VIGIA DAS CONEXOES (teste de 14/12: o 2630 caiu as 16h02 e ninguem soube ate as 20h40).
+  // Numero que teve movimento nas ultimas 24 h e esta fora ha mais de 10 min -> avisa o gestor
+  // por WhatsApp (saindo por um numero que esteja no ar), no maximo 1 vez a cada 3 h por numero.
+  const foraDesde = new Map<string, number>();
+  setInterval(async () => {
+    try {
+      const agora = Date.now();
+      const uso: any = await db.execute(sql`SELECT sessao, max(created_at) AS ult FROM wa_qr_eventos
+        WHERE created_at > now() - interval '24 hours' GROUP BY sessao`);
+      const ultimo: Record<string, string> = Object.fromEntries((uso.rows || []).map((x: any) => [String(x.sessao), String(x.ult)]));
+      for (const nome of NOMES) {
+        const st = sessoes.get(nome)?.estado || "desconectado";
+        if (st === "conectado") { foraDesde.delete(nome); continue; }
+        if (!ultimo[nome]) continue; // numero sem uso: nao incomoda
+        if (!foraDesde.has(nome)) foraDesde.set(nome, agora);
+        if (agora - (foraDesde.get(nome) || agora) < 10 * 60 * 1000) continue;
+        const chave = "wa_qr_alerta:" + nome;
+        const v: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = ${chave} LIMIT 1`);
+        const t = v.rows?.[0]?.value ? new Date(String(v.rows[0].value)).getTime() : 0;
+        if (t && agora - t < 3 * 3600 * 1000) continue;
+        await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${chave}, ${new Date().toISOString()}, 'wa-qr')
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+        const ult = new Date(ultimo[nome]).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+        const texto = `⚠️ *Integra Chat*: o número final *${nome}* está DESCONECTADO (último movimento ${ult}). Mensagens de clientes nesse número não estão chegando.\n\nVerifique o celular dele (ligado, com internet, WhatsApp aberto) e, se preciso, reconecte em Integra Chat → Conexões do WhatsApp → ${nome} → Gerar QR code.`;
+        try {
+          // Sai por outro numero QR que esteja no ar (nao pelo que caiu); sem nenhum, vai pelo padrao.
+          const vivo = NOMES.find(n => n !== nome && sessoes.get(n)?.estado === "conectado" && !["6422", "8875"].includes(n));
+          let de: string | undefined;
+          if (vivo) { const d = String(sessoes.get(vivo)?.numero || "").replace(/^55/, ""); de = "55" + (d.length === 10 ? d.slice(0, 2) + "9" + d.slice(2) : d); }
+          const cfg: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'gestor_whatsapp' LIMIT 1`);
+          const csv = String(cfg.rows?.[0]?.value || "5562995782812");
+          const { sendUmblerTalkText } = await import("./chat-routes");
+          for (const to of csv.split(",").map(x => x.replace(/\D/g, "")).filter(x => x.length >= 10)) {
+            const r = await sendUmblerTalkText(to, texto, de);
+            console.log(`[WA-QR] alerta ${nome} desconectado -> ${to}: ${r?.success ? "ok" : r?.error}`);
+          }
+        } catch (e: any) { console.error("[WA-QR] alerta:", e?.message || e); }
+      }
+    } catch (e: any) { console.error("[WA-QR] vigia:", e?.message || e); }
+  }, 5 * 60 * 1000);
+
   app.get("/api/wa-qr/status", authenticateUser, async (req: Request, res: Response) => {
     if (!soAdmin(req, res)) return;
     await garantirTabelas().catch(() => {});

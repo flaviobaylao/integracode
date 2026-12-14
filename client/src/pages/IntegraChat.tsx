@@ -218,6 +218,7 @@ export default function IntegraChat() {
   const [retomadaLabel, setRetomadaLabel] = useState("");
   const [retomadaParams, setRetomadaParams] = useState<string[]>([]);
   const fimRef = useRef<HTMLDivElement>(null);
+  const coladoNoFim = useRef(true);
   const arquivoRef = useRef<HTMLInputElement>(null);
   const textoRef = useRef<HTMLTextAreaElement>(null);
 
@@ -377,6 +378,7 @@ export default function IntegraChat() {
     if (!iniData) return;
     setTemMaisAntigas(!!iniData.temMais);
     // Ao abrir: vai para a última mensagem depois de desenhar (imagens mudam a altura).
+    coladoNoFim.current = true;
     const t1 = setTimeout(() => fimRef.current?.scrollIntoView({ block: "end" }), 50);
     const t2 = setTimeout(() => fimRef.current?.scrollIntoView({ block: "end" }), 600);
     return () => { clearTimeout(t1); clearTimeout(t2); };
@@ -916,7 +918,15 @@ export default function IntegraChat() {
           )}
           <div className="flex-1 overflow-y-auto" data-testid="lista-conversas" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && qtdLista < lista.length) setQtdLista(q => q + 150); }}>
             {carregandoLista && <div className="p-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
-            {!carregandoLista && lista.length === 0 && <div className="p-6 text-center text-gray-400 text-xs">Nenhuma conversa aqui</div>}
+            {!carregandoLista && lista.length === 0 && <div className="p-6 text-center text-gray-400 text-xs">
+              Nenhuma conversa aqui
+              {/* A busca vale para a aba aberta: avisa quando o que foi buscado esta em outra aba. */}
+              {busca.trim() && (["entrada", "esperando", "finalizados"] as const).filter(a => a !== aba && contagem[a] > 0).map(a => (
+                <button key={a} onClick={() => setAba(a as any)} className="block mx-auto mt-2 text-[#3b5bdb] hover:underline">
+                  {contagem[a]} em {a === "entrada" ? "Entrada" : a === "esperando" ? "Esperando" : "Finalizados"} →
+                </button>
+              ))}
+            </div>}
             {lista.slice(0, qtdLista).map((c: any) => {
               const p = previews[c.id];
               const nome = nomeConversa(c);
@@ -1102,7 +1112,11 @@ export default function IntegraChat() {
               )}
 
               {/* mensagens */}
-              <div className={`flex-1 overflow-y-auto relative ${celular ? "px-2 py-3" : "px-6 py-4"}`} data-testid="mensagens">
+              <div className={`flex-1 overflow-y-auto relative ${celular ? "px-2 py-3" : "px-6 py-4"}`} data-testid="mensagens"
+                // Colado no fim: imagem/arquivo que termina de carregar depois (ex.: print do pedido)
+                // empurrava a conversa e ela abria fora da ultima mensagem (teste 14/12).
+                onScroll={e => { const el = e.currentTarget; coladoNoFim.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 120; }}
+                onLoadCapture={() => { if (coladoNoFim.current) fimRef.current?.scrollIntoView({ block: "end" }); }}>
                 {arrastando && <div className="absolute inset-2 z-10 rounded-xl border-2 border-dashed border-[#3b5bdb] bg-[#3b5bdb]/5 flex items-center justify-center text-[#3b5bdb] font-medium">Solte o arquivo para enviar</div>}
                 {carregandoMsgs && <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
                 {temMaisAntigas && !carregandoMsgs && (
@@ -1316,7 +1330,7 @@ export default function IntegraChat() {
                     <div className="text-gray-500">{formatarFone(conv.customerPhone)}</div>
                   </div>
                   <ContatoCliente convId={conv.id} />
-                  <Info rotulo="Cliente no Integra" valor={conv.customerLinked ? (conv.customerName || "Vinculado") : "Não vinculado"} />
+                  <Info rotulo="Cliente no Integra" valor={conv.customerLinked ? (conv.fantasyName || conv.customerName || "Vinculado") : "Não vinculado"} />
                   <Info rotulo="Vendedor da carteira" valor={vendedorData?.sellerName || "—"} />
                   <Info rotulo="Canal" valor={nomeCanal(conv.channelPhone) || "—"} />
                   <Info rotulo="Atendente" valor={conv.iaAtendendo ? "IA de Atendimento" : (agentePorId[conv.assignedAgentId]?.name || conv.assignedAgentName || "Sem atendente")} />
