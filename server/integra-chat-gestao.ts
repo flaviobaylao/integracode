@@ -59,7 +59,7 @@ function base(de: string, ate: string, canal: string) {
            CASE WHEN m.sender_type::text = 'agent' THEN
              CASE WHEN m.sender_id LIKE 'celular:%' THEN coalesce(${canon("substring(m.content from '^\\*([^*]{2,40}):\\*')")}, 'Celular ' || substring(m.sender_id from 9))
                   ELSE coalesce((SELECT a.name FROM chat_agents a WHERE a.id = m.sender_id OR a.user_id = m.sender_id ORDER BY a.is_active DESC LIMIT 1),
-                                (SELECT u.name FROM users u WHERE u.id = m.sender_id LIMIT 1),
+                                (SELECT nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') FROM users u WHERE u.id = m.sender_id LIMIT 1),
                                 ${canon("substring(m.content from '^\\*([^*]{2,40}):\\*')")}, 'Atendente') END
            END AS atendente
     FROM chat_messages m
@@ -118,7 +118,7 @@ function pedidosSql(de: string, ate: string, canal: string) {
   SELECT p.id, p.dia::text AS dia, p.valor, p.seller_id, p.cliente,
          (p.seller_id = 'chatgpt-ai') AS da_ia,
          x.cid, x.canal,
-         coalesce((SELECT u.name FROM users u WHERE u.id = p.seller_id), CASE WHEN p.seller_id = 'chatgpt-ai' THEN 'IA' ELSE p.seller_id END) AS vendedor
+         coalesce((SELECT nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') FROM users u WHERE u.id = p.seller_id), CASE WHEN p.seller_id = 'chatgpt-ai' THEN 'IA' ELSE p.seller_id END) AS vendedor
   FROM p
   LEFT JOIN LATERAL (
     SELECT c.id AS cid, right(regexp_replace(coalesce(c.channel_phone,''),'[^0-9]','','g'), 4) AS canal
@@ -175,7 +175,7 @@ export function registerIntegraChatGestao(app: Express) {
         q(`${W} SELECT coalesce(
                 CASE WHEN r.sid LIKE 'celular:%' THEN coalesce(${canon("substring(mm.content from '^\\*([^*]{2,40}):\\*')")}, 'Celular ' || substring(r.sid from 9)) END,
                 (SELECT a.name FROM chat_agents a WHERE a.id = r.sid OR a.user_id = r.sid ORDER BY a.is_active DESC LIMIT 1),
-                (SELECT u.name FROM users u WHERE u.id = r.sid LIMIT 1),
+                (SELECT nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') FROM users u WHERE u.id = r.sid LIMIT 1),
                 ${canon("substring(mm.content from '^\\*([^*]{2,40}):\\*')")}, 'Atendente') AS nome,
               count(*) AS turnos, percentile_cont(0.5) WITHIN GROUP (ORDER BY r.seg) AS med_seg
             FROM resp r LEFT JOIN chat_messages mm ON mm.conversation_id = r.cid AND mm.created_at = r.rt AND mm.sender_id = r.sid

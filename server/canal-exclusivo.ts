@@ -92,7 +92,7 @@ export async function agenteDoDono(conversationId: string): Promise<{ id: string
 export async function agenteDoUsuarioOuCria(userId: string): Promise<{ id: string; name: string; userId: string } | null> {
   const a: any = await db.execute(sql`SELECT id, name FROM chat_agents WHERE user_id = ${userId} AND is_active = true ORDER BY created_at DESC LIMIT 1`);
   if (a.rows?.[0]) return { id: String(a.rows[0].id), name: String(a.rows[0].name), userId };
-  const u: any = await db.execute(sql`SELECT id, name, email FROM users WHERE id = ${userId} LIMIT 1`);
+  const u: any = await db.execute(sql`SELECT u.id, nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') AS name, u.email FROM users u WHERE u.id = ${userId} LIMIT 1`);
   const us = u.rows?.[0];
   if (!us) return null;
   // email e obrigatorio e unico em chat_agents: reaproveita cadastro antigo com o mesmo email.
@@ -145,7 +145,7 @@ export function registerCanalExclusivo(app: any, authenticateUser: any) {
     if ((req.currentUser || {}).role !== "admin") return res.status(403).json({ error: "Só admin" });
     try {
     await garantir();
-    const r: any = await db.execute(sql`SELECT d.canal, d.telefone, d.user_id, u.name AS dono FROM chat_canal_dono d LEFT JOIN users u ON u.id = d.user_id ORDER BY d.canal`);
+    const r: any = await db.execute(sql`SELECT d.canal, d.telefone, d.user_id, nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') AS dono FROM chat_canal_dono d LEFT JOIN users u ON u.id = d.user_id ORDER BY d.canal`);
     res.json({ canais: r.rows || [] });
     } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });
@@ -156,7 +156,7 @@ export function registerCanalExclusivo(app: any, authenticateUser: any) {
     if (!NUMEROS_EXCLUSIVOS[canal]) return res.status(400).json({ error: "Número exclusivo desconhecido" });
     try {
     await garantir();
-    const u: any = await db.execute(sql`SELECT id, name FROM users WHERE id = ${userId} LIMIT 1`);
+    const u: any = await db.execute(sql`SELECT u.id, nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') AS name FROM users u WHERE u.id = ${userId} LIMIT 1`);
     if (!u.rows?.[0]) return res.status(400).json({ error: "Usuário não encontrado" });
     await db.execute(sql`UPDATE chat_canal_dono SET user_id = ${userId}, atualizado_em = now() WHERE canal = ${canal}`);
     limparCacheDonos();
