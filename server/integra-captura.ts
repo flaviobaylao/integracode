@@ -16,6 +16,7 @@ import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
+import { registerIaContato } from "./ia-contato";
 
 
 let tabela: Promise<void> | null = null;
@@ -189,6 +190,7 @@ async function inatividadeTick() {
 
 export function registerIntegraCaptura(app: Express) {
   garantirTabela().catch(() => { });
+  registerIaContato(app, authenticateUser);
   setInterval(() => { inatividadeTick(); }, 5 * 60 * 1000);
   setTimeout(() => { inatividadeTick(); }, 60 * 1000);
 

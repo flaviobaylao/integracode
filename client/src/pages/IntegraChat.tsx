@@ -231,7 +231,9 @@ export default function IntegraChat() {
   };
   // chat_conversations.last_message_time vem 3h deslocado; a previa da ultima mensagem tem a hora certa.
   const horaConversa = (c: any) => previews[c.id]?.createdAt || c.lastMessageTime || c.createdAt;
-  const nomeConversa = (c: any) => c?.contactName || c?.fantasyName || c?.customerName || formatarFone(c?.customerPhone);
+  // Estabelecimento (nome fantasia > razão social > telefone) e, separado, a pessoa (contato).
+  const nomeConversa = (c: any) => c?.fantasyName || c?.customerName || c?.contactName || formatarFone(c?.customerPhone);
+  const contatoConversa = (c: any) => { const n = String(c?.contactName || "").trim(); return n && n.toLowerCase() !== String(nomeConversa(c)).toLowerCase() ? n : ""; };
 
   // Como no Umbler: Finalizados = finalizada por um atendente (qualquer mensagem nova depois
   // disso reabre); Entrada = toda conversa aberta; Esperando = aberta e com a ultima
@@ -798,7 +800,7 @@ export default function IntegraChat() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className={`truncate flex-1 ${naoLidas ? "font-semibold" : "font-medium"}`}>{nome}</span>
+                      <span className={`truncate flex-1 ${naoLidas ? "font-semibold" : "font-medium"}`}>{nome}{contatoConversa(c) && <span className="font-normal text-gray-500"> · {contatoConversa(c)}</span>}</span>
                       <span className={`text-[11px] shrink-0 ${naoLidas ? "text-[#3b5bdb] font-semibold" : "text-gray-400"}`}>{horaLista(horaConversa(c))}</span>
                     </div>
                     <div className="flex items-center gap-1 mt-0.5">
@@ -847,7 +849,7 @@ export default function IntegraChat() {
                 <button onClick={fecharConversa} className={`text-gray-500 hover:text-gray-700 ${celular ? "h-9 w-9 flex items-center justify-center shrink-0" : ""}`} data-testid="voltar-lista"><ChevronLeft className={celular ? "h-6 w-6" : "h-4 w-4"} /></button>
                 <Avatar nome={nomeConversa(conv)} tamanho={34} />
                 <div className={`min-w-0 ${celular ? "flex-1" : ""}`} onClick={() => { if (celular) setPainelContato(true); }}>
-                  <div className="font-semibold truncate leading-tight">{nomeConversa(conv)}</div>
+                  <div className="font-semibold truncate leading-tight">{nomeConversa(conv)}{contatoConversa(conv) && <span className="font-normal text-gray-500"> · {contatoConversa(conv)}</span>}</div>
                   <div className={`flex items-center gap-1.5 text-[11px] text-gray-500 ${celular ? "whitespace-nowrap overflow-hidden" : ""}`}>
                     <span className="truncate">{formatarFone(conv.customerPhone)}</span><span>·</span><span className="truncate">{nomeCanal(conv.channelPhone)}</span>
                     {!celular && <>
@@ -1160,6 +1162,7 @@ export default function IntegraChat() {
                     <div className="font-semibold text-[15px]">{nomeConversa(conv)}</div>
                     <div className="text-gray-500">{formatarFone(conv.customerPhone)}</div>
                   </div>
+                  <ContatoCliente convId={conv.id} />
                   <Info rotulo="Cliente no Integra" valor={conv.customerLinked ? (conv.customerName || "Vinculado") : "Não vinculado"} />
                   <Info rotulo="Vendedor da carteira" valor={vendedorData?.sellerName || "—"} />
                   <Info rotulo="Canal" valor={nomeCanal(conv.channelPhone) || "—"} />
@@ -1200,6 +1203,52 @@ function Chip({ ativo, onClick, children, cor }: any) {
     </button>
   );
 }
+// Contato (a pessoa) + o que já sabemos do cliente — a IA lê e grava no mesmo lugar.
+function ContatoCliente({ convId }: { convId: string }) {
+  const { toast } = useToast();
+  const { data } = useQuery<any>({ queryKey: ["/api/integra-chat/conversations", convId, "contato"] });
+  const [nome, setNome] = useState<string | null>(null);
+  const [nota, setNota] = useState("");
+  const salvar = useMutation({
+    mutationFn: (b: any) => apiRequest("POST", `/api/integra-chat/conversations/${convId}/contato`, b),
+    onSuccess: () => {
+      setNome(null); setNota("");
+      queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", convId, "contato"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] });
+      toast({ title: "Salvo" });
+    },
+    onError: () => toast({ title: "Não foi possível salvar", variant: "destructive" }),
+  });
+  const atual = data?.contato || "";
+  return (
+    <div className="space-y-2" data-testid="contato-cliente">
+      <div>
+        <div className="text-[11px] text-gray-500">Contato (quem fala pelo cliente)</div>
+        <div className="flex gap-1.5 mt-0.5">
+          <input value={nome ?? atual} onChange={e => setNome(e.target.value)} placeholder="Nome do contato"
+            className="flex-1 border rounded-lg px-2 py-1 text-[13px] outline-none" data-testid="contato-nome" />
+          {nome !== null && nome.trim() && nome.trim() !== atual && (
+            <button onClick={() => salvar.mutate({ contato: nome.trim() })} className="px-2 rounded-lg bg-[#3b5bdb] text-white text-xs">Salvar</button>
+          )}
+        </div>
+      </div>
+      <div>
+        <div className="text-[11px] text-gray-500">O que já sabemos do cliente</div>
+        <div className="mt-0.5 space-y-0.5 max-h-40 overflow-y-auto">
+          {(data?.notas || []).map((n: any, i: number) => <div key={i} className="text-[12px] text-gray-700">• {n.texto} <span className="text-gray-400">({n.dia})</span></div>)}
+          {!(data?.notas || []).length && <div className="text-[12px] text-gray-400">Nada anotado ainda</div>}
+        </div>
+        <div className="flex gap-1.5 mt-1">
+          <input value={nota} onChange={e => setNota(e.target.value)} placeholder="Anotar (ex.: recebe após 14h)"
+            onKeyDown={e => { if (e.key === "Enter" && nota.trim()) salvar.mutate({ nota: nota.trim() }); }}
+            className="flex-1 border rounded-lg px-2 py-1 text-[12px] outline-none" data-testid="contato-nota" />
+          {nota.trim() && <button onClick={() => salvar.mutate({ nota: nota.trim() })} className="px-2 rounded-lg border text-[#3b5bdb] text-xs">Anotar</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Info({ rotulo, valor }: { rotulo: string; valor: string }) {
   return <div><div className="text-[11px] text-gray-400">{rotulo}</div><div className="text-gray-800">{valor}</div></div>;
 }
