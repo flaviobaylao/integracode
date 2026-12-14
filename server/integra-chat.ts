@@ -1,3 +1,4 @@
+import { registerIntegraChatGestao } from "./integra-chat-gestao";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
@@ -150,6 +151,7 @@ async function enviarAgendadas() {
 
 export function registerIntegraChat(app: Express): void {
   registerIntegraCaptura(app);
+  registerIntegraChatGestao(app);
   garantirTabelas().catch((e) => console.error("[INTEGRA-CHAT] tabelas:", e?.message || e));
   setInterval(() => { enviarAgendadas(); }, 30000);
 

@@ -706,6 +706,7 @@ export default function IntegraChat() {
   // ---------- menu lateral
   const itensMenu = [
     { icone: MessageSquare, rotulo: "Conversas", rota: "/chat" },
+    { icone: BarChart3, rotulo: "Gestão do atendimento", rota: "/chat/gestao" },
     { icone: Headphones, rotulo: "Atendimento (antigo)", rota: "/telemarketing/atendimento" },
     { icone: MessageSquareText, rotulo: "Respostas rápidas", rota: "/telemarketing/templates" },
     { icone: Users, rotulo: "Atendentes", rota: "/telemarketing/agentes" },

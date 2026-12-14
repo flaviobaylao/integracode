@@ -13,6 +13,7 @@ import PersistentHeader from "@/components/PersistentHeader";
 import PageBreadcrumb from "@/components/PageBreadcrumb";
 import NotFound from "@/pages/not-found";
 import Landing from "@/pages/landing";
+import IntegraChatGestao from "@/pages/IntegraChatGestao";
 import Login from "@/pages/login";
 import SetPassword from "@/pages/set-password";
 import Home from "@/pages/home";
@@ -350,6 +351,7 @@ function Router() {
           <Route path="/telemarketing/conversas" component={ChatManagement} />
           <Route path="/telemarketing/atendimento" component={ChatCenter} />
           <Route path="/chat/conexoes" component={IntegraChatConexoes} />
+          <Route path="/chat/gestao" component={IntegraChatGestao} />
           <Route path="/chat" component={IntegraChat} />
           <Route path="/telemarketing/agentes" component={AgentManagement} />
           <Route path="/telemarketing/templates" component={QuickTemplates} />
