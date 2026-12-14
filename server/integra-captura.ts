@@ -4,8 +4,10 @@
 //     CAPTURA a conversa (botao "Capturar" no Integra Chat). Sem captura, ninguem escreve
 //     por cima da IA — nem admin.
 //  2. Capturou: a conversa fica com o atendente (responsavel) e a IA sai dela.
-//  3. Atendente parado por mais de 1 hora (sem mensagem dele desde a captura ou desde a
-//     ultima que mandou) -> a conversa volta para a IA sozinha.
+//  3. Pendencia do atendente: o cliente escreveu por ultimo e ficou mais de 1 hora sem
+//     resposta -> a conversa vai para a IA (vale para capturada, atribuida, transferida pela
+//     IA ou iniciada pelo atendente). Pendencia do cliente (atendente falou por ultimo) ->
+//     continua com o atendente.
 //  4. Ao voltar, a IA le a conversa: se o atendente ja registrou pedido para o cliente e so
 //     nao finalizou, ela agradece e finaliza; se o cliente esta esperando resposta, ela
 //     responde a partir do que ja foi conversado; senao, fica pronta para a proxima mensagem.
@@ -15,7 +17,6 @@ import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
 
-const INATIVO_MIN = () => 60;
 
 let tabela: Promise<void> | null = null;
 function garantirTabela() {
@@ -91,7 +92,7 @@ export async function devolverParaIA(conversationId: string, motivo: "inatividad
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
   await historico(conversationId, "chatgpt", "IA de Atendimento", quem || "Sistema", motivo === "inatividade" ? "devolvida_ia_inatividade" : "devolvida_ia");
   await msgSistema(conversationId, motivo === "inatividade"
-    ? `[Integra Chat] ${cap?.agent_nome || "O atendente"} ficou mais de 1 hora sem responder: a conversa voltou para a IA.`
+    ? `[Integra Chat] O cliente ficou mais de 1 hora sem resposta do atendente${cap?.agent_nome ? ` (${cap.agent_nome})` : ""}: a conversa passou para a IA.`
     : `[Integra Chat] ${quem || "O atendente"} devolveu a conversa para a IA.`);
 
   // A IA entra lendo a conversa.
@@ -147,24 +148,39 @@ export async function devolverParaIA(conversationId: string, motivo: "inatividad
   }
 }
 
-// Varredura: captura parada ha mais de 1 hora volta para a IA.
+// Varredura (regra do Flavio, 14/12/2026): conversa com ATENDENTE responsavel (capturada,
+// atribuida, transferida pela IA ou iniciada pelo atendente) em que a pendencia e do
+// ATENDENTE — o cliente escreveu por ultimo e ninguem respondeu em 1 hora — vai para a IA.
+// Se a pendencia e do CLIENTE (o atendente falou por ultimo), a conversa continua com o
+// atendente. No maximo 10 por rodada, para nao virar rajada de respostas.
 async function inatividadeTick() {
   try {
     await garantirTabela();
     const r: any = await db.execute(sql`
-      SELECT k.conversation_id,
-        greatest(k.capturada_em, coalesce((SELECT max(m.created_at) AT TIME ZONE 'UTC' FROM chat_messages m
-          WHERE m.conversation_id = k.conversation_id AND m.sender_type <> 'customer'
-            AND (m.sender_id = k.user_id OR m.sender_id = k.agent_id OR m.sender_id LIKE 'celular:%')), k.capturada_em)) AS ultima_acao
-      FROM integra_chat_captura k
-      JOIN chat_conversations c ON c.id = k.conversation_id
-      WHERE coalesce(c.status::text, '') <> 'resolved'`);
+      SELECT c.id FROM chat_conversations c
+      WHERE coalesce(c.status::text, '') <> 'resolved'
+        AND (
+          (c.assigned_agent_id IS NOT NULL AND c.assigned_agent_id <> 'chatgpt')
+          OR coalesce(c.initiated_by::text, '') = 'user'
+          OR EXISTS (SELECT 1 FROM system_settings s WHERE s.key = 'ia_transferida:' || c.id)
+          OR EXISTS (SELECT 1 FROM integra_chat_captura k WHERE k.conversation_id = c.id)
+        )
+        AND NOT EXISTS (SELECT 1 FROM system_settings s WHERE s.key = 'ia_devolvida:' || c.id)
+        AND EXISTS (
+          SELECT 1 FROM (
+            SELECT m.sender_type, m.created_at FROM chat_messages m
+            WHERE m.conversation_id = c.id AND coalesce(m.sender_id, '') <> 'system'
+            ORDER BY m.created_at DESC LIMIT 1
+          ) ult
+          WHERE ult.sender_type = 'customer'
+            AND ult.created_at < (now() AT TIME ZONE 'UTC') - interval '60 minutes'
+            AND ult.created_at > (now() AT TIME ZONE 'UTC') - interval '20 hours'
+        )
+      ORDER BY c.updated_at DESC NULLS LAST
+      LIMIT 10`);
     for (const row of r.rows || []) {
-      const ult = new Date(row.ultima_acao).getTime();
-      if (Date.now() - ult > INATIVO_MIN() * 60 * 1000) {
-        const x = await devolverParaIA(String(row.conversation_id), "inatividade");
-        console.log(`[CAPTURA] ${row.conversation_id} voltou para a IA por inatividade: ${x.acao}`);
-      }
+      const x = await devolverParaIA(String(row.id), "inatividade");
+      console.log(`[CAPTURA] ${row.id}: cliente sem resposta do atendente ha mais de 1 h -> IA (${x.acao})`);
     }
     // Finalizada com captura aberta: limpa.
     await db.execute(sql`DELETE FROM integra_chat_captura k USING chat_conversations c WHERE c.id = k.conversation_id AND c.status::text = 'resolved'`);

@@ -159,8 +159,10 @@ async function atendenteAtuando(conversationId: string): Promise<boolean> {
     const r: any = await db.execute(sql`
       SELECT
         -- (a) ORIGEM: conversa aberta pelo atendente, ou transferida pela IA para um humano.
-        (coalesce(c.initiated_by::text, 'customer') = 'user'
-         OR EXISTS (SELECT 1 FROM system_settings s WHERE s.key = 'ia_transferida:' || c.id)) AS do_atendente,
+        -- Devolvida para a IA (pendencia do atendente por mais de 1 h): deixa de ser do atendente.
+        ((coalesce(c.initiated_by::text, 'customer') = 'user'
+         OR EXISTS (SELECT 1 FROM system_settings s WHERE s.key = 'ia_transferida:' || c.id))
+         AND NOT EXISTS (SELECT 1 FROM system_settings s WHERE s.key = 'ia_devolvida:' || c.id)) AS do_atendente,
         -- (b) conversa de entrada (do cliente) em que um humano escreveu ha pouco.
         EXISTS (SELECT 1 FROM chat_messages m
                 WHERE m.conversation_id = c.id
