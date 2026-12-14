@@ -1609,8 +1609,14 @@ export async function maybeRunAgent(opts: { phone: string; conversationId: strin
     try { const c: any = await db.execute(sql`SELECT customer_id FROM chat_conversations WHERE id=${opts.conversationId} LIMIT 1`); customerId = c.rows?.[0]?.customer_id || null; } catch {}
     const ctx: any = { conversationId: opts.conversationId, customerId, phone, channel, username: handle, sendText: opts.sendText, sendImage: opts.sendImage };
     // histórico recente (10)
-    const h: any = await db.execute(sql`SELECT sender_type, content FROM chat_messages WHERE conversation_id = ${opts.conversationId} ORDER BY created_at DESC LIMIT 40`);
-    const hist = (h.rows || []).reverse().map((m: any) => ({ role: m.sender_type === 'customer' ? 'user' : 'assistant', content: String(m.content || '') }));
+    const h: any = await db.execute(sql`SELECT sender_type, sender_id, content FROM chat_messages WHERE conversation_id = ${opts.conversationId} ORDER BY created_at DESC LIMIT 40`);
+    // A IA le a conversa inteira recente antes de entrar. O que um ATENDENTE HUMANO escreveu
+    // vai marcado, para ela saber o que ja foi combinado com o cliente e seguir dali.
+    const hist = (h.rows || []).reverse().map((m: any) => {
+      const sid = String(m.sender_id || '');
+      const humano = m.sender_type !== 'customer' && !sid.startsWith('agent:') && sid !== 'system';
+      return { role: m.sender_type === 'customer' ? 'user' : 'assistant', content: (humano ? '[Atendente humano da Honest escreveu:] ' : '') + String(m.content || '') };
+    });
     if (!hist.length || hist[hist.length - 1].role !== 'user') hist.push({ role: 'user', content: opts.incomingText });
     let chosenId = (!isIG && routing === 'keyword') ? pickAgentByKeyword(opts.incomingText, defId) : defId;
     try { const chk: any = await db.execute(sql`SELECT id FROM agentes_config WHERE id = ${chosenId} AND ativo = true LIMIT 1`); if (!chk.rows?.[0]) chosenId = defId; } catch { chosenId = defId; }

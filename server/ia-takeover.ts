@@ -112,13 +112,23 @@ export async function iaAssumeSozinha(conversationId: string, phone: string): Pr
 // avisos do sistema usam 'system')
 async function humanoFalouPorUltimo(conversationId: string): Promise<boolean> {
   try {
-    const r: any = await db.execute(sql`SELECT sender_id FROM chat_messages
+    const r: any = await db.execute(sql`SELECT sender_id, created_at FROM chat_messages
       WHERE conversation_id = ${conversationId} AND sender_type <> 'customer'
       ORDER BY created_at DESC LIMIT 1`);
     const id = r.rows?.[0]?.sender_id;
     if (!id) return false;
     const sid = String(id);
-    return !sid.startsWith('agent:') && sid !== 'system';
+    const humano = !sid.startsWith('agent:') && sid !== 'system';
+    if (!humano) return false;
+    // Conversa devolvida para a IA (captura encerrada): o que o atendente escreveu antes da
+    // devolucao nao segura mais a IA.
+    try {
+      const d: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = ${'ia_devolvida:' + conversationId} LIMIT 1`);
+      const dev = d.rows?.[0]?.value ? new Date(String(d.rows[0].value).replace(/^"|"$/g, '')).getTime() : 0;
+      const quando = new Date(String(r.rows[0].created_at) + (String(r.rows[0].created_at).match(/Z|[+-]\d\d:?\d\d$/) ? '' : 'Z')).getTime();
+      if (dev && quando <= dev) return false;
+    } catch { }
+    return true;
   } catch { return false; }
 }
 
