@@ -152,3 +152,15 @@ export function registerIntegraPush(app: any, authenticateUser: any) {
     } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });
 }
+
+// Aviso direto a UMA pessoa (cadeia de entrada do Integra Chat: dono da carteira, rodizio,
+// escalacao). Melhor esforco: nunca lanca.
+export async function avisarUsuario(userId: string, conversationId: string, titulo: string, corpo: string): Promise<void> {
+  try {
+    await garantir();
+    const alvos: any = await db.execute(sql`SELECT id, user_id, endpoint, p256dh, auth FROM push_inscricoes WHERE user_id = ${userId}`);
+    const rows = (alvos.rows || []) as any[];
+    if (!rows.length) return;
+    await enviar(rows, { title: titulo, body: corpo, url: `/chat?c=${conversationId}`, tag: "pend-" + conversationId });
+  } catch (e: any) { console.error("[PUSH] aviso usuario", e?.message || e); }
+}
