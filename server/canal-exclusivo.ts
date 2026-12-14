@@ -12,7 +12,8 @@ export const NUMEROS_EXCLUSIVOS: Record<string, { telefone: string; dono: string
   "6422": { telefone: "5562993256422", dono: "Letícia" },
   "8875": { telefone: "5562993248875", dono: "Gilmar" },
 };
-export const PAPEIS_LIVRES = ["admin", "administrative"];
+// 14/12: coordenador tambem (Flavio).
+export const PAPEIS_LIVRES = ["admin", "administrative", "coordinator"];
 
 let _pronto: Promise<void> | null = null;
 function garantir(): Promise<void> {
@@ -112,8 +113,21 @@ export async function garantirDonoNaConversa(conversationId: string): Promise<vo
   console.log(`[CANAL-EXCLUSIVO] ${conversationId} -> ${ag.name}`);
 }
 
+// Numeros exclusivos que este usuario pode usar para INICIAR conversa (dono; admin/adm/coord: todos).
+export async function numerosDoUsuario(userId: string | null | undefined, role?: string | null): Promise<Array<{ canal: string; telefone: string; dono: string }>> {
+  const d = await donos().catch(() => ({} as Record<string, string | null>));
+  const livre = !!role && PAPEIS_LIVRES.includes(String(role));
+  return Object.entries(NUMEROS_EXCLUSIVOS)
+    .filter(([canal]) => livre || (!!userId && d[canal] === String(userId)))
+    .map(([canal, x]) => ({ canal, telefone: x.telefone, dono: x.dono }));
+}
+
 export function registerCanalExclusivo(app: any, authenticateUser: any) {
   garantir().catch((e) => console.error("[CANAL-EXCLUSIVO] init", e?.message || e));
+  app.get("/api/chat/meus-numeros", authenticateUser, async (req: any, res: any) => {
+    const u = req.currentUser || {};
+    res.json({ numeros: await numerosDoUsuario(u.id, u.role) });
+  });
   // Lista e define o dono de cada numero exclusivo (admin).
   app.get("/api/admin/canal-dono", authenticateUser, async (req: any, res: any) => {
     if ((req.currentUser || {}).role !== "admin") return res.status(403).json({ error: "Só admin" });
