@@ -260,7 +260,8 @@ export default function IntegraChat() {
   const nomeCanal = (fone?: string | null) => {
     if (!fone) return "";
     const c = canais.find((x: any) => String(x.phone).replace(/\D/g, "") === String(fone).replace(/\D/g, ""));
-    return c?.nome || `…${String(fone).slice(-4)}`;
+    const fixos: Record<string, string> = { "6422": "LETÍCIA 6422", "8875": "GILMAR 8875" }; // numeros exclusivos (QR, fora do Umbler)
+    return c?.nome || fixos[String(fone).replace(/\D/g, "").slice(-4)] || `…${String(fone).slice(-4)}`;
   };
   // chat_conversations.last_message_time vem 3h deslocado; a previa da ultima mensagem tem a hora certa.
   const horaConversa = (c: any) => previews[c.id]?.createdAt || c.lastMessageTime || c.createdAt;

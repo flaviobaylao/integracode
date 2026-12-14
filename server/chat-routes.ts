@@ -875,6 +875,8 @@ export async function sendUmblerTalkText(toPhone: string, text: string, fromPhon
     const { enviarPeloQr } = await import('./wa-qr');
     const rq = await enviarPeloQr(_from || '5562992682630', digits, { texto: text });
     if (rq) return rq;
+    // Numero exclusivo de vendedor so existe pelo QR: desconectado, a mensagem NAO sai por outro numero.
+    try { const { canalExclusivoDoTelefone } = await import('./canal-exclusivo'); if (canalExclusivoDoTelefone(_from)) return { success: false, error: 'numero_exclusivo_desconectado' }; } catch {}
   }
   const cfg = await resolveUmblerTalkConfig();
   if ('error' in cfg) return { success: false, error: 'Umbler Talk config: ' + cfg.error };
@@ -936,6 +938,7 @@ export async function sendUmblerTalkMedia(toPhone: string, fileUrl: string, capt
     const { enviarPeloQr } = await import('./wa-qr');
     const rq = await enviarPeloQr(fromPhoneOverride || '5562992682630', digits, { url: fileUrl, legenda: caption });
     if (rq) return rq;
+    try { const { canalExclusivoDoTelefone } = await import('./canal-exclusivo'); if (canalExclusivoDoTelefone(fromPhoneOverride)) return { success: false, error: 'numero_exclusivo_desconectado' }; } catch {}
   }
   const cfg = await resolveUmblerTalkConfig();
   if ('error' in cfg) return { success: false, error: 'Umbler Talk config: ' + cfg.error };
@@ -2607,6 +2610,8 @@ export function registerChatRoutes(app: Express): void {
       if (!isFromMe) {
         debugInfo.steps.push('10a-ai-trigger');
         try {
+          // Numero exclusivo: se a conversa estava com outro atendente, passa para o dono do numero.
+          try { const { garantirDonoNaConversa } = await import('./canal-exclusivo'); await garantirDonoNaConversa(conversation.id); } catch (e: any) { console.error('[WEBHOOK-AI] numero exclusivo', e?.message || e); }
           const currentConversation = await storage.getChatConversation(conversation.id);
           const nomeUp = (identifiedName || '').toUpperCase();
           if (nomeUp.includes('SPAM') || nomeUp.includes('GRUPO')) {
@@ -3868,6 +3873,16 @@ export function registerChatRoutes(app: Express): void {
           filteredConversations = conversations.filter(c => !c.assignedAgentId && !c.agentId);
         }
       }
+      // 📵 Numeros exclusivos de vendedor (6422 Leticia, 8875 Gilmar): o dono ve TODAS as
+      // conversas do seu numero (inclusive as que a IA esta atendendo) e ninguem mais ve —
+      // so admin/administrativo.
+      try {
+        const ce = await import('./canal-exclusivo');
+        const doNumero = await ce.filtrarListaPorCanal(conversations.filter((c: any) => ce.canalExclusivoDoTelefone(c.channelPhone)), currentUser?.id, currentUser?.role);
+        const ja = new Set(filteredConversations.map((c: any) => c.id));
+        filteredConversations = await ce.filtrarListaPorCanal(filteredConversations, currentUser?.id, currentUser?.role);
+        for (const c of doNumero) if (!ja.has(c.id)) filteredConversations.push(c);
+      } catch (e: any) { console.error('[CHAT] numero exclusivo', e?.message || e); }
 
       // 🤖 Quais conversas estao COM A IA agora (para o ChatCenter pintar o card).
       // Uma consulta so: front-line ligado + IA ligada + conversa nao transferida.

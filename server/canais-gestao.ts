@@ -37,6 +37,9 @@ const CANAIS = [
   { n: '2630', nome: 'HONEST 2630', papel: 'principal', phone: '5562992682630' },
   { n: '1841', nome: 'HONESTAPI 1841', papel: 'oficial', phone: '5562994981841' },
   { n: '7169', nome: 'HONEST 7169', papel: 'reserva', phone: '5562993227169' },
+  // 14/12/2026: numeros exclusivos de vendedor (so o dono atende; a IA segue as regras do canal).
+  { n: '6422', nome: 'LETÍCIA 6422', papel: 'exclusivo', phone: '5562993256422' },
+  { n: '8875', nome: 'GILMAR 8875', papel: 'exclusivo', phone: '5562993248875' },
 ];
 const NUMS = CANAIS.map(c => c.n);
 
@@ -62,7 +65,7 @@ async function canalDaConversa(conversationId: string): Promise<string> {
     const row = r.rows?.[0];
     if (row?.last_inbound_channel === 'oficial_1841') return '1841';
     const ph = String(row?.channel_phone || '').replace(/\D/g, '');
-    if (ph.endsWith('993227169')) return '7169';
+    for (const c of CANAIS) if (c.n !== '1841' && ph.length >= 8 && c.phone.slice(-8) === ph.slice(-8)) return c.n;
     return '2630';
   } catch { return '2630'; }
 }
@@ -96,7 +99,7 @@ export async function avaliarCanal(conversationId: string): Promise<{ canal: str
 export async function canalAtivoPorTelefone(phone: string): Promise<boolean> {
   const ph = String(phone || '').replace(/\D/g, '');
   let n = '2630';
-  if (ph.endsWith('994981841')) n = '1841'; else if (ph.endsWith('993227169')) n = '7169';
+  for (const c of CANAIS) if (ph.length >= 8 && c.phone.slice(-8) === ph.slice(-8)) n = c.n;
   return (await getSetting('canal_' + n + '_ativo', 'on')) !== 'off';
 }
 

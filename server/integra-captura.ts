@@ -18,6 +18,7 @@ import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
 import { registerIaContato } from "./ia-contato";
 import { registerIntegraPush } from "./integra-push";
+import { registerCanalExclusivo } from "./canal-exclusivo";
 
 
 let tabela: Promise<void> | null = null;
@@ -112,6 +113,9 @@ export async function reabrirComAtendente(conversationId: string): Promise<strin
       WHERE e.conversation_id = ${conversationId} AND e.finalizada_por = 'auto-inativ'
         AND c.assigned_agent_id IS NULL LIMIT 1`);
     const x = r.rows?.[0];
+    if (!x) return null;
+    // Numero exclusivo: volta para o dono do numero.
+    try { const { agenteDoDono } = await import("./canal-exclusivo"); const d = await agenteDoDono(conversationId); if (d) x.ativo_id = d.id; } catch { }
     if (!x?.ativo_id) return null;
     const a: any = await db.execute(sql`SELECT id, name FROM chat_agents WHERE id = ${x.ativo_id} LIMIT 1`);
     const ag = a.rows?.[0];
@@ -130,6 +134,12 @@ export async function reabrirComAtendente(conversationId: string): Promise<strin
 // Usada pelo botao Capturar e pela acao em massa "Tornar conversa privada".
 export async function capturarConversa(id: string, userId: string): Promise<{ ok: boolean; status?: number; error?: string; nome?: string }> {
   await garantirTabela();
+  {
+    const { podeNoCanal } = await import("./canal-exclusivo");
+    const ru: any = await db.execute(sql`SELECT role FROM users WHERE id = ${userId} LIMIT 1`);
+    const v = await podeNoCanal(id, userId, ru.rows?.[0]?.role);
+    if (!v.ok) return { ok: false, status: 403, error: v.message || "Conversa de número exclusivo." };
+  }
   const ag = await agenteDoUsuario(userId);
   if (!ag) return { ok: false, status: 403, error: "Seu usuário não é atendente do chat (Telemarketing → Agentes)." };
   const atual = await capturaDe(id);
@@ -275,6 +285,7 @@ export function registerIntegraCaptura(app: Express) {
   garantirTabela().catch(() => { });
   registerIaContato(app, authenticateUser);
   registerIntegraPush(app, authenticateUser);
+  registerCanalExclusivo(app, authenticateUser);
   setInterval(() => { inatividadeTick(); }, 5 * 60 * 1000);
   setTimeout(() => { inatividadeTick(); }, 60 * 1000);
 

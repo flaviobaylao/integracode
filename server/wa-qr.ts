@@ -32,7 +32,8 @@ export function qrDonoDoCanal(fone: any): boolean {
 type Estado = "desconectado" | "conectando" | "aguardando_qr" | "conectado" | "erro";
 interface Sessao { sock: any; estado: Estado; qr: string | null; qrEm: number; erro: string | null; numero: string | null; tentativas: number; parar: boolean }
 const sessoes = new Map<string, Sessao>();
-const NOMES = ["7169", "2630"]; // ordem: 7169 primeiro (menos movimento)
+// 14/12/2026: 6422 (Leticia) e 8875 (Gilmar) — numeros exclusivos de vendedor (ver canal-exclusivo.ts).
+const NOMES = ["7169", "2630", "6422", "8875"]; // ordem: 7169 primeiro (menos movimento)
 
 let tabelas: Promise<void> | null = null;
 function garantirTabelas() {
@@ -121,6 +122,19 @@ async function conectar(sessao: string) {
       if (u.connection === "open") {
         s.estado = "conectado"; s.qr = null; s.tentativas = 0; s.erro = null;
         s.numero = String(sock.user?.id || "").split(":")[0].split("@")[0] || null;
+        // Celular errado no QR (ex.: escaneou o 7169 na vaga do 6422): desfaz na hora — senao
+        // as conversas de um numero entrariam como se fossem do outro.
+        if (s.numero && !String(s.numero).endsWith(sessao)) {
+          const lido = s.numero;
+          console.error(`[WA-QR] ${sessao}: escaneado com o numero errado (${lido}) — desconectando`);
+          s.parar = true;
+          try { await sock.logout(); } catch { }
+          await db.execute(sql`DELETE FROM wa_qr_auth WHERE sessao = ${sessao}`).catch(() => {});
+          await db.execute(sql`UPDATE wa_qr_config SET ativo = false WHERE sessao = ${sessao}`).catch(() => {});
+          s.sock = null; s.numero = null; s.estado = "erro";
+          s.erro = `O QR foi lido pelo WhatsApp do número ${lido}, não do final ${sessao}. Leia com o celular certo.`;
+          return;
+        }
         await db.execute(sql`INSERT INTO wa_qr_config (sessao, ativo) VALUES (${sessao}, true) ON CONFLICT (sessao) DO UPDATE SET ativo = true`).catch(() => {});
         console.log(`[WA-QR] ${sessao} conectado (${s.numero})`);
       }
@@ -129,7 +143,8 @@ async function conectar(sessao: string) {
         s.sock = null; s.qr = null;
         if (codigo === DisconnectReason.loggedOut) {
           // Saiu pelo celular (Aparelhos conectados > sair): apaga a sessao, precisa de QR novo.
-          s.estado = "desconectado"; s.erro = "Sessão encerrada pelo celular";
+          s.estado = s.estado === "erro" && String(s.erro || "").startsWith("O QR foi lido") ? "erro" : "desconectado";
+          if (s.estado !== "erro") s.erro = "Sessão encerrada pelo celular";
           await db.execute(sql`DELETE FROM wa_qr_auth WHERE sessao = ${sessao}`).catch(() => {});
           await db.execute(sql`UPDATE wa_qr_config SET ativo = false WHERE sessao = ${sessao}`).catch(() => {});
           return;

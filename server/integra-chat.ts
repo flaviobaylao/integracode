@@ -207,7 +207,7 @@ export function registerIntegraChat(app: Express): void {
   let cachePrev: { em: number; dados: any } | null = null;
   app.get("/api/integra-chat/previews", authenticateUser, async (req, res) => {
     try {
-      if (cachePrev && Date.now() - cachePrev.em < 4000) return res.json(cachePrev.dados);
+      if (cachePrev && Date.now() - cachePrev.em < 4000) return res.json(await semExclusivasAlheias(req, cachePrev.dados));
       await garantirTabelas();
       const dias = Math.min(Math.max(parseInt(String(req.query.dias || "120"), 10) || 120, 1), 730);
       const r: any = await db.execute(sql`
@@ -240,7 +240,7 @@ export function registerIntegraChat(app: Express): void {
       for (const x of (e?.rows || [])) finalizadas[x.conversation_id] = isoUtc(x.finalizada_em) as string;
       const dados = { previews: out, finalizadas, esperando };
       cachePrev = { em: Date.now(), dados };
-      res.json(dados);
+      res.json(await semExclusivasAlheias(req, dados));
     } catch (e: any) {
       console.error("[INTEGRA-CHAT] previews:", e?.message || e);
       res.status(500).json({ error: "Erro ao carregar prévias" });
@@ -254,6 +254,7 @@ export function registerIntegraChat(app: Express): void {
   app.get("/api/integra-chat/conversations/:id/mensagens", authenticateUser, async (req, res) => {
     try {
       const id = String(req.params.id);
+      { const u = (req as any).currentUser || {}; const { podeLer } = await import("./ia-fila"); const v = await podeLer(id, u.id, u.role); if (!v.ok) return res.status(403).json({ error: (v as any).message, code: (v as any).code }); }
       const limite = Math.min(Math.max(parseInt(String(req.query.limite || "200"), 10) || 200, 1), 500);
       const antes = req.query.antes ? new Date(String(req.query.antes)) : null;
       const r: any = antes && !isNaN(antes.getTime())
@@ -343,6 +344,23 @@ export function registerIntegraChat(app: Express): void {
   });
 
   registrarRotasNotas(app);
+}
+
+// Previas sem as conversas de numero exclusivo de outro vendedor (6422/8875).
+async function semExclusivasAlheias(req: any, dados: any): Promise<any> {
+  try {
+    const u = req.currentUser || {};
+    const ce = await import("./canal-exclusivo");
+    if (ce.PAPEIS_LIVRES.includes(String(u.role || ""))) return dados;
+    const r: any = await db.execute(sql`SELECT id, channel_phone AS "channelPhone" FROM chat_conversations
+      WHERE right(regexp_replace(coalesce(channel_phone,''),'[^0-9]','','g'), 8) IN (${sql.join(Object.values(ce.NUMEROS_EXCLUSIVOS).map(x => sql`${x.telefone.slice(-8)}`), sql`, `)})`);
+    const todas = (r.rows || []) as any[];
+    const minhas = new Set((await ce.filtrarListaPorCanal(todas, u.id, u.role)).map((c: any) => c.id));
+    const fora = todas.filter(c => !minhas.has(c.id)).map(c => c.id);
+    if (!fora.length) return dados;
+    const tira = (o: any) => { const x = { ...(o || {}) }; for (const id of fora) delete x[id]; return x; };
+    return { previews: tira(dados.previews), finalizadas: tira(dados.finalizadas), esperando: tira(dados.esperando) };
+  } catch { return dados; }
 }
 
 // Finalizar / reabrir uma conversa (botao do topo e acao em massa).
