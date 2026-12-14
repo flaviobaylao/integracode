@@ -6,7 +6,7 @@ import { Crosshair } from "lucide-react";
  * Aparece em qualquer tela do app autenticado, para acesso rápido em campo,
  * exceto na própria página da consulta e na Rota do Dia (que já tem o seu FAB).
  */
-const ROTAS_SEM_FAB = ["/consulta-local", "/rota-do-dia"];
+const ROTAS_SEM_FAB = ["/chat", "/consulta-local", "/rota-do-dia"];
 
 export default function MobileConsultaFab() {
   const [location, navigate] = useLocation();
