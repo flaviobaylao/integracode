@@ -57,7 +57,7 @@ export async function varrerSemanaQuinzenal(): Promise<number> {
     WITH cli AS (
       SELECT id, semana_atendimento AS semana FROM customers
        WHERE is_active = true AND COALESCE(is_lead, false) = false
-         AND lower(COALESCE(visit_periodicity, '')) LIKE 'quinz%'
+         AND lower(COALESCE(visit_periodicity::text, '')) LIKE 'quinz%'
          AND semana_atendimento IN ('impar', 'par')
     ), ev AS (
       SELECT v.customer_id, v.attendance_date AS ts, 'atendimento virtual' AS tipo, NULL::text AS por
