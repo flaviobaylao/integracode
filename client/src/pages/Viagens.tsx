@@ -152,8 +152,8 @@ function NovaViagem({ cfg, onCancel, onOk, erro }: { cfg: Cfg; onCancel: () => v
   const [ini, setIni] = useState(hoje);
   const [fim, setFim] = useState(hoje);
   const [tarifa, setTarifa] = useState<number | null>(null);
-  const [alim, setAlim] = useState(cfg.alimPadrao);
-  const [hosp, setHosp] = useState(cfg.hospPadrao);
+  const [alim, setAlim] = useState(0); // vem zerado, editável (admin)
+  const [hosp, setHosp] = useState(0);
   const [outros, setOutros] = useState(0); // outras despesas (valor total), sempre 0 por padrão
   const [venc, setVenc] = useState<string | null>(null); // "pagar até": segue o início da viagem até ser alterado
   const [obs, setObs] = useState("");
@@ -298,8 +298,8 @@ function NovaViagem({ cfg, onCancel, onOk, erro }: { cfg: Cfg; onCancel: () => v
                   </label>
                   <label className="grid gap-1 text-sm font-medium">Favorecido (nome) *<CampoComSugestao campo="nome" lista={favLista} onEscolher={aplicarFav} value={favNome} onValor={setFavNome} data-testid="input-favorecido" />{favLista.length > 0 && <span className="text-[11px] font-normal text-muted-foreground">digite para ver os já usados</span>}</label>
                   <label className="grid gap-1 text-sm font-medium">CPF/CNPJ do favorecido<CampoComSugestao campo="doc" lista={favLista} onEscolher={aplicarFav} value={favDoc} onValor={setFavDoc} placeholder="000.000.000-00" inputMode="numeric" /></label>
-                  <label className="grid gap-1 text-sm font-medium">Pagar até *<Input type="date" value={venc || ini} onChange={(e) => setVenc(e.target.value || null)} data-testid="input-pagar-ate" />
-                    <span className="text-[11px] font-normal text-muted-foreground">{!venc || venc === ini ? "início da viagem (pode antecipar ou prorrogar)" : venc < ini ? "antecipado" : "prorrogado — depois do início da viagem"}</span></label>
+                  <label className="grid gap-1 text-sm font-medium">Pagar até *<Input type="date" value={venc || ini} disabled={!cfg.admin} onChange={(e) => setVenc(e.target.value || null)} data-testid="input-pagar-ate" />
+                    <span className="text-[11px] font-normal text-muted-foreground">{!cfg.admin ? "início da viagem · só o admin altera" : !venc || venc === ini ? "início da viagem (pode antecipar ou prorrogar)" : venc < ini ? "antecipado" : "prorrogado — depois do início da viagem"}</span></label>
                 </div>
                 <div className="flex gap-2 flex-wrap">
                   {Object.entries(FORMA_LABEL).map(([k, l]) => (
@@ -353,13 +353,13 @@ function DetalheViagem({ id, cfg, onBack, recarregar, erro }: { id: string; cfg:
   const [etapa, setEtapa] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [aba, setAba] = useState<"resumo" | "km">("resumo");
-  const [apr, setApr] = useState<{ tarifa: number; alim: number; hosp: number; outros: number; valor: number | null }>({ tarifa: 0, alim: 0, hosp: 0, outros: 0, valor: null });
+  const [apr, setApr] = useState<{ tarifa: number; alim: number; hosp: number; outros: number; valor: number | null; venc: string }>({ tarifa: 0, alim: 0, hosp: 0, outros: 0, valor: null, venc: "" });
   const [motivo, setMotivo] = useState("");
   const [recado, setRecado] = useState("");
   const [motivoPrest, setMotivoPrest] = useState("");
   const [confirmar, setConfirmar] = useState<string | null>(null);
   const [lan, setLan] = useState<{ cat: string; venc: string; inst: string }>({ cat: "", venc: "", inst: "" });
-  useEffect(() => { if (v) setApr({ tarifa: v.tarifa, alim: v.alimDia, hosp: v.hospNoite, outros: v.valorOutros || 0, valor: null }); }, [v?.id, v?.status]);
+  useEffect(() => { if (v) setApr({ tarifa: v.tarifa, alim: v.alimDia, hosp: v.hospNoite, outros: v.valorOutros || 0, valor: null, venc: v.vencimento || v.dataIni }); }, [v?.id, v?.status]);
   if (isLoading || !v) return <div className="p-6 text-sm text-muted-foreground">Carregando…</div>;
   const atual = etapa ?? etapaDe(v.status);
   const acao = async (fn: () => Promise<any>, ok: string) => {
@@ -436,15 +436,16 @@ function DetalheViagem({ id, cfg, onBack, recarregar, erro }: { id: string; cfg:
             )}
             {v.status === "aguardando" ? (cfg.admin ? (
               <div className="grid gap-3">
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                   <label className="grid gap-1 text-sm font-medium">R$ por km<Input type="number" step="0.01" value={apr.tarifa} onChange={(e) => setApr({ ...apr, tarifa: Number(e.target.value) || 0, valor: null })} /></label>
                   <label className="grid gap-1 text-sm font-medium">Alimentação por dia<Input type="number" step="0.01" value={apr.alim} onChange={(e) => setApr({ ...apr, alim: Number(e.target.value) || 0, valor: null })} /></label>
                   <label className="grid gap-1 text-sm font-medium">Hospedagem por noite<Input type="number" step="0.01" value={apr.hosp} onChange={(e) => setApr({ ...apr, hosp: Number(e.target.value) || 0, valor: null })} /></label>
                   <label className="grid gap-1 text-sm font-medium">Outras despesas<Input type="number" step="0.01" min="0" value={apr.outros} onChange={(e) => setApr({ ...apr, outros: Math.max(0, Number(e.target.value) || 0), valor: null })} /></label>
+                  <label className="grid gap-1 text-sm font-medium">Pagar até<Input type="date" value={apr.venc} onChange={(e) => setApr({ ...apr, venc: e.target.value })} data-testid="input-aprovar-pagar-ate" /></label>
                   <label className="grid gap-1 text-sm font-medium">Valor aprovado<Input type="number" step="0.01" value={valorApr} onChange={(e) => setApr({ ...apr, valor: Number(e.target.value) || 0 })} /></label>
                 </div>
                 <div className="flex gap-2 flex-wrap items-center">
-                  <Button disabled={busy} onClick={() => acao(() => apiRequest("POST", `/api/viagens/${v.id}/aprovar`, { tarifa: apr.tarifa, alimDia: apr.alim, hospNoite: apr.hosp, outros: apr.outros, valorAprovado: valorApr }), "Aprovado e enviado para pagamento")} data-testid="button-aprovar">Aprovar e enviar para pagamento</Button>
+                  <Button disabled={busy} onClick={() => acao(() => apiRequest("POST", `/api/viagens/${v.id}/aprovar`, { tarifa: apr.tarifa, alimDia: apr.alim, hospNoite: apr.hosp, outros: apr.outros, valorAprovado: valorApr, vencimento: apr.venc || undefined }), "Aprovado e enviado para pagamento")} data-testid="button-aprovar">Aprovar e enviar para pagamento</Button>
                   <Input className="w-72" placeholder="Motivo da recusa (obrigatório)" value={motivo} onChange={(e) => setMotivo(e.target.value)} data-testid="input-motivo-recusa" />
                   <Button variant="outline" className="text-red-700" disabled={busy || motivo.trim().length < 3} onClick={() => acao(() => apiRequest("POST", `/api/viagens/${v.id}/recusar`, { motivo: motivo.trim() }), "Solicitação recusada")}>Recusar</Button>
                 </div>
@@ -492,7 +493,7 @@ function DetalheViagem({ id, cfg, onBack, recarregar, erro }: { id: string; cfg:
                     </select>
                     {!lan.cat && <span className="text-[11px] font-semibold text-red-600">Obrigatória para lançar no Contas a Pagar</span>}
                   </label>
-                  <label className="grid gap-1 text-sm font-medium">Vencimento *<Input type="date" value={lan.venc || v.vencimento || v.dataIni} onChange={(e) => setLan({ ...lan, venc: e.target.value })} /></label>
+                  <label className="grid gap-1 text-sm font-medium">Vencimento *<Input type="date" value={lan.venc || v.vencimento || v.dataIni} disabled={!cfg.admin} title={cfg.admin ? "" : "Só o admin altera a data"} onChange={(e) => setLan({ ...lan, venc: e.target.value })} /></label>
                   <label className="grid gap-1 text-sm font-medium">Empresa (instância) *
                     <select className={selCls} value={lan.inst || v.instancia || ""} onChange={(e) => setLan({ ...lan, inst: e.target.value })}>
                       {(cfg.instancias || []).map((i) => <option key={i} value={i}>{i}</option>)}

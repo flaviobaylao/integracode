@@ -308,11 +308,11 @@ export function registerViagens(app: Express) {
       const rodagem = b.rodagemKm != null && b.rodagemKm !== "" && isFinite(Number(b.rodagemKm)) ? Math.max(0, num(b.rodagemKm)) : (dias > 1 ? (dias - 1) * 25 : 0);
       const km = r2((idaVolta + rodagem) * 1.1);
       const tarifa = adm && b.tarifa != null ? num(b.tarifa, TARIFA[uf]) : TARIFA[uf];
-      const alim = adm && b.alimDia != null ? num(b.alimDia, ALIM_PADRAO) : ALIM_PADRAO;
-      const hosp = adm && b.hospNoite != null ? num(b.hospNoite, HOSP_PADRAO) : HOSP_PADRAO;
+      const alim = adm && b.alimDia != null ? Math.max(0, num(b.alimDia, 0)) : 0; // 14/dez: vem zerado, admin edita
+      const hosp = adm && b.hospNoite != null ? Math.max(0, num(b.hospNoite, 0)) : 0;
       const vOu = adm ? r2(Math.max(0, num(b.outros))) : 0;
       const vKm = r2(km * tarifa), vAl = r2(alim * dias), vHo = r2(hosp * noites), tot = r2(vKm + vAl + vHo + vOu);
-      const vencimento = /^\d{4}-\d{2}-\d{2}$/.test(String(b.vencimento || "")) ? String(b.vencimento) : ini;
+      const vencimento = adm && /^\d{4}-\d{2}-\d{2}$/.test(String(b.vencimento || "")) ? String(b.vencimento) : ini; // só admin altera "pagar até"
       const ins = rows(await db.execute(sql`INSERT INTO viagens (vendedor_id, vendedor_nome, cidade, uf, data_ini, data_fim, dias, noites,
           ida_volta_km, km_previsto, tarifa, alim_dia, hosp_noite, valor_km, valor_alim, valor_hosp, valor_sugerido, obs, criado_por,
           instancia, forma, favorecido_nome, favorecido_doc, pix_tipo, pix_chave, pix_titular, banco, agencia, conta, tipo_conta, valor_outros, vencimento)
@@ -344,6 +344,7 @@ export function registerViagens(app: Express) {
     const vKm = r2(num(v.km_previsto) * tarifa), vAl = r2(alim * num(v.dias)), vHo = r2(hosp * num(v.noites));
     const sug = r2(vKm + vAl + vHo + vOu);
     const valor = b.valorAprovado != null && num(b.valorAprovado) > 0 ? r2(num(b.valorAprovado)) : sug;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(b.vencimento || ""))) { await db.execute(sql`UPDATE viagens SET vencimento = ${String(b.vencimento)}::date WHERE id = ${v.id}`); v.vencimento = String(b.vencimento); }
     await db.execute(sql`UPDATE viagens SET tarifa = ${tarifa}, alim_dia = ${alim}, hosp_noite = ${hosp}, valor_km = ${vKm}, valor_alim = ${vAl}, valor_hosp = ${vHo}, valor_outros = ${vOu},
       valor_sugerido = ${sug}, valor_aprovado = ${valor}, status = 'aprovado', aprovador_id = ${String(u.id)}, aprovador_nome = ${nomeDe(u)}, aprovado_em = now(), updated_at = now()
       WHERE id = ${v.id}`);
@@ -406,7 +407,7 @@ export function registerViagens(app: Express) {
     const b = req.body || {};
     const cat = b.chartAccountId ? String(b.chartAccountId) : v.chart_account_id;
     if (!cat) return res.status(400).json({ message: "Escolha a categoria DRE (obrigatória para lançar no Contas a Pagar)" });
-    const venc = /^\d{4}-\d{2}-\d{2}$/.test(String(b.vencimento || "")) ? String(b.vencimento) : String((v.vencimento || v.data_ini) instanceof Date ? (v.vencimento || v.data_ini).toISOString() : (v.vencimento || v.data_ini)).slice(0, 10);
+    const venc = isAdm(u) && /^\d{4}-\d{2}-\d{2}$/.test(String(b.vencimento || "")) ? String(b.vencimento) : String((v.vencimento || v.data_ini) instanceof Date ? (v.vencimento || v.data_ini).toISOString() : (v.vencimento || v.data_ini)).slice(0, 10);
     const inst = INSTANCIAS.includes(String(b.instancia || "")) ? String(b.instancia) : (v.instancia || null);
     if (!inst) return res.status(400).json({ message: "Escolha a empresa (instância)" });
     if (!v.forma) return res.status(400).json({ message: "Esta viagem foi pedida antes dos dados de pagamento: use 'Anexar comprovante e marcar como pago'" });
