@@ -3940,6 +3940,18 @@ export function registerChatRoutes(app: Express): void {
         for (const r of (todos.rows || [])) nomeResponsavel[String(r.id)] = (r.email && ativoPorEmail[String(r.email).toLowerCase()]) || String(r.name || r.email || '');
       } catch (e: any) { console.error('[CHAT-LIST] nomes de atendentes', e?.message || e); }
 
+      // Nome fantasia do cliente do Integra (caso Pizzeria Ripieni, 14/12: o cadastro tem a
+      // razao social no nome do dono, "ANDRE CALIXTO...", e a busca por "Ripieni" nao achava).
+      const fantasiaPorCliente: Record<string, string> = {};
+      try {
+        const ids = Array.from(new Set(filteredConversations.map((c: any) => String(c.customerId || '')).filter(Boolean)));
+        if (ids.length) {
+          const fr: any = await db.execute(sql`SELECT id, fantasy_name FROM customers
+            WHERE id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) AND coalesce(trim(fantasy_name), '') <> ''`);
+          for (const r of (fr.rows || [])) fantasiaPorCliente[String(r.id)] = String(r.fantasy_name).trim();
+        }
+      } catch (e: any) { console.error('[CHAT-LIST] nome fantasia', e?.message || e); }
+
       // Enriquecer conversas com dados relacionados
       const enrichedConversations = filteredConversations.map((conv: any) => {
         const assignedAgent = agents.find(a => a.id === conv.assignedAgentId);
@@ -3971,6 +3983,7 @@ export function registerChatRoutes(app: Express): void {
           iaAtendendo: iaConvs.has(String(conv.id)),
           customerId: conv.customerId,
           customerName: displayName,
+          fantasyName: fantasiaPorCliente[String(conv.customerId || '')] || null,
           contactName: contactNameByPhone[normalizedPhone] || (phonebookContact ? contactNameByPhone[String((phonebookContact as any).phone || '').replace(/\D/g, '')] : '') || null,
           customerPhone: conv.customerPhone || customer?.phone || "-",
           customerLinked: !!(phonebookContact && (phonebookContact as any).customerId),

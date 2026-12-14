@@ -231,7 +231,7 @@ export default function IntegraChat() {
   };
   // chat_conversations.last_message_time vem 3h deslocado; a previa da ultima mensagem tem a hora certa.
   const horaConversa = (c: any) => previews[c.id]?.createdAt || c.lastMessageTime || c.createdAt;
-  const nomeConversa = (c: any) => c?.contactName || c?.customerName || formatarFone(c?.customerPhone);
+  const nomeConversa = (c: any) => c?.contactName || c?.fantasyName || c?.customerName || formatarFone(c?.customerPhone);
 
   // Como no Umbler: Finalizados = finalizada por um atendente (qualquer mensagem nova depois
   // disso reabre); Entrada = toda conversa aberta; Esperando = aberta e com a ultima
@@ -253,7 +253,7 @@ export default function IntegraChat() {
     return conversasRaw.filter((c: any) => {
       if (q) {
         const nome = String(nomeConversa(c)).toLowerCase();
-        const okNome = nome.includes(q) || String(c.customerName || "").toLowerCase().includes(q);
+        const okNome = nome.includes(q) || [c.customerName, c.fantasyName, c.contactName].some((x: any) => String(x || "").toLowerCase().includes(q));
         const okFone = qd.length >= 3 && String(c.customerPhone || "").includes(qd);
         if (!okNome && !okFone) return false;
       }
