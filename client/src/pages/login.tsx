@@ -51,7 +51,9 @@ export default function Login() {
       
       queryClient.invalidateQueries({ queryKey: ['/api/auth/user'] });
       
-      window.location.href = '/';
+      // Volta para a pagina que a pessoa tentou abrir (ex.: link direto /chat no celular).
+      const next = new URLSearchParams(window.location.search).get('next') || '';
+      window.location.href = next.startsWith('/') && !next.startsWith('//') ? next : '/';
     },
     onError: (error: any) => {
       console.error('Erro no login:', error);

@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient, QueryClientProvider } from "./lib/queryClient";
 import { Toaster } from "@/components/ui/toaster";
@@ -181,6 +181,14 @@ function AppShell({ isAuthenticated, children }: { isAuthenticated: boolean; chi
   );
 }
 
+function IrParaLogin() {
+  useEffect(() => {
+    const destino = window.location.pathname + window.location.search;
+    window.location.replace('/login?next=' + encodeURIComponent(destino));
+  }, []);
+  return null;
+}
+
 function Router() {
   const { isAuthenticated, isLoading, isError, error, refetch } = useAuth();
   const [isRetrying, setIsRetrying] = useState(false);
@@ -290,7 +298,11 @@ function Router() {
       <Route path="/admin-login" component={AdminLogin} />
       <Route path="/pedido-rapido" component={PedidoRapido} />
       {!isAuthenticated ? (
-        <Route path="/" component={Landing} />
+        <>
+          <Route path="/" component={Landing} />
+          {/* Link direto (ex.: /chat no celular) sem estar logado: vai para o login e volta para a pagina. */}
+          <Route component={IrParaLogin} />
+        </>
       ) : (
         <>
           <Route path="/" component={Home} />
