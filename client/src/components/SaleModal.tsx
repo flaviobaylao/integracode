@@ -552,7 +552,8 @@ export default function SaleModal({ isOpen, onClose, salesCard }: SaleModalProps
   // vendedor precisa ver que ele existe — mas nao pode ser marcado. Quem decide e a
   // tela de Produtos (interruptor "Disponivel para venda"). Enquanto o campo nao
   // existir na resposta da API (deploy antigo), `=== false` mantem tudo liberado.
-  const indisponivel = (product: any) => product?.availableForSale === false;
+  // Item indisponivel liberado so para alguns usuarios (ex.: bombonas para Flavio e Lanucy) vem com vendaLiberadaParaUsuario.
+  const indisponivel = (product: any) => product?.availableForSale === false && product?.vendaLiberadaParaUsuario !== true;
 
   const handleProductSelect = (productId: string, isSelected: boolean) => {
     // Trava tambem aqui: um clique via teclado/atalho nao pode furar o `disabled`.

@@ -1567,7 +1567,7 @@ O PDF do pedido foi gerado. Por favor, anexe-o manualmente na conversa.`;
                       // DISPONIBILIDADE (set/2026): item indisponivel nao pode ser ADICIONADO,
                       // mas se ja estiver no pedido continua editavel — pedido antigo e
                       // recorrencia nao sao alterados por esta regra.
-                      const indisponivel = product?.availableForSale === false && !isSelected;
+                      const indisponivel = product?.availableForSale === false && (product as any)?.vendaLiberadaParaUsuario !== true && !isSelected;
 
                       return (
                         <div key={product.id} className="p-4 bg-gray-50 rounded-lg space-y-3">
