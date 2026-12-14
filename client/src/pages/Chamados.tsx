@@ -318,13 +318,18 @@ function agrupar(lista: Chamado[]): Grupo[] {
   for (const g of out) {
     g.membros.sort((a, b) => a.numero - b.numero);
     g.abertos = g.membros.filter((c) => !encerrado(c.status));
-    g.comigo = g.abertos.filter((c) => c.papel === "dono");
+    // "respondido" = etapa já decidida; o chamado só fica aberto até a prestação de contas.
+    // Não conta como pendente nem como "Com você".
+    const aguardando = g.abertos.filter((c) => c.status !== "respondido");
+    g.comigo = aguardando.filter((c) => c.papel === "dono");
     g.naoLido = g.membros.some((c) => c.naoLido);
     g.concluido = g.abertos.length === 0;
     const ult = g.membros[g.membros.length - 1];
     g.ultimoNumero = ult.numero; g.ultimaData = ult.createdAt;
-    g.etapaAtual = pedidoDe(g.abertos[g.abertos.length - 1] || ult)?.etapa || "";
-    g.pendentesCom = Array.from(new Set(g.abertos.map((c) => c.destinoNome)));
+    g.etapaAtual = aguardando.length ? (pedidoDe(aguardando[aguardando.length - 1])?.etapa || "")
+      : g.concluido ? (pedidoDe(ult)?.etapa || "")
+      : g.modulo === "viagens" ? "pagamento / prestação de contas (no módulo)" : "andamento no módulo";
+    g.pendentesCom = Array.from(new Set(aguardando.map((c) => c.destinoNome)));
     g.resumo = String(g.membros[0].descricao || "").split("\n")[0].replace(/:$/, "").slice(0, 140);
   }
   return out;
@@ -638,7 +643,9 @@ export default function Chamados() {
                       {g.concluido
                         ? <span className="px-2 py-0.5 rounded-full font-semibold bg-gray-200 text-gray-800">Concluído</span>
                         : <span className="px-2 py-0.5 rounded-full font-semibold bg-blue-100 text-blue-800">Etapa: {g.etapaAtual}</span>}
-                      {!g.concluido && <span className="text-gray-700">Pendente com <b>{g.pendentesCom.join(", ")}</b></span>}
+                      {!g.concluido && (g.pendentesCom.length
+                        ? <span className="text-gray-700">Pendente com <b>{g.pendentesCom.join(", ")}</b></span>
+                        : <span className="text-gray-500">Nenhum chamado aguardando resposta</span>)}
                       {g.comigo.length > 0 && <span className="px-2 py-0.5 rounded-full font-bold bg-amber-500 text-white">Com você</span>}
                       {g.abertos[0] && <ChipParado c={g.abertos[0]} />}
                     </span>
