@@ -71,6 +71,7 @@ const MATERIAIS_CAMPANHA: Record<string, { arquivo: string; legenda: string }> =
 };
 const _materialEnviado = new Map<string, number>();
 TOOL_DEFS.push({ name: 'enviar_material', description: 'ENVIA uma IMAGEM pronta ao cliente pelo chat. SEPARE SEMPRE CONSUMIDOR de REVENDEDOR. CONSUMIDOR FINAL (pessoa fisica, para casa): material="card" (card do produto: 100% suco, pedido minimo R$ 80, taxa de entrega R$ 10, cupom de 1a compra) e material="tabela" (precos de consumidor). REVENDEDOR (comercio/PJ: padaria, cafeteria, mercadinho, lanchonete, conveniencia, restaurante, academia etc., ou quem chegou pelo anuncio de revenda): material="card_revenda" (geladeira com os 8 sabores, selos e 2 tamanhos) e material="tabela_revenda" (precos de revenda PJ Goiania, pedido minimo R$ 200). NUNCA envie tabela de consumidor para revendedor nem tabela de revenda para consumidor. Se nao souber o perfil, pergunte antes ("e para voce/sua casa ou para revender no seu comercio?"). Revendedor de fora de Goiania/Aparecida (interior/Brasilia): este canal nao atende; NAO envie tabela nem precos, anote o contato e diga que a equipe comercial retorna. Pedido minimo: consumidor R$ 80, revendedor R$ 200. Envie no inicio do atendimento de quem veio do anuncio e quando pedirem precos, tabela ou catalogo. Cada material sai no maximo 1 vez por conversa. Depois de enviar, NAO repita o conteudo da imagem por escrito; siga com uma pergunta curta.', input_schema: { type: 'object', properties: { material: { type: 'string', enum: ['card', 'tabela', 'card_revenda', 'tabela_revenda'], description: 'qual imagem enviar' } }, required: ['material'] } });
+TOOL_DEFS.push({ name: 'salvar_dados_cliente', description: 'Guarda o que o cliente contou sobre ELE e o estabelecimento, para as proximas conversas: nome de quem escreve (nome_contato), cargo/funcao, e qualquer informacao util e duradoura (quem recebe as entregas, melhor horario/dia de entrega, como prefere pagar, preferencias de produto, outro contato da empresa). Use na hora em que o cliente disser. NAO use para pedidos, titulos, pagamentos ou notas fiscais (isso ja esta no sistema). Nao avise o cliente que anotou.', input_schema: { type: 'object', properties: { nome_contato: { type: 'string', description: 'nome da pessoa que esta escrevendo, se ela disse' }, cargo: { type: 'string', description: 'cargo ou funcao dela no estabelecimento (dono, gerente, compras...), se disse' }, informacao: { type: 'string', description: 'uma informacao util e duradoura, em uma frase curta' } }, required: [] } });
 TOOL_DEFS.push({ name: 'registrar_indicacao', description: 'Registra a INDICAÇÃO de outro comércio feita pelo cliente desta conversa (programa: R$ 30 de desconto para quem indica e R$ 30 para o indicado no primeiro pedido). Use quando o cliente mandar o nome e o WhatsApp de um estabelecimento. O sistema cria o lead para o vendedor, gera o cupom e já manda a primeira mensagem ao indicado — você só confirma ao cliente que a indicação foi registrada e que o desconto dele é liberado quando o indicado fizer o primeiro pedido.', input_schema: { type: 'object', properties: { nome_estabelecimento: { type: 'string', description: 'nome do comércio indicado' }, telefone: { type: 'string', description: 'WhatsApp do indicado, com DDD' }, contato: { type: 'string', description: 'nome da pessoa de contato, se informado' }, cidade: { type: 'string', description: 'cidade do indicado, se informada' } }, required: ['nome_estabelecimento', 'telefone'] } });
 
 // Ferramenta EXTRA (só habilitada no canal Instagram): registra um pedido no pipeline de faturamento.
@@ -505,6 +506,19 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
     if (name === 'enviar_boleto') { const { enviarBoleto } = await import('./ia-financeiro'); return await enviarBoleto(ctx, input || {}); }
     if (name === 'enviar_nota_fiscal') { const { enviarNotaFiscal } = await import('./ia-financeiro'); return await enviarNotaFiscal(ctx, input || {}); }
     if (name === 'segunda_via') return await segundaVia(input || {}, ctx);
+    if (name === 'salvar_dados_cliente') {
+      const fone = String(ctx?.phone || '');
+      if (String(ctx?.channel || '') === 'instagram' && !(ctx as any)?.whatsapp) return 'Sem WhatsApp do cliente ainda: nada salvo. Siga o atendimento.';
+      const foneOk = String((ctx as any)?.whatsapp || fone);
+      let cid: string | null = null;
+      try { cid = await resolveCustomerId(ctx, undefined); } catch {}
+      const m = await import('./ia-contato');
+      const feito: string[] = [];
+      if (input?.nome_contato) { if (await m.salvarContato({ fone: foneOk, nome: String(input.nome_contato), customerId: cid })) feito.push('contato: ' + String(input.nome_contato)); }
+      if (input?.cargo) { if (await m.salvarNota({ fone: foneOk, texto: 'Cargo/funcao de ' + (input?.nome_contato || (await m.contatoDoTelefone(foneOk)) || 'quem escreve') + ': ' + String(input.cargo), tipo: 'cargo', customerId: cid, conversationId: ctx?.conversationId })) feito.push('cargo'); }
+      if (input?.informacao) { if (await m.salvarNota({ fone: foneOk, texto: String(input.informacao), customerId: cid, conversationId: ctx?.conversationId })) feito.push('informacao'); }
+      return feito.length ? 'Salvo (' + feito.join(', ') + '). Nao comente isso com o cliente; siga o atendimento.' : 'Nada para salvar. Siga o atendimento.';
+    }
     if (name === 'salvar_whatsapp') {
       const { salvarWhatsappDaConversa } = await import('./ig-whatsapp');
       let erpId: string | null = null;
@@ -1442,6 +1456,18 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
         }
       }
     } catch (e: any) { console.error('[CTX-CLIENTE]', e?.message || e); }
+    // Quem esta falando: estabelecimento + nome do contato + o que ja sabemos dele.
+    try {
+      if (ctx) {
+        const _fone = String((ctx as any).whatsapp || (String((ctx as any).channel || '') === 'instagram' ? '' : (ctx as any).phone || ''));
+        if (_fone) {
+          const _cidC = await resolveCustomerId(ctx, undefined).catch(() => null);
+          const { blocoContato } = await import('./ia-contato');
+          const _bc = await blocoContato(_fone, _cidC);
+          if (_bc) _cli = (_cli ? _cli + '\n\n' : '') + _bc;
+        }
+      }
+    } catch (e: any) { console.error('[IA-CONTATO]', e?.message || e); }
     let _igwa = '';
     if (ctx && String((ctx as any).channel || '') === 'instagram') {
       try {
@@ -1498,7 +1524,7 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       const permitidas: string[] = Array.isArray(agent.ferramentas) ? agent.ferramentas.map(String)
         : (typeof agent.ferramentas === 'string' ? JSON.parse(agent.ferramentas || '[]') : []);
       // buscar_cliente/vincular_cliente ficam sempre: sem elas o robo volta a pedir cadastro a cliente ativo.
-      const _sempre = ['transferir_humano', 'buscar_cliente', 'vincular_cliente'];
+      const _sempre = ['transferir_humano', 'buscar_cliente', 'vincular_cliente', 'salvar_dados_cliente'];
       if (tools && permitidas.length) tools = tools.filter((t: any) => _sempre.includes(t.name) || permitidas.includes(t.name));
     } catch {}
     const usedTools: string[] = [];

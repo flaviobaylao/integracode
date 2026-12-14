@@ -3826,7 +3826,7 @@ export function registerChatRoutes(app: Express): void {
         const cnRows: any = await db.execute(sql`SELECT phone, contact_name FROM phonebook_contacts WHERE contact_name IS NOT NULL AND contact_name <> ''`);
         for (const r of (cnRows?.rows || [])) {
           const p = String(r.phone || '').replace(/\D/g, '');
-          if (p) contactNameByPhone[p] = r.contact_name;
+          if (p) { contactNameByPhone[p] = r.contact_name; if (p.length >= 8) contactNameByPhone['f8:' + p.slice(-8)] = r.contact_name; }
         }
       } catch (e) { /* coluna ainda não existe — ignora */ }
 
@@ -3984,7 +3984,7 @@ export function registerChatRoutes(app: Express): void {
           customerId: conv.customerId,
           customerName: displayName,
           fantasyName: fantasiaPorCliente[String(conv.customerId || '')] || null,
-          contactName: contactNameByPhone[normalizedPhone] || (phonebookContact ? contactNameByPhone[String((phonebookContact as any).phone || '').replace(/\D/g, '')] : '') || null,
+          contactName: contactNameByPhone[normalizedPhone] || (phonebookContact ? contactNameByPhone[String((phonebookContact as any).phone || '').replace(/\D/g, '')] : '') || (normalizedPhone.length >= 8 ? contactNameByPhone['f8:' + normalizedPhone.slice(-8)] : '') || null,
           customerPhone: conv.customerPhone || customer?.phone || "-",
           customerLinked: !!(phonebookContact && (phonebookContact as any).customerId),
           channelPhone: (conv as any).channelPhone || null,
