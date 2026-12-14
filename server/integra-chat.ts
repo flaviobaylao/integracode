@@ -279,10 +279,76 @@ export function registerIntegraChat(app: Express): void {
   // Finalizar / reabrir (botao do topo da conversa)
   app.post("/api/integra-chat/conversations/:id/finalizar", authenticateUser, async (req, res) => {
     try {
-      await garantirTabelas();
-      const id = String(req.params.id);
       const user = (req as any).currentUser || (req as any).user;
       const finalizar = req.body?.finalizar !== false;
+      await finalizarConversa(String(req.params.id), user?.id || null, finalizar);
+      res.json({ success: true, finalizada: finalizar });
+    } catch (e: any) {
+      console.error("[INTEGRA-CHAT] finalizar:", e?.message || e);
+      res.status(500).json({ error: "Não foi possível alterar a conversa" });
+    }
+  });
+
+  // ACOES EM MASSA (selecao de varias conversas na lista, como no Umbler).
+  // acao: finalizar | adicionar_etiqueta | remover_etiqueta | marcar_lida | marcar_nao_lida |
+  //       tornar_privada | liberar | executar_bot. Devolve quantas deram certo e os erros.
+  app.post("/api/integra-chat/acoes-em-massa", authenticateUser, async (req, res) => {
+    const user = (req as any).currentUser || (req as any).user;
+    if (!user?.id) return res.status(401).json({ error: "Faça login" });
+    const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map((x: any) => String(x)).filter(Boolean).slice(0, 500) : [];
+    const acao = String(req.body?.acao || "");
+    const labelId = req.body?.labelId ? String(req.body.labelId) : "";
+    const validas = ["finalizar", "adicionar_etiqueta", "remover_etiqueta", "marcar_lida", "marcar_nao_lida", "tornar_privada", "liberar", "executar_bot"];
+    if (!ids.length) return res.status(400).json({ error: "Selecione ao menos uma conversa" });
+    if (!validas.includes(acao)) return res.status(400).json({ error: "Ação inválida" });
+    if ((acao === "adicionar_etiqueta" || acao === "remover_etiqueta") && !labelId) return res.status(400).json({ error: "Escolha a etiqueta" });
+    const gestor = ["admin", "coordinator"].includes(String(user.role || ""));
+    if (acao === "remover_etiqueta" && !gestor) {
+      // atendente so tira as proprias etiquetas (mesma regra da tela da conversa)
+      try {
+        const own: any = await db.execute(sql`SELECT 1 FROM chat_labels WHERE id = ${labelId} AND created_by = ${String(user.id)} LIMIT 1`);
+        if (!own.rows?.length) return res.status(403).json({ error: "Você só pode remover as suas próprias etiquetas" });
+      } catch { }
+    }
+    let ok = 0; const erros: { id: string; erro: string }[] = [];
+    for (const id of ids) {
+      try {
+        if (acao === "finalizar") await finalizarConversa(id, String(user.id), true);
+        else if (acao === "adicionar_etiqueta") await db.execute(sql`INSERT INTO chat_conversation_labels (conversation_id, label_id) VALUES (${id}, ${labelId}) ON CONFLICT DO NOTHING`);
+        else if (acao === "remover_etiqueta") await db.execute(sql`DELETE FROM chat_conversation_labels WHERE conversation_id = ${id} AND label_id = ${labelId}`);
+        else if (acao === "marcar_lida") {
+          await db.execute(sql`UPDATE chat_messages SET is_read = true WHERE conversation_id = ${id} AND sender_type = 'customer' AND is_read = false`);
+          await db.execute(sql`UPDATE chat_conversations SET unread_count = 0 WHERE id = ${id}`);
+        } else if (acao === "marcar_nao_lida") {
+          // a ultima mensagem do cliente volta a contar como nao lida
+          await db.execute(sql`UPDATE chat_messages SET is_read = false WHERE id = (
+            SELECT id FROM chat_messages WHERE conversation_id = ${id} AND sender_type = 'customer' ORDER BY created_at DESC LIMIT 1)`);
+          await db.execute(sql`UPDATE chat_conversations SET unread_count = GREATEST(COALESCE(unread_count, 0), 1) WHERE id = ${id}`);
+        } else if (acao === "tornar_privada") {
+          const { capturarConversa } = await import("./integra-captura");
+          const r = await capturarConversa(id, String(user.id));
+          if (!r.ok) throw new Error(r.error || "não foi possível");
+        } else if (acao === "liberar") {
+          const { encerrarResponsavel } = await import("./integra-captura");
+          await encerrarResponsavel(id);
+        } else if (acao === "executar_bot") {
+          const { devolverParaIA } = await import("./integra-captura");
+          await devolverParaIA(id, "manual", user.name || user.username || user.email);
+        }
+        ok++;
+      } catch (e: any) { erros.push({ id, erro: e?.message || "falhou" }); }
+    }
+    console.log(`[INTEGRA-CHAT] acao em massa ${acao}: ${ok}/${ids.length} por ${user.email || user.id}`);
+    res.json({ success: true, acao, ok, total: ids.length, erros });
+  });
+
+  registrarRotasNotas(app);
+}
+
+// Finalizar / reabrir uma conversa (botao do topo e acao em massa).
+async function finalizarConversa(id: string, userId: string | null, finalizar: boolean): Promise<void> {
+      await garantirTabelas();
+      const user = { id: userId };
       if (finalizar) {
         await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por)
           VALUES (${id}, now(), ${user?.id || null})
@@ -300,12 +366,10 @@ export function registerIntegraChat(app: Express): void {
         await db.execute(sql`DELETE FROM integra_chat_estado WHERE conversation_id = ${id}`);
         await db.execute(sql`UPDATE chat_conversations SET status = 'in-progress', updated_at = now() WHERE id = ${id} AND status = 'resolved'`);
       }
-      res.json({ success: true, finalizada: finalizar });
-    } catch (e: any) {
-      console.error("[INTEGRA-CHAT] finalizar:", e?.message || e);
-      res.status(500).json({ error: "Não foi possível alterar a conversa" });
-    }
-  });
+}
+
+// Notas internas e demais rotas (continuacao do registerIntegraChat).
+function registrarRotasNotas(app: Express): void {
 
   // Notas internas (aba "Notas" do campo de envio). Nao vao para o cliente.
   app.get("/api/integra-chat/conversations/:id/notas", authenticateUser, async (req, res) => {
