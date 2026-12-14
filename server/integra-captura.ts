@@ -29,6 +29,12 @@ function garantirTabela() {
       agent_nome varchar,
       capturada_em timestamptz NOT NULL DEFAULT now()
     )`);
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_estado (
+      conversation_id varchar PRIMARY KEY,
+      finalizada_em timestamptz NOT NULL DEFAULT now(),
+      finalizada_por varchar
+    )`);
+    await db.execute(sql`ALTER TABLE integra_chat_estado ADD COLUMN IF NOT EXISTS ultimo_atendente varchar`);
   })().catch((e) => { tabela = null; throw e; });
   return tabela;
 }
@@ -71,6 +77,52 @@ export async function encerrarResponsavel(conversationId: string): Promise<void>
   try { await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = NULL, assigned_agent_color = NULL WHERE id = ${conversationId}`); } catch { }
   try { await db.execute(sql`DELETE FROM system_settings WHERE key = ${'ia_devolvida:' + conversationId}`); } catch { }
   try { const { liberarIA } = await import("./ia-fila"); await liberarIA(conversationId); } catch { }
+}
+
+// FINALIZACAO POR INATIVIDADE (regra do Flavio, 14/12): 6 h sem o cliente falar -> finalizada.
+// Guarda quem era o atendente: se o cliente voltar a escrever, a conversa cai direto nele.
+export async function marcarFinalizadaInatividade(conversationId: string): Promise<void> {
+  try {
+    await garantirTabela();
+    const r: any = await db.execute(sql`SELECT c.assigned_agent_id AS a, k.agent_id AS k FROM chat_conversations c
+      LEFT JOIN integra_chat_captura k ON k.conversation_id = c.id WHERE c.id = ${conversationId} LIMIT 1`);
+    const x = r.rows?.[0] || {};
+    const at = [x.k, x.a].map((v: any) => String(v || '')).find(v => v && v !== 'chatgpt') || null;
+    await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por, ultimo_atendente)
+      VALUES (${conversationId}, now(), 'auto-6h', ${at})
+      ON CONFLICT (conversation_id) DO UPDATE SET finalizada_em = now(), finalizada_por = 'auto-6h', ultimo_atendente = EXCLUDED.ultimo_atendente`);
+  } catch (e: any) { console.error('[FINALIZA-6H] estado', e?.message || e); }
+  await encerrarResponsavel(conversationId);
+}
+
+// Cliente escreveu numa conversa finalizada por inatividade que tinha atendente: volta para ele
+// (o cadastro ATIVO da mesma pessoa, se o antigo foi desativado). A IA fica fora, e a regra de
+// 1 h vale normalmente (pendencia do atendente > 1 h -> IA). Devolve o nome, ou null.
+export async function reabrirComAtendente(conversationId: string): Promise<string | null> {
+  try {
+    await garantirTabela();
+    const r: any = await db.execute(sql`
+      SELECT e.ultimo_atendente,
+        (SELECT a2.id FROM chat_agents a1 JOIN chat_agents a2 ON a2.is_active = true
+            AND (a2.id = a1.id OR (a1.email IS NOT NULL AND lower(a2.email) = lower(a1.email)))
+          WHERE a1.id = e.ultimo_atendente ORDER BY (a2.id = a1.id) DESC, a2.created_at DESC LIMIT 1) AS ativo_id
+      FROM integra_chat_estado e
+      JOIN chat_conversations c ON c.id = e.conversation_id
+      WHERE e.conversation_id = ${conversationId} AND e.finalizada_por = 'auto-6h'
+        AND c.assigned_agent_id IS NULL LIMIT 1`);
+    const x = r.rows?.[0];
+    if (!x?.ativo_id) return null;
+    const a: any = await db.execute(sql`SELECT id, name FROM chat_agents WHERE id = ${x.ativo_id} LIMIT 1`);
+    const ag = a.rows?.[0];
+    if (!ag) return null;
+    await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = ${ag.id}, status = 'assigned', updated_at = now() WHERE id = ${conversationId}`);
+    await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${'ia_transferida:' + conversationId}, ${new Date().toISOString()}, 'reabertura')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = 'reabertura'`);
+    await db.execute(sql`UPDATE integra_chat_estado SET finalizada_por = 'auto-6h-reaberta' WHERE conversation_id = ${conversationId}`);
+    await historico(conversationId, String(ag.id), String(ag.name), 'sistema', 'Cliente voltou a escrever: conversa reaberta com o último atendente');
+    await msgSistema(conversationId, `🔁 Cliente voltou a escrever. Conversa reaberta com ${ag.name}.`);
+    return String(ag.name);
+  } catch (e: any) { console.error('[REABRE-ATENDENTE]', e?.message || e); return null; }
 }
 
 async function agenteDoUsuario(userId: string): Promise<{ id: string; name: string; color: string | null } | null> {
@@ -185,6 +237,14 @@ async function inatividadeTick() {
     }
     // Finalizada com captura aberta: limpa.
     await db.execute(sql`DELETE FROM integra_chat_captura k USING chat_conversations c WHERE c.id = k.conversation_id AND c.status::text = 'resolved'`);
+    // Conversa encerrada por outro caminho (status 'resolved') aparece finalizada no Integra Chat.
+    await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por)
+      SELECT c.id, now(), 'sincronia' FROM chat_conversations c
+      LEFT JOIN integra_chat_estado e ON e.conversation_id = c.id
+      WHERE c.status::text = 'resolved'
+        AND (e.conversation_id IS NULL OR e.finalizada_em < (coalesce(c.last_message_time, c.created_at) AT TIME ZONE 'UTC'))
+      ON CONFLICT (conversation_id) DO UPDATE SET finalizada_em = now(),
+        finalizada_por = CASE WHEN integra_chat_estado.finalizada_por LIKE 'auto-6h%' THEN integra_chat_estado.finalizada_por ELSE 'sincronia' END`);
   } catch (e: any) { console.error("[CAPTURA] varredura:", e?.message || e); }
 }
 
@@ -270,6 +330,60 @@ export function registerIntegraCaptura(app: Express) {
       res.json({ total: (r.rows || []).length, aplicadas: n, resumo });
     } catch (e: any) {
       console.error("[CAPTURA] reatribuir:", e?.message || e);
+      res.status(500).json({ error: e?.message || "falhou" });
+    }
+  });
+
+  // VINCULOS SUSPEITOS (caso Pizzeria Ripieni): conversa ligada a um cliente inativo ou com outro
+  // telefone, quando existe UM cliente ATIVO com exatamente o telefone da conversa (DDD + 8).
+  // {aplicar:false} so lista; {aplicar:true, ids:[...]} religa as conversas listadas.
+  app.post("/api/integra-chat/admin/vinculos-suspeitos", authenticateUser, async (req: Request, res: Response) => {
+    const u = (req as any).currentUser || (req as any).user;
+    if (u?.role !== "admin") return res.status(403).json({ error: "Só admin" });
+    try {
+      const r: any = await db.execute(sql`
+        WITH conv AS (
+          SELECT c.id, c.customer_id, c.customer_phone,
+                 right(regexp_replace(coalesce(c.customer_phone,''),'[^0-9]','','g'), 8) AS f8,
+                 substr(regexp_replace(regexp_replace(coalesce(c.customer_phone,''),'[^0-9]','','g'), '^55', ''), 1, 2) AS ddd,
+                 coalesce(c.last_message_time, c.created_at) AS ult
+          FROM chat_conversations c
+          WHERE c.customer_phone ~ '^[0-9+() -]+$' AND length(regexp_replace(c.customer_phone,'[^0-9]','','g')) >= 10),
+        cli AS (
+          SELECT id, coalesce(nullif(trim(fantasy_name),''), name) AS nome, is_active,
+                 right(regexp_replace(coalesce(phone,''),'[^0-9]','','g'), 8) AS f8,
+                 substr(regexp_replace(regexp_replace(coalesce(phone,''),'[^0-9]','','g'), '^55', ''), 1, 2) AS ddd
+          FROM customers),
+        alvo AS (
+          SELECT f8, ddd, min(id) AS id, count(*) AS n FROM cli WHERE is_active = true AND length(f8) = 8 GROUP BY f8, ddd)
+        SELECT v.id AS conversa, v.customer_phone AS telefone, v.ult,
+               atual.id AS atual_id, atual.nome AS atual_nome, atual.is_active AS atual_ativo,
+               novo.id AS novo_id, novo.nome AS novo_nome
+        FROM conv v
+        JOIN alvo a ON a.f8 = v.f8 AND a.ddd = v.ddd AND a.n = 1
+        JOIN cli novo ON novo.id = a.id
+        LEFT JOIN cli atual ON atual.id = v.customer_id
+        WHERE coalesce(v.customer_id, '') <> novo.id
+          AND (atual.id IS NULL OR atual.is_active = false OR atual.f8 <> v.f8)
+        ORDER BY v.ult DESC NULLS LAST
+        LIMIT 500`);
+      const linhas = (r.rows || []).map((x: any) => ({
+        conversa: x.conversa, telefone: x.telefone, ultimaMensagem: x.ult,
+        atual: x.atual_id ? `${x.atual_nome}${x.atual_ativo ? "" : " (inativo)"}` : "(sem cliente)",
+        correto: x.novo_nome, atualId: x.atual_id, corretoId: x.novo_id,
+      }));
+      let aplicadas = 0;
+      if (req.body?.aplicar === true && Array.isArray(req.body?.ids)) {
+        const ok = new Set(req.body.ids.map(String));
+        for (const l of linhas) {
+          if (!ok.has(String(l.conversa))) continue;
+          await db.execute(sql`UPDATE chat_conversations SET customer_id = ${l.corretoId}, customer_name = ${l.correto}, updated_at = now() WHERE id = ${l.conversa}`);
+          aplicadas++;
+        }
+      }
+      res.json({ total: linhas.length, aplicadas, linhas });
+    } catch (e: any) {
+      console.error("[VINCULOS]", e?.message || e);
       res.status(500).json({ error: e?.message || "falhou" });
     }
   });

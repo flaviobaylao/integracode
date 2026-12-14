@@ -2610,7 +2610,13 @@ export function registerChatRoutes(app: Express): void {
           } else {
             // Conversa nova sem dono: distribui na fila (round-robin) para os humanos verem.
             // No modo "IA na frente", segura a distribuicao ate a IA transferir.
+            // Finalizada por inatividade (6 h) e o cliente voltou: cai direto no ultimo atendente.
+            let _reabertaCom: string | null = null;
             if (currentConversation && !currentConversation.assignedAgentId) {
+              try { const { reabrirComAtendente } = await import("./integra-captura"); _reabertaCom = await reabrirComAtendente(conversation.id); } catch (e: any) { console.error('[WEBHOOK-AI] reabertura', e?.message || e); }
+              if (_reabertaCom) console.log(`🔁 [WEBHOOK-AI] ${conversation.id} reaberta com ${_reabertaCom}`);
+            }
+            if (currentConversation && !currentConversation.assignedAgentId && !_reabertaCom) {
               try {
                 const { iaAssumeSozinha } = await import("./ia-takeover");
                 if (!(await iaAssumeSozinha(conversation.id, normalizedPhone))) {
