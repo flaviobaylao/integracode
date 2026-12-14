@@ -323,15 +323,15 @@ export default function IntegraChat() {
 
   const conv = conversasRaw.find((c: any) => c.id === selecionada);
 
-  const ACOES_MASSA: { v: string; r: string; icone: any }[] = [
-    { v: "finalizar", r: "Finalizar conversas", icone: CheckCircle2 },
-    { v: "adicionar_etiqueta", r: "Adicionar etiqueta", icone: Tag },
-    { v: "remover_etiqueta", r: "Remover etiqueta", icone: Tag },
-    { v: "marcar_lida", r: "Marcar como lida", icone: MailOpen },
-    { v: "marcar_nao_lida", r: "Marcar como não lida", icone: Mail },
-    { v: "tornar_privada", r: "Tornar conversa privada", icone: Lock },
-    { v: "liberar", r: "Liberar conversa", icone: LockOpen },
-    { v: "executar_bot", r: "Executar bot", icone: Bot },
+  const ACOES_MASSA: { v: string; r: string; d: string; icone: any }[] = [
+    { v: "finalizar", r: "Finalizar conversas", d: "encerra o atendimento e tira o responsável", icone: CheckCircle2 },
+    { v: "adicionar_etiqueta", r: "Adicionar etiqueta", d: "coloca a etiqueta escolhida", icone: Tag },
+    { v: "remover_etiqueta", r: "Remover etiqueta", d: "tira a etiqueta escolhida", icone: Tag },
+    { v: "marcar_lida", r: "Marcar como lida", d: "zera as mensagens não lidas", icone: MailOpen },
+    { v: "marcar_nao_lida", r: "Marcar como não lida", d: "a última mensagem do cliente volta a contar como não lida", icone: Mail },
+    { v: "tornar_privada", r: "Tornar conversa privada", d: "você assume a conversa e a IA sai", icone: Lock },
+    { v: "liberar", r: "Liberar conversa", d: "tira o responsável", icone: LockOpen },
+    { v: "executar_bot", r: "Executar bot", d: "devolve a conversa para a IA", icone: Bot },
   ];
   const acaoMassaInfo = ACOES_MASSA.find(a => a.v === acaoMassa) || ACOES_MASSA[0];
   const precisaEtiqueta = acaoMassa === "adicionar_etiqueta" || acaoMassa === "remover_etiqueta";
@@ -853,14 +853,15 @@ export default function IntegraChat() {
                 <Popover open={menuAcaoAberto} onOpenChange={setMenuAcaoAberto}>
                   <PopoverTrigger asChild>
                     <button className="flex-1 h-8 px-2 rounded-lg border flex items-center gap-2 text-xs text-left" data-testid="escolher-acao-massa">
-                      <acaoMassaInfo.icone className="h-3.5 w-3.5 text-gray-600" /><span className="flex-1 truncate">{acaoMassaInfo.r}</span><ChevronRight className="h-3.5 w-3.5 rotate-90 text-gray-400" />
+                      <acaoMassaInfo.icone className="h-3.5 w-3.5 text-gray-600" /><span className="flex-1 truncate" title={acaoMassaInfo.d}>{acaoMassaInfo.r}</span><ChevronRight className="h-3.5 w-3.5 rotate-90 text-gray-400" />
                     </button>
                   </PopoverTrigger>
-                  <PopoverContent align="start" className="w-60 p-1">
+                  <PopoverContent align="start" className="w-72 p-1">
                     {ACOES_MASSA.map(a => (
                       <button key={a.v} onClick={() => { setAcaoMassa(a.v); setMenuAcaoAberto(false); }} data-testid={`acao-massa-${a.v}`}
                         className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-sm text-left ${acaoMassa === a.v ? "bg-[#e3e8fb]" : "hover:bg-gray-50"}`}>
-                        {acaoMassa === a.v ? <Check className="h-4 w-4 text-[#3b5bdb]" /> : <a.icone className="h-4 w-4 text-gray-500" />}{a.r}
+                        {acaoMassa === a.v ? <Check className="h-4 w-4 shrink-0 text-[#3b5bdb]" /> : <a.icone className="h-4 w-4 shrink-0 text-gray-500" />}
+                        <span className="flex flex-col leading-tight">{a.r}<span className="text-[11px] text-gray-500">{a.d}</span></span>
                       </button>
                     ))}
                   </PopoverContent>
