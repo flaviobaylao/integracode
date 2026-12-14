@@ -11,7 +11,7 @@ import {
   MessageSquare, Users, Plus, Filter, Search, X, ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronLeft,
   ChevronRight, User, ArrowRightLeft, Check, CheckCheck, Clock, RotateCcw, Paperclip, Smile, Send,
   MessageSquareText, MapPin, Tag, Home, Bot, BarChart3, Settings, Headphones, FileText, Loader2,
-  Lock, Hourglass, Download, Phone, Copy, Forward, StickyNote, CalendarClock, PenLine, Trash2, Mic, Square,
+  Lock, Hourglass, Download, Phone, Copy, Forward, StickyNote, CalendarClock, PenLine, Trash2, Mic, Square, Bell, BellOff,
 } from "lucide-react";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
@@ -735,6 +735,8 @@ export default function IntegraChat() {
               {celular && <button onClick={() => navegar("/")} className="h-9 w-9 -ml-1 rounded-full flex items-center justify-center" title="Voltar ao Integra" data-testid="voltar-integra"><ChevronLeft className="h-5 w-5" /></button>}
               {celular ? <span className="font-semibold text-lg">Integra Chat</span> : <span className="h-8 px-2.5 rounded-lg bg-[#e3e8fb] text-[#3b5bdb] flex items-center gap-1.5 font-medium"><MessageSquare className="h-4 w-4" />Conversas</span>}
             </div>
+            <div className="flex items-center gap-1.5">
+            <SinoNotificacoes celular={celular} />
             <Popover open={novaAberta} onOpenChange={setNovaAberta}>
               <PopoverTrigger asChild>
                 <button className={`h-9 w-9 rounded-full flex items-center justify-center ${celular ? "bg-white/20 text-white" : "text-white"}`} style={celular ? undefined : { background: AZUL }} data-testid="nova-conversa"><Plus className="h-4 w-4" /></button>
@@ -749,6 +751,7 @@ export default function IntegraChat() {
                 </button>
               </PopoverContent>
             </Popover>
+            </div>
           </div>
           <div className="flex items-center gap-1 px-3 pb-2">
             <div className="relative">
@@ -1203,6 +1206,92 @@ function Chip({ ativo, onClick, children, cor }: any) {
     </button>
   );
 }
+// 🔔 Notificações no celular (Web Push): avisa mensagem nova mesmo com o Integra fechado.
+function b64ParaUint8(b64: string) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function SinoNotificacoes({ celular }: { celular: boolean }) {
+  const { toast } = useToast();
+  const suporta = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [estado, setEstado] = useState<"carregando" | "ativo" | "inativo" | "bloqueado" | "sem-suporte">(suporta ? "carregando" : "sem-suporte");
+  const [modo, setModo] = useState<"minhas" | "todas">("minhas");
+  const [aberto, setAberto] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const instalado = window.matchMedia?.("(display-mode: standalone)").matches || (navigator as any).standalone === true;
+  const verificar = async () => {
+    if (!suporta) return;
+    if (Notification.permission === "denied") { setEstado("bloqueado"); return; }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub) { setEstado("inativo"); return; }
+      const r = await fetch("/api/push/minhas", { credentials: "include" }).then(x => x.json()).catch(() => null);
+      const minha = (r?.inscricoes || []).find((x: any) => x.endpoint === sub.endpoint);
+      if (minha) { setModo(minha.modo === "todas" ? "todas" : "minhas"); setEstado("ativo"); } else setEstado("inativo");
+    } catch { setEstado("inativo"); }
+  };
+  useEffect(() => { verificar(); }, []);
+  const ativar = async (m: "minhas" | "todas") => {
+    setOcupado(true);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") { setEstado(perm === "denied" ? "bloqueado" : "inativo"); toast({ title: "Permissão de notificação não concedida", variant: "destructive" }); return; }
+      const reg = await navigator.serviceWorker.ready;
+      const { publicKey } = await fetch("/api/push/chave", { credentials: "include" }).then(x => x.json());
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ParaUint8(publicKey) });
+      await apiRequest("POST", "/api/push/inscrever", { subscription: sub.toJSON(), modo: m });
+      setModo(m); setEstado("ativo");
+      await apiRequest("POST", "/api/push/teste", {});
+      toast({ title: "Notificações ativadas", description: "Enviamos um aviso de teste para este aparelho." });
+    } catch (e: any) {
+      toast({ title: "Não foi possível ativar", description: String(e?.message || e).slice(0, 120), variant: "destructive" });
+    } finally { setOcupado(false); }
+  };
+  const desativar = async () => {
+    setOcupado(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await apiRequest("POST", "/api/push/cancelar", { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+      setEstado("inativo");
+    } finally { setOcupado(false); }
+  };
+  const ativo = estado === "ativo";
+  return (
+    <Popover open={aberto} onOpenChange={setAberto}>
+      <PopoverTrigger asChild>
+        <button title="Notificações" data-testid="sino-notificacoes"
+          className={`h-9 w-9 rounded-full flex items-center justify-center ${celular ? "bg-white/20 text-white" : ativo ? "text-[#3b5bdb] bg-[#e3e8fb]" : "text-gray-500 hover:bg-gray-100"}`}>
+          {ativo ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 space-y-2 text-[13px]">
+        <div className="font-semibold">Notificações neste aparelho</div>
+        {estado === "sem-suporte" && (ios && !instalado
+          ? <div className="text-gray-600">No iPhone, primeiro adicione o Integra à Tela de Início (Safari → Compartilhar → "Adicionar à Tela de Início") e abra por lá. Depois ative aqui.</div>
+          : <div className="text-gray-600">Este navegador não aceita notificações. Use o Chrome (Android) ou o Integra instalado na Tela de Início (iPhone).</div>)}
+        {estado === "bloqueado" && <div className="text-gray-600">As notificações do Integra estão bloqueadas neste navegador. Libere nas configurações do site (cadeado ao lado do endereço → Notificações → Permitir) e volte aqui.</div>}
+        {(estado === "inativo" || estado === "ativo") && <>
+          <div className="text-gray-500 text-xs">Avisa mensagem nova de cliente mesmo com o Integra fechado.</div>
+          <label className="flex items-start gap-2 cursor-pointer"><input type="radio" checked={modo === "minhas"} onChange={() => setModo("minhas")} className="mt-0.5" /><span><b>Minhas conversas</b><br /><span className="text-gray-500 text-xs">só as que estão comigo</span></span></label>
+          <label className="flex items-start gap-2 cursor-pointer"><input type="radio" checked={modo === "todas"} onChange={() => setModo("todas")} className="mt-0.5" /><span><b>Todas fora da IA</b><br /><span className="text-gray-500 text-xs">as minhas + as com atendente ou sem ninguém</span></span></label>
+          <div className="flex gap-2 pt-1">
+            <button disabled={ocupado} onClick={() => ativar(modo)} className="flex-1 h-8 rounded-lg text-white text-xs font-medium disabled:opacity-60" style={{ background: AZUL }} data-testid="ativar-notificacoes">
+              {ocupado ? "Aguarde…" : ativo ? "Salvar e testar" : "Ativar notificações"}
+            </button>
+            {ativo && <button disabled={ocupado} onClick={desativar} className="h-8 px-3 rounded-lg border text-xs">Desligar</button>}
+          </div>
+        </>}
+        {estado === "carregando" && <div className="text-gray-400 text-xs">Verificando…</div>}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 // Contato (a pessoa) + o que já sabemos do cliente — a IA lê e grava no mesmo lugar.
 function ContatoCliente({ convId }: { convId: string }) {
   const { toast } = useToast();

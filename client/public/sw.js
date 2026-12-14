@@ -1,7 +1,7 @@
 // Integra 2.0 Service Worker
 // Estratégia: Cache-first para assets, Network-first para API, offline fallback para navegação
 
-const CACHE_VERSION = 'v27';
+const CACHE_VERSION = 'v28';
 const SHELL_CACHE  = `integra-shell-${CACHE_VERSION}`;
 const API_CACHE    = `integra-api-${CACHE_VERSION}`;
 const ALL_CACHES   = [SHELL_CACHE, API_CACHE];
@@ -133,25 +133,37 @@ async function networkFirst(request, cacheName, timeoutMs = 5000) {
   });
 }
 
-// ── Push notifications (futuro) ───────────────────────────────────────────────
+// ── Push notifications (Integra Chat, dez/2026) ──────────────────────────────
+// Chega mesmo com o Integra fechado. tag = conversa: mensagens seguidas da mesma
+// conversa substituem o aviso anterior (renotify faz tocar de novo).
 self.addEventListener('push', (event) => {
-  if (!event.data) return;
-  const data = event.data.json();
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { title: 'Integra', body: event.data ? event.data.text() : '' }; }
   event.waitUntil(
-    self.registration.showNotification(data.title || 'Integra', {
+    self.registration.showNotification(data.title || 'Integra Chat', {
       body: data.body || '',
-      icon: '/icons/icon.svg',
-      badge: '/icons/icon.svg',
-      data: data.url ? { url: data.url } : undefined,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: data.tag || undefined,
+      renotify: !!data.tag,
+      vibrate: [120, 60, 120],
+      data: { url: data.url || '/chat' },
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  if (event.notification.data?.url) {
-    event.waitUntil(clients.openWindow(event.notification.data.url));
-  }
+  const url = new URL((event.notification.data && event.notification.data.url) || '/chat', self.location.origin).href;
+  event.waitUntil((async () => {
+    const abertas = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of abertas) {
+      if (c.url.startsWith(self.location.origin)) {
+        try { await c.focus(); if ('navigate' in c) await c.navigate(url); return; } catch (e) { /* abre nova */ }
+      }
+    }
+    await clients.openWindow(url);
+  })());
 });
 
 // ── Background Sync: fila de check-in offline (out/2026) ─────────────────────

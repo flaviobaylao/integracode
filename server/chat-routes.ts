@@ -2600,6 +2600,10 @@ export function registerChatRoutes(app: Express): void {
       // 1. Mensagem é do CLIENTE (não do sistema)
       // 2. ChatGPT está habilitado
       // 3. Conversa está atribuída ao ChatGPT OU é nova/reaberta (não atribuída a atendente humano)
+      // 🔔 Notificacao no celular (Web Push) para quem atende esta conversa.
+      if (!isFromMe && savedMsg?.id) {
+        import('./integra-push').then(m => m.avisarMensagemCliente(conversation.id, String(finalContent || ''), String(finalMessageType || ''))).catch(() => {});
+      }
       if (!isFromMe) {
         debugInfo.steps.push('10a-ai-trigger');
         try {
