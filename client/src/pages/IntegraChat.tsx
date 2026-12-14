@@ -138,6 +138,29 @@ export default function IntegraChat() {
   });
   const [selecionada, setSelecionada] = useState<string | null>(() => new URLSearchParams(window.location.search).get("c"));
   const [painelContato, setPainelContato] = useState(false);
+  // Celular: uma tela por vez (lista OU conversa), como o WhatsApp. O botão "voltar" do
+  // aparelho volta da conversa para a lista.
+  const [celular, setCelular] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const f = () => setCelular(mq.matches);
+    mq.addEventListener?.("change", f);
+    return () => mq.removeEventListener?.("change", f);
+  }, []);
+  useEffect(() => {
+    if (!celular) return;
+    const voltar = () => { setPainelContato(false); setSelecionada(null); };
+    window.addEventListener("popstate", voltar);
+    return () => window.removeEventListener("popstate", voltar);
+  }, [celular]);
+  function abrirConversa(id: string) {
+    if (celular && !selecionada) { try { window.history.pushState({ chat: id }, ""); } catch { } }
+    setSelecionada(id);
+  }
+  function fecharConversa() {
+    if (celular && window.history.state?.chat) { window.history.back(); return; }
+    setPainelContato(false); setSelecionada(null);
+  }
   const [buscaConversaAberta, setBuscaConversaAberta] = useState(false);
   const [buscaConversa, setBuscaConversa] = useState("");
   const [texto, setTexto] = useState("");
@@ -601,9 +624,9 @@ export default function IntegraChat() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="h-screen w-screen flex overflow-hidden text-[13px] text-gray-800" style={{ background: FUNDO }} data-testid="integra-chat">
+      <div className={`h-[100dvh] w-screen flex overflow-hidden text-gray-800 ${celular ? "text-[15px]" : "text-[13px]"}`} style={{ background: FUNDO, paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }} data-testid="integra-chat">
         {/* MENU LATERAL */}
-        <aside className={`flex flex-col shrink-0 text-white transition-all ${menuAberto ? "w-52" : "w-14"}`} style={{ background: AZUL }}>
+        <aside className={`${celular ? "hidden" : "flex"} flex-col shrink-0 text-white transition-all ${menuAberto ? "w-52" : "w-14"}`} style={{ background: AZUL }}>
           <div className="h-14 flex items-center gap-2 px-3">
             <button onClick={() => navegar("/")} className="h-8 w-8 rounded-lg bg-white/20 flex items-center justify-center font-bold" title="Início do Integra">I</button>
             {menuAberto && <span className="font-semibold text-base flex-1">Integra Chat</span>}
@@ -634,7 +657,7 @@ export default function IntegraChat() {
 
         {/* PAINEL DE FILTROS */}
         {mostrarFiltros && (
-          <div className="w-64 shrink-0 bg-white border-r flex flex-col" data-testid="painel-filtros">
+          <div className={`${celular ? "fixed inset-0 z-40" : "w-64 shrink-0 border-r"} bg-white flex flex-col`} data-testid="painel-filtros">
             <div className="h-14 flex items-center justify-between px-4 border-b">
               <span className="font-semibold text-[15px]">Filtrar conversas</span>
               <button onClick={() => setMostrarFiltros(false)} className="text-gray-500 hover:text-gray-800"><X className="h-4 w-4" /></button>
@@ -680,14 +703,15 @@ export default function IntegraChat() {
         )}
 
         {/* LISTA DE CONVERSAS */}
-        <div className="w-[340px] shrink-0 bg-white border-r flex flex-col">
-          <div className="h-14 flex items-center justify-between px-3">
+        <div className={`${celular ? (conv ? "hidden" : "w-full") : "w-[340px] shrink-0 border-r"} bg-white flex flex-col`}>
+          <div className={`h-14 flex items-center justify-between px-3 ${celular ? "text-white" : ""}`} style={celular ? { background: AZUL } : undefined}>
             <div className="flex items-center gap-1">
-              <span className="h-8 px-2.5 rounded-lg bg-[#e3e8fb] text-[#3b5bdb] flex items-center gap-1.5 font-medium"><MessageSquare className="h-4 w-4" />Conversas</span>
+              {celular && <button onClick={() => navegar("/")} className="h-9 w-9 -ml-1 rounded-full flex items-center justify-center" title="Voltar ao Integra" data-testid="voltar-integra"><ChevronLeft className="h-5 w-5" /></button>}
+              {celular ? <span className="font-semibold text-lg">Integra Chat</span> : <span className="h-8 px-2.5 rounded-lg bg-[#e3e8fb] text-[#3b5bdb] flex items-center gap-1.5 font-medium"><MessageSquare className="h-4 w-4" />Conversas</span>}
             </div>
             <Popover open={novaAberta} onOpenChange={setNovaAberta}>
               <PopoverTrigger asChild>
-                <button className="h-8 w-8 rounded-full text-white flex items-center justify-center" style={{ background: AZUL }} data-testid="nova-conversa"><Plus className="h-4 w-4" /></button>
+                <button className={`h-9 w-9 rounded-full flex items-center justify-center ${celular ? "bg-white/20 text-white" : "text-white"}`} style={celular ? undefined : { background: AZUL }} data-testid="nova-conversa"><Plus className="h-4 w-4" /></button>
               </PopoverTrigger>
               <PopoverContent align="end" className="w-72 space-y-2">
                 <div className="font-semibold">Nova conversa</div>
@@ -740,7 +764,7 @@ export default function IntegraChat() {
               const at = c.assignedAgentId ? agentePorId[c.assignedAgentId] : null;
               const naoLidas = c.unreadCount || 0;
               return (
-                <button key={c.id} onClick={() => setSelecionada(c.id)} data-testid={`conversa-${c.id}`}
+                <button key={c.id} onClick={() => abrirConversa(c.id)} data-testid={`conversa-${c.id}`}
                   className={`w-full text-left px-3 py-2.5 border-b border-gray-100 flex gap-3 ${selecionada === c.id ? "bg-[#e3e8fb]" : "hover:bg-gray-50"}`}>
                   <div className="relative">
                     <Avatar nome={nome} tamanho={42} />
@@ -775,7 +799,7 @@ export default function IntegraChat() {
 
         {/* CONVERSA */}
         {!conv ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-gray-500 gap-3">
+          <div className={`flex-1 ${celular ? "hidden" : "flex"} flex-col items-center justify-center text-gray-500 gap-3`}>
             <div className="h-20 w-20 rounded-2xl bg-white shadow-sm flex items-center justify-center"><MessageSquare className="h-9 w-9 text-[#3b5bdb]" /></div>
             <div className="text-base font-semibold text-gray-700">Selecione uma conversa</div>
           </div>
@@ -786,10 +810,10 @@ export default function IntegraChat() {
               onDragLeave={() => setArrastando(false)}
               onDrop={e => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files?.[0]; if (f && podeEnviar && modo === "mensagem") setArquivo(f); }}>
               {/* topo */}
-              <div className="h-14 shrink-0 flex items-center gap-3 px-4 border-b bg-[#eef1fb]">
-                <button onClick={() => setSelecionada(null)} className="text-gray-400 hover:text-gray-700"><ChevronLeft className="h-4 w-4" /></button>
+              <div className={`h-14 shrink-0 flex items-center border-b bg-[#eef1fb] ${celular ? "gap-2 px-1.5" : "gap-3 px-4"}`}>
+                <button onClick={fecharConversa} className={`text-gray-500 hover:text-gray-700 ${celular ? "h-9 w-9 flex items-center justify-center shrink-0" : ""}`} data-testid="voltar-lista"><ChevronLeft className={celular ? "h-6 w-6" : "h-4 w-4"} /></button>
                 <Avatar nome={nomeConversa(conv)} tamanho={34} />
-                <div className="min-w-0">
+                <div className={`min-w-0 ${celular ? "flex-1" : ""}`} onClick={() => { if (celular) setPainelContato(true); }}>
                   <div className="font-semibold truncate">{nomeConversa(conv)}</div>
                   <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
                     <span>{formatarFone(conv.customerPhone)}</span><span>·</span><span>{nomeCanal(conv.channelPhone)}</span>
@@ -816,8 +840,9 @@ export default function IntegraChat() {
                     </Popover>
                   </div>
                 </div>
-                <div className="flex-1" />
-                {conv.janela24h?.oficial && (
+                {!celular && <div className="flex-1" />}
+                <div className={`flex items-center ${celular ? "gap-0 overflow-x-auto max-w-[45%] shrink-0" : "gap-1"}`}>
+                {conv.janela24h?.oficial && !celular && (
                   <span className={`text-[11px] px-2 py-1 rounded-full flex items-center gap-1 ${conv.janela24h.aberta ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
                     title="Janela de 24h do WhatsApp oficial">
                     <Hourglass className="h-3 w-3" />{conv.janela24h.aberta ? `faltam ${Math.floor(conv.janela24h.restamMin / 60)}h${String(conv.janela24h.restamMin % 60).padStart(2, "0")}` : "janela fechada"}
@@ -875,8 +900,14 @@ export default function IntegraChat() {
                   </PopoverContent>
                 </Popover>
                 <BotaoIcone dica="Buscar na conversa" ativo={buscaConversaAberta} onClick={() => { setBuscaConversaAberta(v => !v); setBuscaConversa(""); }} testid="acao-buscar"><Search className="h-4 w-4" /></BotaoIcone>
-                <BotaoIcone dica="Fechar" onClick={() => setSelecionada(null)} testid="acao-fechar"><X className="h-4 w-4" /></BotaoIcone>
+                {!celular && <BotaoIcone dica="Fechar" onClick={fecharConversa} testid="acao-fechar"><X className="h-4 w-4" /></BotaoIcone>}
+                </div>
               </div>
+              {celular && conv.janela24h?.oficial && (
+                <div className={`px-3 py-1 text-[11px] flex items-center gap-1 ${conv.janela24h.aberta ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                  <Hourglass className="h-3 w-3" />{conv.janela24h.aberta ? `Janela de 24h: faltam ${Math.floor(conv.janela24h.restamMin / 60)}h${String(conv.janela24h.restamMin % 60).padStart(2, "0")}` : "Janela de 24h fechada"}
+                </div>
+              )}
               {buscaConversaAberta && (
                 <div className="px-4 py-2 border-b bg-white flex items-center gap-2">
                   <Search className="h-4 w-4 text-gray-400" />
@@ -886,7 +917,7 @@ export default function IntegraChat() {
               )}
 
               {/* mensagens */}
-              <div className="flex-1 overflow-y-auto px-6 py-4 relative" data-testid="mensagens">
+              <div className={`flex-1 overflow-y-auto relative ${celular ? "px-2 py-3" : "px-6 py-4"}`} data-testid="mensagens">
                 {arrastando && <div className="absolute inset-2 z-10 rounded-xl border-2 border-dashed border-[#3b5bdb] bg-[#3b5bdb]/5 flex items-center justify-center text-[#3b5bdb] font-medium">Solte o arquivo para enviar</div>}
                 {carregandoMsgs && <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
                 {temMaisAntigas && !carregandoMsgs && (
@@ -908,7 +939,7 @@ export default function IntegraChat() {
                         <Fragment key={m.id}>
                           {separador && <div className="flex justify-center my-3"><span className="text-[11px] text-gray-500 bg-white/80 rounded-full px-3 py-0.5 shadow-sm">{rotuloDia(d)}</span></div>}
                           <div className="flex justify-center mb-2">
-                            <div className="max-w-[70%] rounded-xl px-3 py-2 bg-[#fff8db] border border-[#f5e3a3] shadow-sm" data-testid="nota">
+                            <div className={`${celular ? "max-w-[90%]" : "max-w-[70%]"} rounded-xl px-3 py-2 bg-[#fff8db] border border-[#f5e3a3] shadow-sm`} data-testid="nota">
                               <div className="text-[11px] font-semibold text-amber-800 mb-0.5 flex items-center gap-1"><StickyNote className="h-3 w-3" />Nota de {m.autorNome || "atendente"} · só a equipe vê</div>
                               <div className="whitespace-pre-wrap break-words">{linkificar(m.content)}</div>
                               <div className="text-right text-[10px] text-amber-700/70 mt-1">{format(d, "HH:mm")}</div>
@@ -927,7 +958,7 @@ export default function IntegraChat() {
                         {separador && <div className="flex justify-center my-3"><span className="text-[11px] text-gray-500 bg-white/80 rounded-full px-3 py-0.5 shadow-sm">{rotuloDia(d)}</span></div>}
                         <div className={`group flex items-center gap-1 mb-2 ${minha ? "justify-end" : "justify-start"}`}>
                           {minha && <AcoesMensagem m={m} conversas={conversasRaw} nomeConversa={nomeConversa} atual={selecionada} onEncaminhar={(destino: string) => encaminhar.mutate({ m, destino })} onCopiar={() => copiar(m)} />}
-                          <div className={`max-w-[68%] rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`}>
+                          <div className={`${celular ? "max-w-[85%]" : "max-w-[68%]"} min-w-0 rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`}>
                             {minha && <div className={`text-[11px] font-semibold mb-0.5 ${a?.ia ? "text-violet-700" : "text-gray-700"}`}>{a?.ia ? "🤖 " : ""}{a?.nome}:</div>}
                             {corpoMensagem(m)}
                             <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-gray-400">
@@ -944,7 +975,7 @@ export default function IntegraChat() {
               </div>
 
               {/* campo de envio */}
-              <div className="px-4 pb-3 shrink-0">
+              <div className={`${celular ? "px-1.5 pb-1.5" : "px-4 pb-3"} shrink-0`}>
                 {travada && (
                   <div className="mb-2 px-3 py-2 rounded-lg bg-violet-50 text-violet-800 text-xs flex items-center gap-2"><Lock className="h-3.5 w-3.5" />
                     {iaAtendendo ? "A IA está conduzindo este atendimento. Ela libera a conversa quando o cliente pedir uma pessoa." : `Conversa em atendimento por ${donoNome}. Peça a transferência.`}
@@ -991,14 +1022,14 @@ export default function IntegraChat() {
                     </div>
                   )}
                   <textarea ref={textoRef} value={texto} onChange={e => setTexto(e.target.value)} disabled={modo === "nota" ? !conv : !podeEnviar} data-testid="campo-mensagem"
-                    onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } }}
+                    onKeyDown={e => { if (!celular && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } }}
                     onPaste={e => { const f = e.clipboardData?.files?.[0]; if (f && podeEnviar && modo === "mensagem") { e.preventDefault(); setArquivo(f); } }}
-                    placeholder={modo === "nota" ? "Escreva uma nota interna — o cliente não vê" : arquivo ? "Legenda (opcional)" : "Digite sua mensagem ou arraste um arquivo..."}
+                    placeholder={modo === "nota" ? (celular ? "Nota interna" : "Escreva uma nota interna — o cliente não vê") : arquivo ? "Legenda (opcional)" : (celular ? "Mensagem" : "Digite sua mensagem ou arraste um arquivo...")}
                     rows={Math.min(6, Math.max(1, texto.split("\n").length))}
                     className="w-full resize-none px-3 pt-2.5 outline-none bg-transparent disabled:cursor-not-allowed" />
                   <div className="flex items-center gap-1 px-2 pb-2">
                     {modo === "mensagem" && (<>
-                    <Popover>
+                    {!celular && <Popover>
                       <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
                         <button disabled={!podeEnviar} className="h-8 w-8 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 disabled:opacity-40" data-testid="menu-mais"><Plus className="h-4 w-4" /></button>
                       </PopoverTrigger></TooltipTrigger><TooltipContent>Mais</TooltipContent></Tooltip>
@@ -1006,7 +1037,7 @@ export default function IntegraChat() {
                         <button onClick={() => enviarLocalizacao.mutate()} className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-gray-50"><MapPin className="h-4 w-4 text-gray-500" />Localização</button>
                         <button onClick={() => arquivoRef.current?.click()} className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-gray-50"><FileText className="h-4 w-4 text-gray-500" />Documento</button>
                       </PopoverContent>
-                    </Popover>
+                    </Popover>}
                     <BotaoIcone dica="Enviar arquivo" desabilitado={!podeEnviar} onClick={() => arquivoRef.current?.click()} testid="anexar"><Paperclip className="h-4 w-4" /></BotaoIcone>
                     <input ref={arquivoRef} type="file" className="hidden" accept="image/*,audio/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                       onChange={e => { const f = e.target.files?.[0]; if (f) setArquivo(f); e.target.value = ""; }} />
@@ -1032,7 +1063,7 @@ export default function IntegraChat() {
                           className={`h-4 w-7 rounded-full relative transition-colors ${assinaturaOn ? "" : "bg-gray-300"}`} style={assinaturaOn ? { background: AZUL } : undefined}>
                           <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${assinaturaOn ? "left-3.5" : "left-0.5"}`} />
                         </button>
-                        <span>Assinatura</span>
+                        {!celular && <span>Assinatura</span>}
                         <Popover>
                           <PopoverTrigger asChild><button title="Editar assinatura" className="text-gray-400 hover:text-gray-700"><PenLine className="h-3.5 w-3.5" /></button></PopoverTrigger>
                           <PopoverContent side="top" align="end" className="w-64 space-y-2">
@@ -1071,7 +1102,7 @@ export default function IntegraChat() {
 
             {/* DADOS DO CONTATO */}
             {painelContato && (
-              <aside className="w-72 shrink-0 bg-white border-l flex flex-col" data-testid="painel-contato">
+              <aside className={`${celular ? "fixed inset-0 z-40" : "w-72 shrink-0 border-l"} bg-white flex flex-col`} data-testid="painel-contato" style={celular ? { paddingTop: "env(safe-area-inset-top)" } : undefined}>
                 <div className="h-14 flex items-center justify-between px-4 border-b">
                   <span className="font-semibold">Dados do contato</span>
                   <button onClick={() => setPainelContato(false)} className="text-gray-500"><X className="h-4 w-4" /></button>
