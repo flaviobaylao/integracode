@@ -26,10 +26,14 @@ const ATIVACAO = "2026-12-14";
 const SEMANAS: Record<string, number[]> = { impar: [1, 3], par: [2, 4] };
 const ROTULO: Record<string, string> = { impar: "1ª e 3ª", par: "2ª e 4ª" };
 
+// Pedido lançado por uma PESSOA: tem o e-mail de um usuário (inclusive "auto (fulano@...)", que é o
+// pedido gerado pelo card do próprio vendedor). Fica de fora pedido de sistema/canal (hotsite, IA, robôs).
 function pedidoDePessoa(createdBy: any): boolean {
-  const s = String(createdBy || "").toLowerCase();
-  if (!s.includes("@")) return false;
-  return !/(system|auto|reconcile|sweep|chatgpt|hotsite|robo|bot)/.test(s);
+  const m = String(createdBy || "").toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+/);
+  if (!m) return false;
+  const email = m[0];
+  if (email.endsWith("@sistema.local")) return false;
+  return !/(system|sistema|reconcile|sweep|chatgpt|hotsite|robo|bot|noreply|no-reply)/.test(email.split("@")[0]);
 }
 
 function dataLocal(dia: string): Date {
