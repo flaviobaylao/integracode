@@ -758,8 +758,13 @@ function PendingCard({ r, selected, onToggleSelect, onAbrirAcoes, onAbrirHistori
     } catch { /* silencioso: otimização é um efeito colateral opcional */ }
   }
   const resolveMut = useMutation({
-    mutationFn: async (status: string) => apiRequest("POST", `/api/change-requests/${r.id}/resolve`, { status, note: note.trim() || undefined }),
+    mutationFn: async (status: string) => apiRequest("POST", `/api/change-requests/${r.id}/resolve`, {
+      status, note: note.trim() || undefined,
+      // 📎 14/dez/2026 — imagens/arquivos (inclusive colados) vão junto com a resolução.
+      attachments: anexos.length ? anexos.map((a) => ({ name: a.name, type: a.type, dataUrl: a.dataUrl })) : undefined,
+    }),
     onSuccess: (_data, status) => {
+      setAnexos([]);
       toast({ title: "Solicitação fechada", description: "O resultado já aparece no card." });
       queryClient.invalidateQueries({ queryKey: ["/api/change-requests"] });
       queryClient.invalidateQueries({ queryKey: ["/api/change-requests/states"] });
@@ -1022,19 +1027,18 @@ function PendingCard({ r, selected, onToggleSelect, onAbrirAcoes, onAbrirHistori
       )}
 
       <div className="space-y-1">
-        <Textarea placeholder={isReport ? "Escreva uma réplica ao vendedor (ou observação ao marcar como lido)… Pode colar imagens (Ctrl+V)." : "Observação (opcional) — ex.: o que foi feito ou por que foi rejeitado"} value={note} onChange={(e) => setNote(e.target.value)} rows={2}
-          onPaste={isReport ? (e) => {
+        <Textarea placeholder={isReport ? "Escreva uma réplica ao vendedor (ou observação ao marcar como lido)… Pode colar imagens (Ctrl+V)." : "Observação (opcional) — ex.: o que foi feito ou por que foi rejeitado… Pode colar imagens (Ctrl+V)."} value={note} onChange={(e) => setNote(e.target.value)} rows={2}
+          onPaste={(e) => {
+            // 📎 14/dez/2026 — colar imagem vale em qualquer card (report ou solicitação).
             const fs = arquivosDoColar(e);
             if (!fs.length) return;
             if (!e.clipboardData.getData("text/plain")) e.preventDefault();
             adicionarAnexos(fs);
-          } : undefined} />
+          }} />
         <div className="flex flex-wrap items-center gap-2">
           <VoiceDictateButton onText={(t) => setNote((p) => (p ? p.trim() + " " : "") + t)} testId="cr-admin-obs-audio" />
-          {isReport && (
-            <AnexosPicker value={anexos} onAdd={adicionarAnexos} onRemove={(i) => setAnexos((p) => p.filter((_, j) => j !== i))}
-              disabled={replyMut.isPending || preparandoAnexo} testId={`cr-anexar-${r.id}`} />
-          )}
+          <AnexosPicker value={anexos} onAdd={adicionarAnexos} onRemove={(i) => setAnexos((p) => p.filter((_, j) => j !== i))}
+            disabled={replyMut.isPending || preparandoAnexo} testId={`cr-anexar-${r.id}`} />
           {preparandoAnexo && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>
       </div>
@@ -1081,7 +1085,7 @@ function PendingCard({ r, selected, onToggleSelect, onAbrirAcoes, onAbrirHistori
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <><CheckCircle2 className="h-4 w-4 mr-1" /> Efetuadas</>}
         </Button>
         <Button size="sm" variant="outline" className="border-indigo-300 text-indigo-700 hover:bg-indigo-50"
-          disabled={busy || replyMut.isPending || (!doSistema && !note.trim())}
+          disabled={busy || replyMut.isPending || preparandoAnexo || (!doSistema && !temResposta)}
           title={doSistema ? "Escolher o vendedor que receberá esta pendência na Rota do Dia" : undefined}
           onClick={() => { if (doSistema) setDestOpen((o) => !o); else replyMut.mutate(); }}>
           {replyMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Reply className="h-4 w-4 mr-1" /> Réplica</>}
