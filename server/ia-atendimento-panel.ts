@@ -37,8 +37,11 @@ const KEYS: Record<string, string> = {
   // `telemarketing` (dez/2026), que se expande em TODO o time de telemarketing ativo,
   // na ordem do nome. A primeira linha recebe o aviso, um de cada vez pelo rodizio;
   // passados ia_handoff_min minutos sem resposta, o caso sobe para a escalacao.
-  ia_handoff_equipe: 'telemarketing',
-  ia_handoff_escalacao: 'cinthiamarque90@gmail.com,flavio@bebahonest.com.br',
+  ia_handoff_equipe: 'robsonpuc1@gmail.com,leticia@bebahonest.com.br,mariaclara.solersilva@gmail.com,mariaelisa.solersilva@gmail.com,luiza@bebahonest.com.br',
+  ia_handoff_escalacao: 'flavio@bebahonest.com.br,cinthiamarque90@gmail.com,lanucy@bebahonest.com.br',
+  chat_cadeia_entrada: 'on',               // 14/12/2026: toda entrada -> IA atende + dono da carteira -> rodizio -> coordenacao
+  chat_captura_obrigatoria: 'off',         // 'on' volta a exigir o botao Capturar para responder conversa da IA
+  chat_reabre_com_atendente: 'off',        // 'on' = conversa finalizada por inatividade volta direto ao ultimo atendente
   ia_handoff_expira_h: '48',               // horas ate um pedido parado ser dado como expirado
   ia_notifica_wa: 'on',                    // avisa o atendente por WhatsApp ao receber a conversa
   ia_trava_admin: 'off',                   // 'on' = nem admin escreve por cima da IA
@@ -63,7 +66,7 @@ const KEYS: Record<string, string> = {
   envio_so_oficial: 'off',                 // etapa 3: corta a escada de canais (so 1841)
 };
 const MODES = ['agents_runtime_mode', 'agents_ig_mode'];
-const TOGGLES = ['ia_regra_responder_novas', 'ia_regra_timeout_on', 'ia_regra_finalizar_on', 'ia_canal_2630', 'ia_canal_1841', 'ia_wpp_vendas', 'ia_front_line', 'ia_notifica_wa', 'ia_trava_admin', 'ia_lembrete_on', 'ia_respeita_atendente', 'ia_sai_quando_humano_entra',
+const TOGGLES = ['chat_cadeia_entrada', 'chat_captura_obrigatoria', 'chat_reabre_com_atendente', 'ia_regra_responder_novas', 'ia_regra_timeout_on', 'ia_regra_finalizar_on', 'ia_canal_2630', 'ia_canal_1841', 'ia_wpp_vendas', 'ia_front_line', 'ia_notifica_wa', 'ia_trava_admin', 'ia_lembrete_on', 'ia_respeita_atendente', 'ia_sai_quando_humano_entra',
   'chat_mostra_janela', 'chat_bloqueia_fora_janela', 'envio_so_oficial'];
 const NUMS = ['ia_timeout_min', 'ia_finalizar_min', 'ia_pausa_horas', 'chat_auto_close_min', 'ia_handoff_min', 'ia_lembrete_min', 'ia_lembrete_repete_h', 'chat_close_atendente_min', 'ia_respeita_atendente_min', 'ia_handoff_expira_h'];
 
