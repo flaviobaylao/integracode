@@ -55,6 +55,20 @@ const FRASES_ROBO = [
   'a assistente virtual da',
   'o assistente virtual da',
   'aguarde a interacao de um humano',
+  // 14/12/2026 — saudacao automatica do WhatsApp Business ("Rick Tenis Performance agradece
+  // seu contato. Como podemos ajudar?") e o assistente da Empirica Burger, que conversou
+  // 6 vezes com a nossa IA ("este e o atendimento da Empirica Burger", "esta fechada agora").
+  'agradece seu contato',
+  'agradecemos seu contato',
+  'agradecemos o seu contato',
+  'este e o atendimento da',
+  'este atendimento e da',
+  'parece que houve um engano',
+  'esta fechada agora e reabre',
+  'estamos fechados no momento',
+  'em breve retornaremos',
+  'retornaremos o seu contato',
+  'retornaremos seu contato',
 ];
 
 // Laco bot x bot sem frase conhecida: nos ultimos `ia_robo_laco_min` minutos o "cliente"
@@ -81,7 +95,9 @@ async function lacoSemHumano(conversationId: string): Promise<boolean> {
     // (5 trocas em 40 min e normal num pedido) com robo. Robo responde em SEGUNDOS, sempre;
     // gente leva de 20 s a minutos. So e laco se a grande maioria das respostas do "cliente"
     // chegou ate ia_robo_laco_seg (padrao 15 s) depois da nossa mensagem.
-    const seg = Math.max(3, parseInt(await getSetting('ia_robo_laco_seg', '15'), 10) || 15);
+    // 14/12: o assistente da Empirica Burger (LLM) respondia em 17-22 s — passava do limite
+    // de 15 s e o laco nao era visto. 30 s ainda separa robo de gente, que digita.
+    const seg = Math.max(3, parseInt(await getSetting('ia_robo_laco_seg', '30'), 10) || 30);
     const c: any = await db.execute(sql`
       WITH m AS (
         SELECT sender_type, created_at,
@@ -139,6 +155,11 @@ export async function respostaDeRobo(conversationId: string, texto: string): Pro
       const ultimas = (r.rows || []).map((x: any) => normalizar(x.content));
       const atual = normalizar(texto);
       if (atual.length > 15 && ultimas.filter((x: string) => x === atual).length >= 2) motivo = 'cliente repetindo a mesma mensagem';
+      // So emoji ("😊", "😊", "😊"): normalizar() apaga tudo e a regra acima nao via. O mesmo
+      // emoji 3 vezes seguidas, cada uma respondida pela IA, e laco de robo (Empirica Burger).
+      const cru = (r.rows || []).map((x: any) => String(x.content || '').trim());
+      const atualCru = String(texto || '').trim();
+      if (!motivo && atualCru && !atual && cru.length >= 3 && cru.slice(0, 3).every((x: string) => x === atualCru)) motivo = 'mesmo emoji repetido (laco)';
     }
     if (!motivo && await lacoSemHumano(conversationId)) motivo = 'troca automatica sem humano (laco bot x bot)';
     if (!motivo) return null;

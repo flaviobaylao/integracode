@@ -87,22 +87,20 @@ async function selectElegiveis(mins: number, limit: number, minsAtendente: numbe
       AND c.customer_phone NOT LIKE '%@g.us%'
       AND coalesce(cu.tags, '') NOT LIKE '%grupo%'
       AND c.status <> 'resolved'
-      -- Conversa do ATENDENTE (aberta por ele ou transferida pela IA) tem prazo proprio:
-      -- nao fecha junto com as da IA, mas tambem nao fica aberta para sempre. Passa a
-      -- fechar depois de chat_close_atendente_min (padrao 60) sem ninguem falar nada.
-      AND (
-        (coalesce(c.initiated_by::text, 'customer') <> 'user'
-         AND NOT EXISTS (SELECT 1 FROM system_settings s WHERE s.key = 'ia_transferida:' || c.id))
-        OR (c.last_message_time < ${AGORA_BR} - make_interval(mins => ${minsAtendente})
-            AND (c.last_attended_at IS NULL OR c.last_attended_at < ${AGORA_BR} - make_interval(mins => ${minsAtendente})))
-      )
-      -- Ninguem — nem cliente, nem atendente, nem IA — escreveu nada nos ultimos X min.
-      -- last_message_time sozinho nao bastava: mensagem enviada pelo painel nem sempre o
-      -- atualiza, e a conversa "viva" era encerrada por baixo do atendente.
+      -- REGRA DO FLAVIO (14/12): finaliza depois de X min (padrao 120 = 2 h; Flavio, 14/12) SEM O CLIENTE
+      -- FALAR — vale para toda conversa, da IA ou do atendente. Antes eram 120 min de
+      -- silencio geral (60 min nas do atendente).
       AND NOT EXISTS (
         SELECT 1 FROM chat_messages m
         WHERE m.conversation_id = c.id
+          AND m.sender_type = 'customer'
           AND m.created_at > now() - make_interval(mins => ${mins}))
+      -- ...e ninguem da Honest (atendente, IA, disparo) escreveu na ultima hora: nao fecha a
+      -- conversa por baixo de quem acabou de mandar uma mensagem.
+      AND NOT EXISTS (
+        SELECT 1 FROM chat_messages m
+        WHERE m.conversation_id = c.id
+          AND m.created_at > now() - make_interval(mins => ${minsAtendente}))
       -- Se a IA FALHOU na ultima mensagem do cliente (ia_trilha modelo_sem_resposta) e
       -- ninguem — humano nem IA — respondeu depois, a conversa NAO e finalizada: fica
       -- aberta para o atendente. Antes o cliente escrevia, a IA caia em silencio e 2 h
@@ -119,8 +117,8 @@ async function selectElegiveis(mins: number, limit: number, minsAtendente: numbe
               AND m3.created_at > t.criado_at
               AND (m3.sender_type = 'agent' OR m3.sender_id LIKE 'agent:%')))
       AND c.last_message_time IS NOT NULL
-      AND c.last_message_time < ${AGORA_BR} - make_interval(mins => ${mins})
-      AND (c.last_attended_at IS NULL OR c.last_attended_at < ${AGORA_BR} - make_interval(mins => ${mins}))
+      AND c.last_message_time < ${AGORA_BR} - make_interval(mins => ${minsAtendente})
+      AND (c.last_attended_at IS NULL OR c.last_attended_at < ${AGORA_BR} - make_interval(mins => ${minsAtendente}))
     ORDER BY c.last_message_time ASC
     LIMIT ${limit}`);
   return (q.rows || []) as any;
@@ -235,6 +233,7 @@ export async function finalizarTick(force = false): Promise<{ ran: boolean; reas
     if (repetida) {
       await db.execute(sql`UPDATE chat_conversations SET status = 'resolved', updated_at = now() WHERE id = ${row.id}`);
       try { const { liberarIA } = await import('./ia-fila'); await liberarIA(String(row.id)); } catch { /* noop */ }
+      try { const { marcarFinalizadaInatividade } = await import('./integra-captura'); await marcarFinalizadaInatividade(String(row.id)); } catch { /* noop */ }
       try { await db.execute(sql`DELETE FROM chat_conversation_labels WHERE conversation_id = ${row.id}`); } catch {}
       encerradas++; puladasRepetida++;
       detalhes.push({ conv: row.id, phone: phoneDigits, via: '-', enviado: false, motivo: robo ? 'robo do outro lado' : 'despedida ja enviada' });
@@ -268,6 +267,7 @@ export async function finalizarTick(force = false): Promise<{ ran: boolean; reas
     if (sent.ok) await marcarDespedidaNoFone(phoneDigits);
     await db.execute(sql`UPDATE chat_conversations SET status = 'resolved', updated_at = now() WHERE id = ${row.id}`);
     try { const { liberarIA } = await import('./ia-fila'); await liberarIA(String(row.id)); } catch { /* noop */ }
+    try { const { marcarFinalizadaInatividade } = await import('./integra-captura'); await marcarFinalizadaInatividade(String(row.id)); } catch { /* noop */ }
     try { await db.execute(sql`DELETE FROM chat_conversation_labels WHERE conversation_id = ${row.id}`); } catch {}
     encerradas++;
     detalhes.push({ conv: row.id, phone: phoneDigits, via: sent.via, enviado: sent.ok, erro: sent.error || null });
