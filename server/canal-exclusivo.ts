@@ -8,9 +8,10 @@
 import { db } from "./db";
 import { sql } from "drizzle-orm";
 
-export const NUMEROS_EXCLUSIVOS: Record<string, { telefone: string; dono: string }> = {
-  "6422": { telefone: "5562993256422", dono: "Letícia" },
-  "8875": { telefone: "5562993248875", dono: "Gilmar" },
+export const NUMEROS_EXCLUSIVOS: Record<string, { telefone: string; dono: string; userId: string }> = {
+  // userId = cadastro de usuario do dono ("Leticia N" e "Gilmar M", conferidos em 14/12).
+  "6422": { telefone: "5562993256422", dono: "Letícia", userId: "9faf8fa3-698d-4f90-9607-3f1ff7787a2b" },
+  "8875": { telefone: "5562993248875", dono: "Gilmar", userId: "omie-vendor-3882132483" },
 };
 // 14/12: coordenador tambem (Flavio).
 export const PAPEIS_LIVRES = ["admin", "administrative", "coordinator"];
@@ -21,7 +22,11 @@ function garantir(): Promise<void> {
     await db.execute(sql`CREATE TABLE IF NOT EXISTS chat_canal_dono (
       canal varchar(4) PRIMARY KEY, telefone varchar(20) NOT NULL, user_id varchar, atualizado_em timestamptz DEFAULT now())`);
     for (const [canal, x] of Object.entries(NUMEROS_EXCLUSIVOS)) {
-      await db.execute(sql`INSERT INTO chat_canal_dono (canal, telefone) VALUES (${canal}, ${x.telefone}) ON CONFLICT (canal) DO NOTHING`);
+      // Dono padrao; se um admin trocou o dono pela rota, a troca prevalece.
+      await db.execute(sql`INSERT INTO chat_canal_dono (canal, telefone, user_id) VALUES (${canal}, ${x.telefone}, ${x.userId})
+        ON CONFLICT (canal) DO UPDATE SET user_id = coalesce(chat_canal_dono.user_id, EXCLUDED.user_id)`);
+      // O dono precisa ter cadastro de atendente para receber as conversas.
+      await agenteDoUsuarioOuCria(x.userId).catch((e) => console.error("[CANAL-EXCLUSIVO] atendente", e?.message || e));
     }
   })().catch((e) => { _pronto = null; throw e; });
   return _pronto;
@@ -90,7 +95,14 @@ export async function agenteDoUsuarioOuCria(userId: string): Promise<{ id: strin
   const u: any = await db.execute(sql`SELECT id, name, email FROM users WHERE id = ${userId} LIMIT 1`);
   const us = u.rows?.[0];
   if (!us) return null;
-  const n: any = await db.execute(sql`INSERT INTO chat_agents (user_id, name, email, is_active) VALUES (${userId}, ${us.name}, ${us.email || null}, true) RETURNING id, name`);
+  // email e obrigatorio e unico em chat_agents: reaproveita cadastro antigo com o mesmo email.
+  const email = String(us.email || `${userId}@integra.local`).toLowerCase();
+  const velho: any = await db.execute(sql`SELECT id FROM chat_agents WHERE lower(email) = ${email} LIMIT 1`);
+  if (velho.rows?.[0]) {
+    const v: any = await db.execute(sql`UPDATE chat_agents SET user_id = ${userId}, is_active = true, updated_at = now() WHERE id = ${velho.rows[0].id} RETURNING id, name`);
+    return { id: String(v.rows[0].id), name: String(v.rows[0].name), userId };
+  }
+  const n: any = await db.execute(sql`INSERT INTO chat_agents (user_id, name, email, is_active) VALUES (${userId}, ${us.name}, ${email}, true) RETURNING id, name`);
   console.log(`[CANAL-EXCLUSIVO] atendente criado para ${us.name}`);
   return { id: String(n.rows[0].id), name: String(n.rows[0].name), userId };
 }
@@ -129,17 +141,20 @@ export function registerCanalExclusivo(app: any, authenticateUser: any) {
     res.json({ numeros: await numerosDoUsuario(u.id, u.role) });
   });
   // Lista e define o dono de cada numero exclusivo (admin).
-  app.get("/api/admin/canal-dono", authenticateUser, async (req: any, res: any) => {
+  app.get("/api/integra-chat/admin/canal-dono", authenticateUser, async (req: any, res: any) => {
     if ((req.currentUser || {}).role !== "admin") return res.status(403).json({ error: "Só admin" });
+    try {
     await garantir();
     const r: any = await db.execute(sql`SELECT d.canal, d.telefone, d.user_id, u.name AS dono FROM chat_canal_dono d LEFT JOIN users u ON u.id = d.user_id ORDER BY d.canal`);
     res.json({ canais: r.rows || [] });
+    } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });
-  app.post("/api/admin/canal-dono", authenticateUser, async (req: any, res: any) => {
+  app.post("/api/integra-chat/admin/canal-dono", authenticateUser, async (req: any, res: any) => {
     if ((req.currentUser || {}).role !== "admin") return res.status(403).json({ error: "Só admin" });
     const canal = String(req.body?.canal || "").replace(/\D/g, "").slice(-4);
     const userId = String(req.body?.userId || "");
     if (!NUMEROS_EXCLUSIVOS[canal]) return res.status(400).json({ error: "Número exclusivo desconhecido" });
+    try {
     await garantir();
     const u: any = await db.execute(sql`SELECT id, name FROM users WHERE id = ${userId} LIMIT 1`);
     if (!u.rows?.[0]) return res.status(400).json({ error: "Usuário não encontrado" });
@@ -147,5 +162,6 @@ export function registerCanalExclusivo(app: any, authenticateUser: any) {
     limparCacheDonos();
     const ag = await agenteDoUsuarioOuCria(userId);
     res.json({ ok: true, canal, dono: u.rows[0].name, agente: ag?.name || null });
+    } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });
 }
