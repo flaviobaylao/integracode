@@ -27,6 +27,7 @@ import { computeCarteiraClientes } from "./carteira-routes";
 import { escopoRestrito } from "./escopo-carteira";
 import { registerVendedoresStatus } from "./vendedores-status";
 import { iniciarContatoPF } from "./contato-pf";
+import { iniciarSemanaQuinzenal } from "./semana-quinzenal";
 
 const TZ = "America/Sao_Paulo";
 const rows = (r: any) => ((r?.rows ?? r ?? []) as any[]);
@@ -112,6 +113,8 @@ export function registerClienteDossie(app: Express): void {
   try { registerVendedoresStatus(app); } catch (e: any) { console.error("[sellers/status] registro:", e?.message); }
   // Contato de cliente PF = 1º nome da pessoa: varredura dos Clientes Ativos (dez/2026).
   try { iniciarContatoPF(); } catch (e: any) { console.error("[contato-pf] início:", e?.message); }
+  // Quinzenal atendido fora da semana do mês → troca 1ª/3ª ⇄ 2ª/4ª (dez/2026).
+  try { iniciarSemanaQuinzenal(); } catch (e: any) { console.error("[semana-quinzenal] início:", e?.message); }
   app.get("/api/clientes/:id/dossie", authenticateUser, async (req: any, res) => {
     try {
       const id = String(req.params.id || "");

@@ -47,6 +47,7 @@ const LABELS: Record<string, string> = {
   sellerId: 'Vendedor (rezoneamento)',
   weekdays: 'Dias de visita',
   visitPeriodicity: 'Periodicidade',
+  semanaAtendimento: 'Semana do mês',
   isActive: 'Ativo',
   virtualService: 'Atendimento virtual',
   isLead: 'Lead',
@@ -109,6 +110,7 @@ function canon(field: string, v: any): string {
 // Valor formatado para EXIBIÇÃO (de/para).
 function fmt(field: string, v: any): string {
   if (v === null || v === undefined || v === '') return '—';
+  if (field === 'semanaAtendimento') { const m: Record<string, string> = { toda: 'Toda semana', impar: '1ª e 3ª do mês', par: '2ª e 4ª do mês', '1': '1ª do mês', '2': '2ª do mês', '3': '3ª do mês', '4': '4ª do mês', ultima: 'Última do mês' }; return m[String(v)] || String(v); }
   if (BOOL_FIELDS.has(field)) return (v === true || v === 'true' || v === 't' || v === 1 || v === '1') ? 'Sim' : 'Não';
   if (DATE_FIELDS.has(field)) { const d = new Date(v as any); return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString('pt-BR'); }
   if (JSON_FIELDS.has(field)) { const a = toArray(v); return Array.isArray(a) && a.length ? a.join(', ') : '—'; }
