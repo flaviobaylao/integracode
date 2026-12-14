@@ -156,12 +156,13 @@ export async function varrerSemanaQuinzenal(): Promise<number> {
       try {
         const { regenerateCustomerAgenda } = await import("./visitScheduleService");
         await regenerateCustomerAgenda(id);
-        // A agenda nova não volta ao cliente na MESMA semana em que ele acabou de ser atendido.
+        // A agenda nova não volta ao cliente na MESMA semana em que ele acabou de ser atendido
+        // (nem no próprio dia do atendimento).
         const { sex } = semanaSegSex(String(gatilho.dia));
         await db.execute(sql`
           UPDATE visit_agenda SET visit_status = 'cancelled'
            WHERE customer_id = ${id} AND COALESCE(visit_status, 'pending') = 'pending'
-             AND scheduled_date::date > ${String(gatilho.dia)}::date AND scheduled_date::date <= ${sex}::date`);
+             AND scheduled_date::date >= ${String(gatilho.dia)}::date AND scheduled_date::date <= ${sex}::date`);
       } catch (e: any) { console.warn("[semana-quinzenal] agenda", id.slice(0, 12), e?.message); }
       trocados++;
       console.log(`🔁 [semana-quinzenal] ${id}: ${ROTULO[original]} → ${ROTULO[atual]} (${gatilho.tipo} em ${gatilho.dia}, ${gatilho.n}ª semana)`);
