@@ -121,6 +121,9 @@ export async function ensureFilaTable(): Promise<void> {
       created_at timestamptz DEFAULT now(),
       updated_at timestamptz DEFAULT now()
     )`);
+    // Cadeia de ENTRADA (14/12/2026): etapa = 'dono' | 'rodizio'; origem = 'entrada' | null (pedido da IA).
+    await db.execute(sql`ALTER TABLE ia_handoff ADD COLUMN IF NOT EXISTS etapa varchar`);
+    await db.execute(sql`ALTER TABLE ia_handoff ADD COLUMN IF NOT EXISTS origem varchar`);
   } catch (e: any) { console.error('[IA-FILA] ensure table', e?.message || e); }
 }
 
@@ -194,8 +197,11 @@ async function agentDoUsuario(userId: string): Promise<{ agent_id: string; name:
 // As duas listas sao configuraveis sem deploy (aceitam e-mail, user_id, ou a palavra
 // `telemarketing`, que se expande no time inteiro): `ia_handoff_equipe` e
 // `ia_handoff_escalacao`. Misturar vale: 'telemarketing,fulano@...' poe o fulano no fim.
-const EQUIPE_PADRAO = 'telemarketing';
-const ESCALACAO_PADRAO = 'cinthiamarque90@gmail.com,flavio@bebahonest.com.br';
+// Regra do Flavio (14/12/2026): primeira linha = Robson, Leticia, Maria Clara, Maria Elisa e
+// Luiza (lista FIXA, por e-mail: a palavra 'telemarketing' puxava tambem um admin marcado como
+// telemarketing). Escalacao = Flavio, Cinthia e Lanusse.
+const EQUIPE_PADRAO = 'robsonpuc1@gmail.com,leticia@bebahonest.com.br,mariaclara.solersilva@gmail.com,mariaelisa.solersilva@gmail.com,luiza@bebahonest.com.br';
+const ESCALACAO_PADRAO = 'flavio@bebahonest.com.br,cinthiamarque90@gmail.com,lanucy@bebahonest.com.br';
 
 export type MembroEquipe = { user_id: string; agent_id: string | null; name: string; phone: string | null; online: boolean };
 
@@ -720,6 +726,157 @@ export async function handoffParaHumano(conversationId: string, phone: string, m
 }
 
 // ---------------------------------------------------------------------------
+// CADEIA DE ENTRADA (regra do Flavio, 14/12/2026)
+// ---------------------------------------------------------------------------
+//
+// Toda conversa que ENTRA pelo cliente (1841, 7169, 2630...) e atendida pela IA. Em
+// paralelo, a conversa ganha a tag de um humano responsavel, que e avisado:
+//   1) DONO DA CARTEIRA (vendedor externo ou interno) — tag + aviso na hora;
+//   2) sem resposta em `ia_handoff_min` (15) min -> RODIZIO da primeira linha online
+//      (Robson, Leticia, Maria Clara, Maria Elisa, Luiza);
+//   3) sem resposta em mais 15 min -> ESCALACAO (Flavio, Cinthia, Lanusse).
+// Cliente sem dono (ou carteira de admin) comeca direto no rodizio. Ninguem do rodizio
+// online -> escalacao na hora. Quem ESCREVER na conversa assume (humanoAssumiu encerra a
+// cadeia) e a IA sai. A tag nao tira a IA: ver iaComAConversa (origem = 'entrada').
+// Desligavel sem deploy: chat_cadeia_entrada = off.
+
+const PAPEIS_SEM_CARTEIRA = ['admin', 'coordinator', 'administrative', 'industria', 'motorista'];
+
+async function donoComAgente(phone: string): Promise<{ user_id: string; agent_id: string; name: string; phone: string | null } | null> {
+  const owner = await donoDaCarteira(phone);
+  if (!owner) return null;
+  try {
+    const u: any = await db.execute(sql`SELECT role FROM users WHERE id = ${owner} LIMIT 1`);
+    if (PAPEIS_SEM_CARTEIRA.includes(String(u.rows?.[0]?.role || ''))) return null;
+  } catch { return null; }
+  const a = await agentDoUsuario(owner);
+  if (!a?.agent_id) return null;
+  let phoneU = a.phone;
+  if (!phoneU) { try { const x: any = await db.execute(sql`SELECT phone FROM users WHERE id = ${owner} LIMIT 1`); phoneU = x.rows?.[0]?.phone || null; } catch {} }
+  return { user_id: owner, agent_id: String(a.agent_id), name: a.name, phone: phoneU };
+}
+
+async function pushUsuario(userId: string | null, conversationId: string, titulo: string, corpo: string): Promise<void> {
+  if (!userId) return;
+  try { const { avisarUsuario } = await import('./integra-push'); await avisarUsuario(userId, conversationId, titulo, corpo); } catch {}
+}
+
+async function avisarPendente(m: { user_id: string | null; phone: string | null; name: string }, conversationId: string, cliente: string, contato: string | null, etapa: string): Promise<void> {
+  const quando = etapa === 'dono' ? 'cliente da SUA carteira' : 'vez do rodizio';
+  const comoFalar = contato ? `\n📱 ${contato}` : '';
+  if (m.phone && (await getSetting('ia_notifica_wa', 'on')) === 'on') {
+    await avisarPorWhatsapp(m.phone, `🔔 ${m.name}, conversa pendente aguardando atendimento: *${cliente}* (${quando}). A IA ja esta atendendo; responda no Integra Chat para assumir.${comoFalar}`, m.name);
+  }
+  await pushUsuario(m.user_id, conversationId, `Conversa pendente: ${cliente}`, `${quando} — aguardando seu atendimento`);
+}
+
+async function gravarCadeia(conversationId: string, phone: string, owner: string | null, alvo: { user_id: string | null; agent_id: string | null }, status: string, etapa: string, minutos: number | null): Promise<void> {
+  await db.execute(sql`INSERT INTO ia_handoff (conversation_id, customer_phone, owner_user_id, target_user_id, target_agent_id, exclusivo, motivo, status, notified_at, deadline_at, etapa, origem)
+    VALUES (${conversationId}, ${phone}, ${owner}, ${alvo.user_id}, ${alvo.agent_id}, false, 'entrada', ${status}, now(),
+      ${minutos ? sql`now() + make_interval(mins => ${minutos})` : sql`NULL`}, ${etapa}, 'entrada')
+    ON CONFLICT (conversation_id) DO UPDATE SET customer_phone = EXCLUDED.customer_phone, owner_user_id = EXCLUDED.owner_user_id,
+      target_user_id = EXCLUDED.target_user_id, target_agent_id = EXCLUDED.target_agent_id, exclusivo = false,
+      motivo = 'entrada', status = EXCLUDED.status, notified_at = now(), deadline_at = EXCLUDED.deadline_at,
+      answered_at = NULL, etapa = EXCLUDED.etapa, origem = 'entrada', updated_at = now()`);
+}
+
+/** Escalacao imediata (Flavio, Cinthia, Lanusse) — usada quando ninguem do rodizio esta online ou o rodizio venceu. */
+async function escalarCadeia(conversationId: string, phone: string, motivoTxt: string): Promise<string[]> {
+  const chefes = await escalacao();
+  const cli = await nomeDoCliente(conversationId);
+  const contato = await contatoParaAtendente(conversationId, phone);
+  const minutos = Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15);
+  await db.execute(sql`UPDATE ia_handoff SET status = 'escalado', etapa = 'escalacao', notified_at = now(), deadline_at = NULL, updated_at = now()
+    WHERE conversation_id = ${conversationId}`);
+  await msgSistema(conversationId, `[Integra Chat] ${motivoTxt} — avisei ${chefes.length ? chefes.map(c => c.name).join(', ') : 'a coordenacao'}.`);
+  for (const c of chefes) {
+    await avisarEscalacao(c.phone, c.name, cli, minutos, contato);
+    await pushUsuario(c.user_id, conversationId, `Sem atendimento: ${cli}`, `Ninguem respondeu em ${minutos} min`);
+  }
+  return chefes.map(c => c.name);
+}
+
+/** Passa a conversa para o proximo da primeira linha ONLINE (rodizio). Sem ninguem online -> escalacao. */
+async function rodizioCadeia(conversationId: string, phone: string, owner: string | null, motivoTxt: string): Promise<string> {
+  const minutos = Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15);
+  const equipe = await primeiraLinha();
+  const daVez = await proximoDaVez(equipe);
+  if (!daVez || !daVez.agent_id) {
+    // mantem o registro e vai direto para a coordenacao
+    await gravarCadeia(conversationId, phone, owner, { user_id: null, agent_id: null }, 'escalado', 'escalacao', null);
+    const quem = await escalarCadeia(conversationId, phone, `${motivoTxt} Ninguem da primeira linha online`);
+    return quem.join(', ');
+  }
+  await atribuir(conversationId, String(daVez.agent_id));
+  await gravarCadeia(conversationId, phone, owner, { user_id: daVez.user_id, agent_id: String(daVez.agent_id) }, 'waiting', 'rodizio', minutos);
+  await setSetting(CHAVE_RODIZIO, daVez.user_id);
+  await msgSistema(conversationId, `[Integra Chat] ${motivoTxt} Conversa com ${daVez.name} (vez do rodizio). Sem resposta em ${minutos} min, vai para a coordenacao.`);
+  const cli = await nomeDoCliente(conversationId);
+  await avisarPendente({ user_id: daVez.user_id, phone: daVez.phone, name: daVez.name }, conversationId, cli, await contatoParaAtendente(conversationId, phone), 'rodizio');
+  return daVez.name;
+}
+
+/**
+ * Inicia a cadeia para uma conversa de ENTRADA sem responsavel. Idempotente: se ja ha
+ * cadeia aberta para a conversa, nao faz nada. Nunca lanca.
+ */
+export async function iniciarCadeiaEntrada(conversationId: string, phone: string): Promise<{ etapa: string; alvo?: string } | null> {
+  try {
+    if ((await getSetting('chat_cadeia_entrada', 'on')) !== 'on') return null;
+    const fone = String(phone || '');
+    if (!fone || fone.includes('@g.us')) return null;
+    await ensureFilaTable();
+    const ab: any = await db.execute(sql`SELECT 1 FROM ia_handoff WHERE conversation_id = ${conversationId}
+      AND status IN ('waiting', 'escalado', 'sem_atendente', 'sem_atendente_escalado', 'proximo_dia_util') LIMIT 1`);
+    if (ab.rows?.length) return null;
+    const minutos = Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15);
+    const cli = await nomeDoCliente(conversationId);
+    const contato = await contatoParaAtendente(conversationId, fone);
+    const dono = fone.startsWith('ig:') ? null : await donoComAgente(fone);
+    const util = await ehDiaUtil();
+
+    if (dono) {
+      await atribuir(conversationId, dono.agent_id);
+      if (!util) {
+        await gravarCadeia(conversationId, fone, dono.user_id, dono, 'proximo_dia_util', 'dono', null);
+        await msgSistema(conversationId, `[Integra Chat] Cliente da carteira de ${dono.name}. Fora do expediente: a IA atende e ${dono.name} foi avisado(a).`);
+      } else {
+        await gravarCadeia(conversationId, fone, dono.user_id, dono, 'waiting', 'dono', minutos);
+        await msgSistema(conversationId, `[Integra Chat] Cliente da carteira de ${dono.name} — avisado(a). A IA esta atendendo; sem resposta em ${minutos} min, vai para o rodizio.`);
+      }
+      await avisarPendente(dono, conversationId, cli, contato, 'dono');
+      console.log(`[CADEIA] ${conversationId} -> dono ${dono.name}`);
+      return { etapa: 'dono', alvo: dono.name };
+    }
+    if (!util) return null; // sem dono e fora do expediente: so a IA
+    const alvo = await rodizioCadeia(conversationId, fone, null, 'Cliente sem vendedor responsavel.');
+    console.log(`[CADEIA] ${conversationId} -> rodizio ${alvo}`);
+    return { etapa: 'rodizio', alvo };
+  } catch (e: any) { console.error('[CADEIA] iniciar', e?.message || e); return null; }
+}
+
+/**
+ * Conversa de entrada sem responsavel em que um HUMANO falou por ultimo (interrompeu a IA
+ * ou estava atendendo): a tag vai para essa pessoa. Devolve o nome ou null.
+ */
+export async function atribuirAoUltimoHumano(conversationId: string): Promise<string | null> {
+  try {
+    const mins = Math.max(5, parseInt(await getSetting('ia_respeita_atendente_min', '60'), 10) || 60);
+    const r: any = await db.execute(sql`SELECT a.id, a.name, m.sender_id FROM chat_messages m
+      JOIN chat_agents a ON a.user_id = m.sender_id AND a.is_active = true
+      WHERE m.conversation_id = ${conversationId} AND m.sender_type <> 'customer'
+        AND coalesce(m.sender_id, '') NOT LIKE 'agent:%' AND coalesce(m.sender_id, '') <> 'system'
+        AND m.created_at > now() - make_interval(mins => ${mins})
+      ORDER BY m.created_at DESC, (a.status = 'online') DESC, a.created_at DESC LIMIT 1`);
+    const x = r.rows?.[0];
+    if (!x) return null;
+    await atribuir(conversationId, String(x.id));
+    await marcarAtendida(conversationId, String(x.sender_id));
+    return String(x.name);
+  } catch (e: any) { console.error('[CADEIA] ultimo humano', e?.message || e); return null; }
+}
+
+// ---------------------------------------------------------------------------
 // Permissoes (usadas pelo chat-routes)
 // ---------------------------------------------------------------------------
 
@@ -744,7 +901,13 @@ async function iaComAConversa(conversationId: string): Promise<boolean> {
     if (!row) return false;
     if (String(row.status || '') === 'resolved') return false;
     const dono = String(row.assigned_agent_id || '');
-    if (dono && dono !== 'chatgpt') return false;
+    if (dono && dono !== 'chatgpt') {
+      // Tag colocada pela CADEIA DE ENTRADA (dono da carteira / rodizio avisado) nao e
+      // humano atendendo: a IA segue com o cliente ate alguem escrever.
+      const e: any = await db.execute(sql`SELECT 1 FROM ia_handoff WHERE conversation_id = ${conversationId}
+        AND origem = 'entrada' AND status IN ('waiting', 'escalado', 'proximo_dia_util') LIMIT 1`);
+      if (!e.rows?.length) return false;
+    }
 
     // 👤 QUEM FALOU MANDA. Nem toda mensagem de atendente atribui a conversa a ele: a
     // "Abordagem Pessoa Fisica" e as outras mensagens prontas saem sem dono, e a conversa
@@ -775,7 +938,10 @@ export async function podeEnviar(conversationId: string, userId: string, role?: 
     const isAdmin = role === 'admin' || role === 'coordinator';
     // Regra do Flavio (14/12/2026): conversa com a IA so aceita atendente que CAPTURAR
     // a conversa (botao "Capturar" no Integra Chat). Vale para todos, inclusive admin.
-    if (await iaComAConversa(conversationId)) {
+    // Regra NOVA (14/12/2026): qualquer atendente/vendedor pode interromper a IA; quem
+    // escreve assume a conversa e a tag passa a ser dele (feito na rota de envio).
+    // Volta a trava antiga com chat_captura_obrigatoria = on.
+    if ((await getSetting('chat_captura_obrigatoria', 'off')) === 'on' && await iaComAConversa(conversationId)) {
       return { ok: false, code: 'IA_ATENDENDO', message: 'A IA está atendendo este cliente. Capture a conversa no Integra Chat para responder.' };
     }
     const r: any = await db.execute(sql`SELECT target_user_id, exclusivo, status, deadline_at FROM ia_handoff WHERE conversation_id = ${conversationId} LIMIT 1`);
@@ -902,8 +1068,31 @@ export async function filaTick(): Promise<{ ran: boolean; repassadas: number; de
     // `sem_atendente` entra aqui junto (dez/2026): time todo offline tambem precisa
     // chegar na coordenacao. Ele vira 'sem_atendente_escalado' em vez de 'escalado',
     // para o sweep de baixo continuar atribuindo a conversa quando alguem logar.
+    // CADEIA DE ENTRADA: dono da carteira nao respondeu no prazo -> rodizio (e o rodizio,
+    // se ninguem online, ja escala). Roda antes da escalacao abaixo.
+    try {
+      const dn: any = await db.execute(sql`SELECT conversation_id, customer_phone, owner_user_id FROM ia_handoff
+        WHERE origem = 'entrada' AND etapa = 'dono' AND status = 'waiting' AND deadline_at IS NOT NULL AND deadline_at < now()
+        ORDER BY deadline_at ASC LIMIT 20`);
+      for (const h of (dn.rows || []) as any[]) {
+        const alvo = await rodizioCadeia(String(h.conversation_id), String(h.customer_phone || ''), h.owner_user_id ? String(h.owner_user_id) : null,
+          `Dono da carteira nao respondeu em ${Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15)} min.`);
+        repassadas++;
+        detalhes.push({ conv: h.conversation_id, cadeia: 'dono->rodizio', para: alvo });
+      }
+    } catch (e: any) { console.error('[CADEIA] tick dono', e?.message || e); }
+    // Dono avisado fora do expediente: no dia util seguinte entra o prazo normal.
+    try {
+      if (await ehDiaUtil()) {
+        await db.execute(sql`UPDATE ia_handoff SET status = 'waiting', notified_at = now(),
+          deadline_at = now() + make_interval(mins => ${Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15)}), updated_at = now()
+          WHERE origem = 'entrada' AND status = 'proximo_dia_util'`);
+      }
+    } catch (e: any) { console.error('[CADEIA] tick dia util', e?.message || e); }
+
     const r: any = await db.execute(sql`SELECT conversation_id, target_agent_id, target_user_id, customer_phone, status
       FROM ia_handoff WHERE status IN ('waiting', 'sem_atendente') AND deadline_at IS NOT NULL AND deadline_at < now()
+        AND coalesce(etapa, '') <> 'dono'
       ORDER BY deadline_at ASC LIMIT 20`);
     const chefes = (r.rows || []).length ? await escalacao() : [];
     const minutosPrazo = Math.max(1, parseInt(await getSetting('ia_handoff_min', '15'), 10) || 15);
