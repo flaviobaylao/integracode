@@ -2365,9 +2365,9 @@ export function registerChatRoutes(app: Express): void {
             debugInfo.steps.push('7c-skip-ia-front-line');
             console.log(`🤖 [WEBHOOK] Conversa ${conversation.id} fica com a IA (front-line) — sem distribuir`);
           } else {
-          const { distributeNewConversation } = await import("./chat-distribution-service");
-          await distributeNewConversation(conversation.id);
-          console.log(`🔄 [WEBHOOK] Nova conversa ${conversation.id} distribuída via round-robin`);
+          // Regra 14/12/2026: sem rodizio cego aqui. A cadeia de entrada (dono da carteira ->
+          // rodizio -> coordenacao) e iniciada na mensagem do cliente, logo abaixo (10a).
+          console.log(`🆕 [WEBHOOK] Nova conversa ${conversation.id} — cadeia de entrada no passo 10a`);
           }
         } catch (distErr: any) {
           console.error(`⚠️ [WEBHOOK] Erro ao distribuir conversa:`, distErr.message);
@@ -2616,18 +2616,21 @@ export function registerChatRoutes(app: Express): void {
             // No modo "IA na frente", segura a distribuicao ate a IA transferir.
             // Finalizada por inatividade e o cliente voltou: cai direto no ultimo atendente.
             let _reabertaCom: string | null = null;
-            if (currentConversation && !currentConversation.assignedAgentId) {
+            if (currentConversation && !currentConversation.assignedAgentId && (await getSettingChat('chat_reabre_com_atendente', 'off')) === 'on') {
               try { const { reabrirComAtendente } = await import("./integra-captura"); _reabertaCom = await reabrirComAtendente(conversation.id); } catch (e: any) { console.error('[WEBHOOK-AI] reabertura', e?.message || e); }
               if (_reabertaCom) console.log(`🔁 [WEBHOOK-AI] ${conversation.id} reaberta com ${_reabertaCom}`);
             }
             if (currentConversation && !currentConversation.assignedAgentId && !_reabertaCom) {
+              // REGRA 14/12/2026 (Flavio): a IA atende toda entrada. Responsavel (tag):
+              //  - humano falou ha pouco (interrompeu a IA / estava atendendo) -> fica com ele;
+              //  - senao, cadeia de entrada: dono da carteira -> rodizio -> coordenacao.
+              // O rodizio cego antigo (distributeNewConversation) nao e mais usado aqui.
               try {
-                const { iaAssumeSozinha } = await import("./ia-takeover");
-                if (!(await iaAssumeSozinha(conversation.id, normalizedPhone))) {
-                  const { distributeNewConversation } = await import("./chat-distribution-service");
-                  await distributeNewConversation(conversation.id);
-                }
-              } catch (e: any) { console.error('[WEBHOOK-AI] distribuicao', e?.message || e); }
+                const { atribuirAoUltimoHumano, iniciarCadeiaEntrada } = await import("./ia-fila");
+                const quem = await atribuirAoUltimoHumano(conversation.id);
+                if (quem) console.log(`👤 [WEBHOOK-AI] ${conversation.id} segue com ${quem} (falou por ultimo)`);
+                else await iniciarCadeiaEntrada(conversation.id, normalizedPhone);
+              } catch (e: any) { console.error('[WEBHOOK-AI] cadeia de entrada', e?.message || e); }
             }
             // IA reativa oficial = Agentes de IA (Claude), mesmo motor do Instagram (ChatGPT antigo desativado).
             // shouldRespondNow aplica a regra de takeover (espera humano X min); o sweep assume depois.
@@ -3870,6 +3873,13 @@ export function registerChatRoutes(app: Express): void {
       // Uma consulta so: front-line ligado + IA ligada + conversa nao transferida.
       let iaAtiva = false;
       const iaConvs = new Set<string>();
+      // Conversas com tag da CADEIA DE ENTRADA (dono/rodizio avisado, IA ainda atendendo).
+      const cadeiaConvs = new Set<string>();
+      try {
+        const cd: any = await db.execute(sql`SELECT conversation_id AS id FROM ia_handoff
+          WHERE origem = 'entrada' AND status IN ('waiting', 'escalado', 'proximo_dia_util')`);
+        for (const r of (cd.rows || [])) cadeiaConvs.add(String(r.id));
+      } catch { /* tabela pode nao existir ainda */ }
       try {
         const cfg: any = await db.execute(sql`SELECT key, value FROM system_settings WHERE key IN ('ia_front_line','agents_runtime_mode')`);
         const map: Record<string, string> = {};
@@ -3902,7 +3912,7 @@ export function registerChatRoutes(app: Express): void {
             // Mesma regra do servidor (iaComAConversa): sem pausa, aberta, sem dono humano
             // e sem humano falando ha pouco.
             if (!fora.has(String(c.id)) && String(c.status || '') !== 'resolved'
-                && (!dono || dono === 'chatgpt') && !comHumano.has(String(c.id))) {
+                && (!dono || dono === 'chatgpt' || cadeiaConvs.has(String(c.id))) && !comHumano.has(String(c.id))) {
               iaConvs.add(String(c.id));
             }
           }
@@ -3991,6 +4001,7 @@ export function registerChatRoutes(app: Express): void {
           id: conv.id,
           // true = a IA esta conduzindo esta conversa agora (card roxo + envio travado no ChatCenter)
           iaAtendendo: iaConvs.has(String(conv.id)),
+          tagCadeia: cadeiaConvs.has(String(conv.id)),
           customerId: conv.customerId,
           customerName: displayName,
           fantasyName: fantasiaPorCliente[String(conv.customerId || '')] || null,
@@ -4680,9 +4691,18 @@ export function registerChatRoutes(app: Express): void {
         } catch { /* mantem o comportamento antigo */ }
       }
       const conversationOwner = conversation.assignedAgentId;
-      if (!isManager && conversationOwner && conversationOwner !== 'chatgpt') {
+      // Tag da CADEIA DE ENTRADA (dono avisado / rodizio) com a IA ainda atendendo nao e
+      // humano atendendo: qualquer atendente pode interromper e assume (regra 14/12/2026).
+      let _tagDaCadeia = false;
+      try {
+        const _c: any = await db.execute(sql`SELECT 1 FROM ia_handoff WHERE conversation_id = ${conversationId}
+          AND origem = 'entrada' AND status IN ('waiting', 'escalado', 'proximo_dia_util') LIMIT 1`);
+        _tagDaCadeia = !!_c.rows?.length;
+      } catch { /* tabela pode nao existir ainda */ }
+      if (!isManager && !_tagDaCadeia && conversationOwner && conversationOwner !== 'chatgpt') {
         const agents = await storage.getChatAgents();
-        const userAgent = agents.find(a => a.userId === userId);
+        const userAgentsDoUsuario = agents.filter(a => a.userId === userId);
+        const userAgent = userAgentsDoUsuario.find(a => a.id === conversationOwner) || userAgentsDoUsuario[0];
         if (!userAgent || userAgent.id !== conversationOwner) {
           const ownerAgent = agents.find(a => a.id === conversationOwner);
           // 🔓 Só trava se o DONO estiver ONLINE. Se o dono saiu/está offline, a conversa
@@ -4752,7 +4772,9 @@ export function registerChatRoutes(app: Express): void {
       // 🟢 Atualizar status para em-progresso e atribuir ao atendente que enviou a mensagem
       if (storage.updateChatConversation) {
         const agents = await storage.getChatAgents();
-        const userAgent = agents.find(a => a.userId === userId);
+        // Mesmo usuario pode ter cadastros antigos de agente: prefere o ATIVO (e online).
+        const userAgent = agents.filter(a => a.userId === userId)
+          .sort((x: any, y: any) => (Number(y.isActive !== false) - Number(x.isActive !== false)) || (Number(y.status === 'online') - Number(x.status === 'online')))[0];
         
         if (userAgent) {
           const { assignConversationToAgent } = await import("./chat-distribution-service");
