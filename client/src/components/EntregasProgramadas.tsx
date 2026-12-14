@@ -243,7 +243,14 @@ export default function EntregasProgramadas() {
             {expandido && <label className="flex flex-col text-[11px] text-gray-500">Buscar
               <span className="relative">
                 <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2" />
-                <input value={busca} onChange={(e) => { setBusca(e.target.value); setLimite(50); }} placeholder="Cliente ou NF" className="h-9 border rounded-md pl-7 pr-2 text-sm w-44" data-testid="ep-busca" />
+                <input value={busca} onChange={(e) => { setBusca(e.target.value); setLimite(50); }} placeholder="Cliente ou NF" className="h-9 border rounded-md pl-7 pr-7 text-sm w-44" data-testid="ep-busca" />
+                {busca && (
+                  <button type="button" onClick={(e) => { e.preventDefault(); setBusca(""); setLimite(50); }}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-gray-400 hover:text-red-500 hover:bg-gray-100"
+                    title="Limpar busca" aria-label="Limpar busca" data-testid="ep-busca-limpar">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </span>
             </label>}
             <button type="button" onClick={() => setExpandido((v) => !v)} className="h-9 px-3 border rounded-md text-sm bg-white hover:bg-gray-50 flex items-center gap-1" aria-expanded={expandido} data-testid="ep-toggle">
