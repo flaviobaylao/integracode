@@ -123,6 +123,16 @@ export default function PersistentHeader() {
 
         {/* Atalhos (até 10) — sempre centralizados no cabeçalho */}
         <div className="hidden md:flex items-center gap-2 absolute left-1/2 -translate-x-1/2">
+          <Link href="/chat">
+            <button
+              title="Integra Chat"
+              data-testid="fav-shortcut-header-integra-chat"
+              className="relative w-10 h-10 rounded-lg flex items-center justify-center transition-transform hover:scale-110 shadow-sm"
+              style={{ backgroundColor: "#3b5bdb15", color: "#3b5bdb" }}
+            >
+              <i className="fas fa-comment-dots text-base"></i>
+            </button>
+          </Link>
           <Link href="/chamados">
             <button
               title={chamadosEntrada > 0 ? `Chamados — ${chamadosEntrada} na entrada` : "Chamados"}
@@ -138,7 +148,7 @@ export default function PersistentHeader() {
               )}
             </button>
           </Link>
-          {shortcutIds.filter((id) => id !== "chamados").map((favId) => {
+          {shortcutIds.filter((id) => id !== "chamados" && id !== "integra-chat").map((favId) => {
             const info = MENU_ITEM_INDEX[favId];
             if (!info) return null;
             return (
@@ -162,6 +172,16 @@ export default function PersistentHeader() {
         </div>
 
         <div className="flex items-center space-x-3">
+          <Link href="/chat">
+            <button
+              title="Integra Chat"
+              data-testid="header-integra-chat-mobile"
+              className="md:hidden w-10 h-10 rounded-lg flex items-center justify-center shadow-sm"
+              style={{ backgroundColor: "#3b5bdb15", color: "#3b5bdb" }}
+            >
+              <i className="fas fa-comment-dots text-base"></i>
+            </button>
+          </Link>
           {isRealAdmin && !impersonatingRole && (
             <select
               defaultValue=""
