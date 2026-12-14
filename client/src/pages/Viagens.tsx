@@ -100,12 +100,12 @@ export default function Viagens() {
           <h1 className="text-xl font-bold">Programação de Viagens e Outras Despesas</h1>
           <p className="text-xs text-muted-foreground">Ajuda de custo paga antes da viagem intermunicipal e prestação de contas na volta.</p>
         </div>
-        <Button onClick={() => setNova(true)} disabled={!cfg || (!cfg.admin && (cfg.pendentesMeus || []).length > 0)} data-testid="button-nova-viagem"><Plus className="w-4 h-4 mr-1" /> Nova solicitação</Button>
+        <Button onClick={() => setNova(true)} disabled={!cfg} data-testid="button-nova-viagem"><Plus className="w-4 h-4 mr-1" /> Nova solicitação</Button>
       </div>
       {(cfg?.pendentesMeus || []).length > 0 && (
         <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="aviso-prestacao-pendente">
-          <b>Nova solicitação bloqueada{cfg?.admin ? " para você" : ""}:</b> antes de pedir outra viagem, a anterior precisa ter a prestação de contas enviada e <b>aprovada pela Lanucy ou por um Admin</b>.
-          <span className="block mt-1">Pendente: {(cfg?.pendentesMeus || []).map((p, i) => (
+          <b>Lembrete:</b> estas viagens ainda precisam de prestação de contas <b>aprovada pela Lanucy ou por um Admin</b> para serem encerradas.
+          <span className="block mt-1">Em aberto: {(cfg?.pendentesMeus || []).map((p, i) => (
             <span key={p.id}>{i > 0 && ", "}<button type="button" className="underline font-semibold" onClick={() => setSel(p.id)}>{p.codigo}</button> ({({ aguardando: "aguardando aprovação", aprovado: "aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação aguardando aprovação" } as Record<string, string>)[p.status] || p.status})</span>
           ))}</span>
         </div>

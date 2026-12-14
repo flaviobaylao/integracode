@@ -283,13 +283,7 @@ export function registerViagens(app: Express) {
       const vendedorId = adm && b.vendedorId ? String(b.vendedorId) : String(u.id);
       const vu = rows(await db.execute(sql`SELECT id, first_name, last_name, email FROM users WHERE id = ${vendedorId}`))[0];
       if (!vu) return res.status(400).json({ message: "Vendedor inválido" });
-      // 08/dez/2026: só pede nova viagem quem não tem viagem anterior sem prestação de contas aprovada
-      const pend = rows(await db.execute(sql`SELECT numero, status FROM viagens WHERE vendedor_id = ${vendedorId}
-        AND status IN ('aguardando','aprovado','pago','prestado') ORDER BY numero LIMIT 5`));
-      if (pend.length) {
-        const st: Record<string, string> = { aguardando: "aguardando aprovação", aprovado: "aprovada, aguardando pagamento", pago: "prestação de contas não enviada", prestado: "prestação de contas aguardando aprovação" };
-        return res.status(400).json({ message: `Não é possível pedir nova viagem: ${pend.map((p) => `VG-${String(p.numero).padStart(4, "0")} (${st[p.status] || p.status})`).join(", ")}. Faça a prestação de contas e aguarde a aprovação (Lanucy ou Admin).`, pendentes: pend.map((p) => ({ numero: p.numero, status: p.status })) });
-      }
+      // 14/dez/2026: nova viagem liberada independente do status das anteriores
       const uf = String(b.uf || "").toUpperCase();
       const cidade = String(b.cidade || "").trim();
       if (!cidade || !["GO", "DF"].includes(uf)) return res.status(400).json({ message: "Escolha uma cidade de GO ou DF" });
