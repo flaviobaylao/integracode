@@ -3978,7 +3978,7 @@ export function registerChatRoutes(app: Express): void {
       const cadeiaConvs = new Set<string>();
       try {
         const cd: any = await db.execute(sql`SELECT conversation_id AS id FROM ia_handoff
-          WHERE origem = 'entrada' AND status IN ('waiting', 'escalado', 'proximo_dia_util')`);
+          WHERE origem = 'entrada' AND status IN ('waiting', 'escalado', 'proximo_dia_util', 'silencioso')`);
         for (const r of (cd.rows || [])) cadeiaConvs.add(String(r.id));
       } catch { /* tabela pode nao existir ainda */ }
       try {
@@ -4817,7 +4817,7 @@ export function registerChatRoutes(app: Express): void {
       let _tagDaCadeia = false;
       try {
         const _c: any = await db.execute(sql`SELECT 1 FROM ia_handoff WHERE conversation_id = ${conversationId}
-          AND origem = 'entrada' AND status IN ('waiting', 'escalado', 'proximo_dia_util') LIMIT 1`);
+          AND origem = 'entrada' AND status IN ('waiting', 'escalado', 'proximo_dia_util', 'silencioso') LIMIT 1`);
         _tagDaCadeia = !!_c.rows?.length;
       } catch { /* tabela pode nao existir ainda */ }
       if (!isManager && !_tagDaCadeia && conversationOwner && conversationOwner !== 'chatgpt') {
