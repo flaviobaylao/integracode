@@ -165,9 +165,14 @@ export function registerProspectarVizinhos(app: Express) {
 
           if (!tel) { r.status = "sem_celular"; r.msg = "Lead registrado · sem celular (WhatsApp) para mandar mensagem"; resultados.push(r); continue; }
 
-          // 2) Mensagem oficial pelo 1841 (modelo aprovado)
+          // 2) Mensagem oficial pelo 1841 (modelo aprovado). Quem RECEBEU (entregue) o modelo
+          //    nos ultimos 30 dias nao recebe de novo; tentativas que falharam nao contam.
           const nomeMsg = titulo(nome) || "seu estabelecimento";
-          const dr = await enqueueOfficialDispatch({
+          const recente = rowsOf(await db.execute(sql`SELECT to_char(created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM') AS d FROM official_dispatches
+            WHERE right(customer_phone, 8) = ${tel.slice(-8)} AND template_label = ${TEMPLATE}
+              AND status::text IN ('fila', 'enviada', 'entregue', 'lida', 'resposta')
+              AND created_at > now() - interval '30 days' ORDER BY created_at DESC LIMIT 1`))[0];
+          const dr = recente ? "recente:" + recente.d : await enqueueOfficialDispatch({
             customerPhone: tel, templateLabel: TEMPLATE, params: [nomeMsg],
             useCase: "sdr", campaign: "vizinhos:" + (p.placeId || leadId || tel), category: "MARKETING",
           });
@@ -189,7 +194,7 @@ export function registerProspectarVizinhos(app: Express) {
                 await storage.createChatMessage({
                   conversationId: conversaId, senderId: "system", senderType: "system", messageType: "text", isRead: true,
                   content: `[Prospecção vizinhos] ${uNome} registrou este lead${refNome ? ` (vizinho de ${refNome})` : ""}.\n`
-                    + (enviado ? `Mensagem oficial enviada pelo 1841 (modelo ${TEMPLATE}):\n${corpo}\n\nSe responder, a IA do 1841 manda o portfólio de revenda.`
+                    + (enviado ? `Mensagem oficial na fila do 1841 (modelo ${TEMPLATE}):\n${corpo}\n\nSe responder, a IA do 1841 manda o portfólio de revenda.`
                                : `Mensagem NÃO enviada: ${dr}.`),
                 } as any);
               }
@@ -211,7 +216,7 @@ export function registerProspectarVizinhos(app: Express) {
             desligado: "Envio oficial (SDR) desligado no painel", invalido: "Celular inválido", sem_notificacao: "Número bloqueado para notificações", fornecedor: "É fornecedor",
           };
           r.status = dr === "enfileirado" ? "enviado" : "nao_enviado";
-          r.msg = MOTIVOS[dr] || dr;
+          r.msg = dr.startsWith("recente:") ? `Já recebeu este modelo em ${dr.slice(8)} (últimos 30 dias)` : (MOTIVOS[dr] || dr);
           resultados.push(r);
         } catch (e: any) {
           r.status = "erro"; r.msg = e?.message || String(e); resultados.push(r);
