@@ -114,6 +114,8 @@ async function entregarAoChat(m: any, nome?: string, canal?: { sessao: string; n
       message, pushName: nome || undefined,
       messageTimestamp: Number(m.timestamp) || Math.floor(Date.now() / 1000),
       ...(base64 ? { base64, mimetype } : {}),
+      // Click-to-WhatsApp: a Meta manda o anuncio de origem em m.referral (source_id = id do anuncio).
+      ...(m.referral ? { referral: m.referral } : {}),
     },
   };
   const porta = process.env.PORT || "8080";
