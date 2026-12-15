@@ -235,8 +235,8 @@ export async function devolverParaIA(conversationId: string, motivo: "inatividad
   await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = NULL, assigned_agent_color = NULL, updated_at = now() WHERE id = ${conversationId}`);
   try { const { liberarIA } = await import("./ia-fila"); await liberarIA(conversationId); } catch { }
   // Marca de devolucao: mensagens humanas ANTERIORES a ela nao seguram mais a IA.
-  await db.execute(sql`INSERT INTO system_settings (key, value) VALUES (${'ia_devolvida:' + conversationId}, ${new Date().toISOString()})
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${'ia_devolvida:' + conversationId}, ${new Date().toISOString()}, ${String(quem || 'sistema')})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`);
   await historico(conversationId, "chatgpt", "IA de Atendimento", quem || "Sistema", motivo === "inatividade" ? "devolvida_ia_inatividade" : "devolvida_ia");
   await msgSistema(conversationId, motivo === "inatividade"
     ? `[Integra Chat] O cliente ficou mais de 1 hora sem resposta do atendente${cap?.agent_nome ? ` (${cap.agent_nome})` : ""}: a conversa passou para a IA.`
