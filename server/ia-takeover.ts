@@ -41,7 +41,7 @@ async function getSetting(key: string, def: string): Promise<string> {
 // Trava de seguranca: o MESMO texto para a MESMA conversa em menos de 2 min nunca sai de
 // novo (cliente mandou varias mensagens seguidas e duas respostas iguais iam ser enviadas).
 const _ultimosEnvios = new Map<string, number>();
-async function replyVia(convId: string, toPhone: string, text: string): Promise<any> {
+export async function replyVia(convId: string, toPhone: string, text: string): Promise<any> {
   {
     const chave = convId + '|' + String(text || '').trim();
     const agora = Date.now();

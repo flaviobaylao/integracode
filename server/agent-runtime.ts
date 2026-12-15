@@ -1537,6 +1537,12 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
         const _pub = await blocoPublicoAnuncio(String((ctx as any).conversationId));
         if (_pub) _cli = (_cli ? _cli + '\n\n' : '') + _pub;
       }
+      // Retomada com desconto de 1a compra ja oferecido (ia-reengajar.ts, 15/12/2026).
+      if (ctx && (ctx as any).conversationId) {
+        const { blocoDescontoOfertado } = await import('./ia-reengajar');
+        const _desc = await blocoDescontoOfertado(String((ctx as any).conversationId));
+        if (_desc) _cli = (_cli ? _cli + '\n\n' : '') + _desc;
+      }
     } catch (e: any) { console.error('[ANUNCIO] bloco prompt:', e?.message || e); }
     let _gestor = '';
     try { const { blocoParaPrompt } = await import('./ia-gestor'); _gestor = await blocoParaPrompt(String(agent.id || agentId)); } catch (e: any) { console.error('[IA-GESTOR] bloco prompt:', e?.message || e); }
@@ -1581,6 +1587,8 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       const _sempre = ['transferir_humano', 'buscar_cliente', 'vincular_cliente', 'salvar_dados_cliente'];
       if (tools && permitidas.length) tools = tools.filter((t: any) => _sempre.includes(t.name) || permitidas.includes(t.name));
     } catch {}
+    // Retomada do dialogo (ia-reengajar.ts): so escreve, nao executa nenhuma ferramenta.
+    if ((ctx as any)?.semFerramentas) tools = undefined;
     const usedTools: string[] = [];
     // Buraco 7: o custo de UMA resposta e a soma de TODAS as rodadas de tool-use.
     // Medir so a ultima subestimaria em ate 4x nas conversas que usam ferramenta.
