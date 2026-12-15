@@ -240,7 +240,22 @@ export function registerIntegraChat(app: Express): void {
       const e: any = await db.execute(sql`SELECT conversation_id, finalizada_em FROM integra_chat_estado`);
       const finalizadas: Record<string, string> = {};
       for (const x of (e?.rows || [])) finalizadas[x.conversation_id] = isoUtc(x.finalizada_em) as string;
-      const dados = { previews: out, finalizadas, esperando };
+      // ORIGEM da conversa ativa (pedido do Flavio, 14/12): quem mandou a 1a mensagem desde a
+      // ultima finalizacao — cliente, atendente (Integra Chat/Umbler/celular) ou IA. Avisos
+      // automaticos do sistema nao contam. Conversa finalizada sem mensagem nova: sem origem.
+      const o: any = await db.execute(sql`
+        SELECT DISTINCT ON (m.conversation_id) m.conversation_id,
+               CASE WHEN m.sender_type::text = 'customer' THEN 'cliente'
+                    WHEN m.sender_id LIKE 'agent:%' THEN 'ia' ELSE 'atendente' END AS origem
+          FROM chat_messages m
+          LEFT JOIN integra_chat_estado e ON e.conversation_id = m.conversation_id
+         WHERE m.created_at > now() - make_interval(days => ${dias})
+           AND (e.finalizada_em IS NULL OR m.created_at > (e.finalizada_em AT TIME ZONE 'UTC') + interval '1 second')
+           AND (m.sender_type::text IN ('customer', 'agent') OR m.sender_id LIKE 'agent:%')
+         ORDER BY m.conversation_id, m.created_at`);
+      const origem: Record<string, string> = {};
+      for (const x of (o?.rows || [])) origem[x.conversation_id] = x.origem;
+      const dados = { previews: out, finalizadas, esperando, origem };
       cachePrev = { em: Date.now(), dados };
       res.json(await semExclusivasAlheias(req, dados));
     } catch (e: any) {
@@ -361,7 +376,7 @@ async function semExclusivasAlheias(req: any, dados: any): Promise<any> {
     const fora = todas.filter(c => !minhas.has(c.id)).map(c => c.id);
     if (!fora.length) return dados;
     const tira = (o: any) => { const x = { ...(o || {}) }; for (const id of fora) delete x[id]; return x; };
-    return { previews: tira(dados.previews), finalizadas: tira(dados.finalizadas), esperando: tira(dados.esperando) };
+    return { previews: tira(dados.previews), finalizadas: tira(dados.finalizadas), esperando: tira(dados.esperando), origem: tira(dados.origem) };
   } catch { return dados; }
 }
 

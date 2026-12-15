@@ -24,6 +24,12 @@ const AZUL = "#3b5bdb";
 const FUNDO = "#eef1fb";
 
 type Aba = "entrada" | "esperando" | "finalizados";
+// Origem da conversa ativa (quem mandou a 1a mensagem desde a ultima finalizacao).
+const CORES_ORIGEM = {
+  cliente: { rotulo: "Cliente", titulo: "pelo cliente", borda: "#10b981", fundo: "#ecfdf5" },
+  atendente: { rotulo: "Atendente", titulo: "por um atendente", borda: "#f47230", fundo: "#fff4ec" },
+  ia: { rotulo: "IA", titulo: "pela IA", borda: "#7c3aed", fundo: "#f5f0ff" },
+} as const;
 type Periodo = "qualquer" | "hoje" | "7" | "30";
 interface Filtros { etiquetas: string[]; semEtiqueta: boolean; atendentes: string[]; semAtendente: boolean; canais: string[]; periodo: Periodo; }
 const FILTRO_VAZIO: Filtros = { etiquetas: [], semEtiqueta: false, atendentes: [], semAtendente: false, canais: [], periodo: "qualquer" };
@@ -232,9 +238,10 @@ export default function IntegraChat() {
 
   // ---------- dados
   const { data: conversasRaw = [], isLoading: carregandoLista } = useQuery<any[]>({ queryKey: ["/api/chat/conversations"], refetchInterval: 6000 });
-  const { data: previewsData } = useQuery<{ previews: Record<string, any>; finalizadas: Record<string, string>; esperando: Record<string, boolean> }>({ queryKey: ["/api/integra-chat/previews"], refetchInterval: 6000 });
+  const { data: previewsData } = useQuery<{ previews: Record<string, any>; finalizadas: Record<string, string>; esperando: Record<string, boolean>; origem?: Record<string, string> }>({ queryKey: ["/api/integra-chat/previews"], refetchInterval: 6000 });
   const previews = previewsData?.previews || {};
   const finalizadas = previewsData?.finalizadas || {};
+  const origemMap = previewsData?.origem || {};
   const esperandoMap = previewsData?.esperando || {};
   const { data: agentes = [] } = useQuery<any[]>({ queryKey: ["/api/chat/agents"] });
   const { data: onlineData } = useQuery<any>({ queryKey: ["/api/chat/agents/online"], refetchInterval: 30000 });
@@ -916,6 +923,14 @@ export default function IntegraChat() {
               <span className="flex items-center gap-2"><button className="text-[#3b5bdb]" onClick={() => setMostrarFiltros(true)}>Editar</button><button onClick={limparFiltros} className="text-gray-500"><X className="h-3 w-3" /></button></span>
             </div>
           )}
+          {aba !== "finalizados" && (
+            <div className="px-3 py-1 flex items-center gap-3 text-[10px] text-gray-500 border-b border-gray-100" data-testid="legenda-origem">
+              <span>Iniciada por:</span>
+              {(Object.keys(CORES_ORIGEM) as (keyof typeof CORES_ORIGEM)[]).map(k => (
+                <span key={k} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: CORES_ORIGEM[k].borda }} />{CORES_ORIGEM[k].rotulo}</span>
+              ))}
+            </div>
+          )}
           <div className="flex-1 overflow-y-auto" data-testid="lista-conversas" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && qtdLista < lista.length) setQtdLista(q => q + 150); }}>
             {carregandoLista && <div className="p-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
             {!carregandoLista && lista.length === 0 && <div className="p-6 text-center text-gray-400 text-xs">
@@ -933,9 +948,14 @@ export default function IntegraChat() {
               const ets = (etiquetasPorConversa[c.id] || []).map(id => etiquetaPorId[id]).filter(Boolean);
               const at = c.assignedAgentId ? agentePorId[c.assignedAgentId] : null;
               const naoLidas = c.unreadCount || 0;
+              // Cor pela origem da conversa ativa; finalizada volta ao padrao.
+              const cor = finalizada(c) ? null : CORES_ORIGEM[origemMap[c.id] as keyof typeof CORES_ORIGEM] || null;
+              const marcada = modoSelecao ? selecaoMassa.has(String(c.id)) : selecionada === c.id;
               return (
                 <button key={c.id} onClick={() => (modoSelecao ? alternarSelecao(String(c.id)) : abrirConversa(c.id))} data-testid={`conversa-${c.id}`}
-                  className={`w-full text-left px-3 py-2.5 border-b border-gray-100 flex gap-3 ${(modoSelecao ? selecaoMassa.has(String(c.id)) : selecionada === c.id) ? "bg-[#e3e8fb]" : "hover:bg-gray-50"}`}>
+                  data-origem={cor ? origemMap[c.id] : undefined} title={cor ? `Iniciada ${cor.titulo}` : undefined}
+                  style={{ borderLeft: `4px solid ${cor ? cor.borda : "transparent"}`, ...(!marcada && cor ? { background: cor.fundo } : {}) }}
+                  className={`w-full text-left px-3 py-2.5 border-b border-gray-100 flex gap-3 ${marcada ? "bg-[#e3e8fb]" : cor ? "hover:brightness-[0.97]" : "hover:bg-gray-50"}`}>
                   {modoSelecao && (
                     <span className={`mt-3 h-4 w-4 shrink-0 rounded border flex items-center justify-center ${selecaoMassa.has(String(c.id)) ? "border-[#3b5bdb] bg-[#3b5bdb]" : "border-gray-400 bg-white"}`} data-testid={`marcar-${c.id}`}>
                       {selecaoMassa.has(String(c.id)) && <Check className="h-3 w-3 text-white" />}
