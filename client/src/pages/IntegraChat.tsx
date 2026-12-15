@@ -931,7 +931,7 @@ export default function IntegraChat() {
               ))}
             </div>
           )}
-          <div className="flex-1 overflow-y-auto" data-testid="lista-conversas" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && qtdLista < lista.length) setQtdLista(q => q + 150); }}>
+          <div className="flex-1 overflow-y-auto px-2 py-1.5 space-y-2" data-testid="lista-conversas" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 300 && qtdLista < lista.length) setQtdLista(q => q + 150); }}>
             {carregandoLista && <div className="p-6 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" /></div>}
             {!carregandoLista && lista.length === 0 && <div className="p-6 text-center text-gray-400 text-xs">
               Nenhuma conversa aqui
@@ -955,7 +955,7 @@ export default function IntegraChat() {
                 <button key={c.id} onClick={() => (modoSelecao ? alternarSelecao(String(c.id)) : abrirConversa(c.id))} data-testid={`conversa-${c.id}`}
                   data-origem={cor ? origemMap[c.id] : undefined} title={cor ? `Iniciada ${cor.titulo}` : undefined}
                   style={{ borderLeft: `4px solid ${cor ? cor.borda : "transparent"}`, ...(!marcada && cor ? { background: cor.fundo } : {}) }}
-                  className={`w-full text-left px-3 py-2.5 border-b border-gray-100 flex gap-3 ${marcada ? "bg-[#e3e8fb]" : cor ? "hover:brightness-[0.97]" : "hover:bg-gray-50"}`}>
+                  className={`w-full text-left px-3 py-2.5 rounded-lg border border-gray-200 shadow-sm flex gap-3 ${marcada ? "bg-[#e3e8fb]" : cor ? "hover:brightness-[0.97]" : "hover:bg-gray-50"}`}>
                   {modoSelecao && (
                     <span className={`mt-3 h-4 w-4 shrink-0 rounded border flex items-center justify-center ${selecaoMassa.has(String(c.id)) ? "border-[#3b5bdb] bg-[#3b5bdb]" : "border-gray-400 bg-white"}`} data-testid={`marcar-${c.id}`}>
                       {selecaoMassa.has(String(c.id)) && <Check className="h-3 w-3 text-white" />}
