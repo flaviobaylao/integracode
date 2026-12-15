@@ -57,12 +57,7 @@ function base(de: string, ate: string, canal: string) {
                 WHEN m.sender_id LIKE 'agent:%' THEN 'ia'
                 WHEN m.sender_type::text = 'agent' THEN 'humano'
                 ELSE 'aviso' END AS quem,
-           CASE WHEN m.sender_type::text = 'agent' THEN
-             CASE WHEN m.sender_id LIKE 'celular:%' THEN coalesce(${canon("substring(m.content from '^\\*([^*]{2,40}):\\*')")}, 'Celular ' || substring(m.sender_id from 9))
-                  ELSE coalesce((SELECT a.name FROM chat_agents a WHERE a.id = m.sender_id OR a.user_id = m.sender_id ORDER BY a.is_active DESC LIMIT 1),
-                                (SELECT nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') FROM users u WHERE u.id = m.sender_id LIMIT 1),
-                                ${canon("substring(m.content from '^\\*([^*]{2,40}):\\*')")}, 'Atendente') END
-           END AS atendente
+           CASE WHEN m.sender_type::text = 'agent' THEN substring(m.content from '^\\*([^*]{2,40}):\\*') END AS assin
     FROM chat_messages m
     JOIN chat_conversations c ON c.id = m.conversation_id, lim
     WHERE m.created_at >= lim.lo AND m.created_at < lim.hi
@@ -97,16 +92,28 @@ async function comBase<T>(de: string, ate: string, canal: string, fn: (q: (t: st
   const cli = await pool.connect();
   const qc = async (t: string) => { const r: any = await cli.query(t); return r.rows || []; };
   const [partM, partTR] = base(de, ate, canal).split(SEP);
-  const limpar = "DROP TABLE IF EXISTS pg_temp.resp, pg_temp.turnos, pg_temp.m";
+  const limpar = "DROP TABLE IF EXISTS pg_temp.resp, pg_temp.turnos, pg_temp.m, pg_temp.m_at, pg_temp.m0";
+  const t0 = Date.now();
   try {
     await cli.query(limpar);
-    await cli.query(`CREATE TEMP TABLE m AS WITH ${partM.trim().replace(/,$/, "")} SELECT * FROM m`);
+    await cli.query(`CREATE TEMP TABLE m0 AS WITH ${partM.trim().replace(/,$/, "")} SELECT * FROM m`);
+    // Nome do atendente: resolvido UMA vez por (remetente, assinatura), nao por mensagem.
+    await cli.query(`CREATE TEMP TABLE m_at AS SELECT sid, assin,
+        CASE WHEN sid LIKE 'celular:%' THEN coalesce(${canon("assin")}, 'Celular ' || substring(sid from 9))
+             ELSE coalesce((SELECT a.name FROM chat_agents a WHERE a.id = x.sid OR a.user_id = x.sid ORDER BY a.is_active DESC LIMIT 1),
+                           (SELECT nullif(trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')), '') FROM users u WHERE u.id = x.sid LIMIT 1),
+                           ${canon("assin")}, 'Atendente') END AS atendente
+      FROM (SELECT DISTINCT sid, assin FROM m0 WHERE st = 'agent') x`);
+    await cli.query(`CREATE TEMP TABLE m AS SELECT m0.*, a.atendente FROM m0 LEFT JOIN m_at a ON m0.st = 'agent' AND a.sid = m0.sid AND a.assin IS NOT DISTINCT FROM m0.assin`);
     await cli.query(`CREATE INDEX ON pg_temp.m (cid, t)`);
     await cli.query(`ANALYZE pg_temp.m`);
     const [partT, partR] = partTR.split(/,\s*resp AS \(/);
     await cli.query(`CREATE TEMP TABLE turnos AS WITH ${partT} SELECT * FROM turnos`);
     await cli.query(`CREATE TEMP TABLE resp AS WITH resp AS (${partR} SELECT * FROM resp`);
-    return await fn(qc, "WITH _g AS (SELECT 1)");
+    const tBase = Date.now() - t0;
+    const out = await fn(qc, "WITH _g AS (SELECT 1)");
+    console.log(`[CHAT-GESTAO] ${de}..${ate} canal=${canal || "todos"} base ${tBase} ms, graficos ${Date.now() - t0 - tBase} ms`);
+    return out;
   } finally {
     await cli.query(limpar).catch(() => {});
     cli.release();
@@ -352,9 +359,8 @@ export function registerIntegraChatGestao(app: Express) {
   app.get("/api/integra-chat/gestao/dia", authenticateUser, requireRole(PAPEIS), async (req: Request, res: Response) => {
     const dia = okData(req.query.dia) ? String(req.query.dia) : hojeBR();
     const canal = String(req.query.canal || "").replace(/\D/g, "").slice(-4);
-    const W = "WITH " + base(dia, dia, canal);
     try {
-      const dados = await emCache(`d|${dia}|${canal}`, ttlDe(dia), async () => {
+      const dados = await emCache(`d|${dia}|${canal}`, ttlDe(dia), () => comBase(dia, dia, canal, async (q, W) => {
       const linhas = await q(`${W},
         pc AS (SELECT cid, max(canal) AS canal,
             min(tl) AS primeira, max(tl) AS ultima,
@@ -400,7 +406,7 @@ export function registerIntegraChatGestao(app: Express) {
           };
         }),
       });
-      });
+      }));
       res.json(dados);
     } catch (e: any) {
       console.error("[CHAT-GESTAO] dia", e?.message || e);
