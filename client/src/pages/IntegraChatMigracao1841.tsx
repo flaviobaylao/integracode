@@ -18,7 +18,7 @@ function Res({ r }: { r: any }) {
 
 export default function IntegraChatMigracao1841() {
   const [, navegar] = useLocation();
-  const { data: est, isLoading } = useQuery<any>({ queryKey: ["/api/wa/migracao/estado"], refetchInterval: 20000 });
+  const { data: est, isLoading } = useQuery<any>({ queryKey: ["/api/wa/migracao/estado"], refetchInterval: false, refetchOnWindowFocus: false });
   const [res, setRes] = useState<Record<string, any>>({});
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [codigo, setCodigo] = useState(""); const [pin, setPin] = useState(""); const [pin2, setPin2] = useState("");
