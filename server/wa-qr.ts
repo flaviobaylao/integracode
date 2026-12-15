@@ -288,6 +288,36 @@ async function _enviarPeloQr(from: any, to: string, c0: { texto?: string; url?: 
   }
 }
 
+// Apagar para todos / editar uma mensagem que o Integra enviou por este numero (QR).
+// O WhatsApp aceita isso por pouco tempo; a regra do Integra limita a 3 minutos.
+export async function alterarPeloQr(from: any, to: string, idQr: string, acao: "apagar" | "editar", texto?: string): Promise<{ success: boolean; error?: string }> {
+  const achada = sessaoDoNumero(from);
+  if (!achada) return { success: false, error: "O número desta conversa não está conectado agora." };
+  const [nome, s] = achada;
+  const destino = String(to || "").replace(/\D/g, "");
+  const id = String(idQr || "").replace(/^qr-/, "");
+  if (!destino || !id) return { success: false, error: "Mensagem sem identificação no WhatsApp." };
+  try {
+    let jid = _jids.get(destino);
+    if (!jid || Date.now() - jid.em > 24 * 3600e3) {
+      const r: any[] = await s.sock.onWhatsApp(destino);
+      const ok = (r || []).find((x: any) => x?.exists);
+      if (!ok?.jid) return { success: false, error: "numero_sem_whatsapp" };
+      jid = { jid: ok.jid, em: Date.now() };
+      _jids.set(destino, jid);
+    }
+    const key = { remoteJid: jid.jid, fromMe: true, id };
+    const conteudoMsg: any = acao === "apagar" ? { delete: key } : { text: paraWhatsapp(texto) || "", edit: key };
+    const r: any = await s.sock.sendMessage(jid.jid, conteudoMsg);
+    if (r?.key?.id) lembrarEnvio(String(r.key.id), destino, acao === "editar" ? String(texto || "") : "");
+    console.log(`[WA-QR] mensagem ${acao === "apagar" ? "apagada" : "editada"} por ${nome} para ${destino}`);
+    return { success: true };
+  } catch (e: any) {
+    console.error(`[WA-QR] ${acao} ${nome}:`, e?.message || e);
+    return { success: false, error: "QR: " + (e?.message || String(e)) };
+  }
+}
+
 // Vistos (entregue/lido) das mensagens enviadas pelo QR -> chat_messages.ack.
 // WhatsApp: 2 = servidor, 3 = entregue, 4 = lido, 5 = ouvido. Chat: 1 enviado, 2 entregue, 3 lido.
 const _envios = new Map<string, { destino: string; texto: string; em: number }>();
