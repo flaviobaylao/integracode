@@ -282,7 +282,7 @@ export default function ConsultaLocal() {
   const [telefones, setTelefones] = useState<Record<string, { st: "loading" | "ok" | "sem" | "erro"; num?: string | null; msg?: string }>>({});
 
   // 📣 Prospectar vizinhos (dez/2026): por enquanto só a Cinthia. Seleciona pontos → registra os
-  // leads no nome dela → manda o modelo oficial pelo 1841 → abre a conversa no Chat com a etiqueta do Flávio.
+  // leads no nome dela → manda o modelo oficial pelo 1841 → abre a conversa no Chat com a etiqueta Cinthia.
   const [podeProspectar, setPodeProspectar] = useState<boolean>(false);
   const [selProsp, setSelProsp] = useState<Record<string, boolean>>({});
   const [prospFase, setProspFase] = useState<"idle" | "confirmar" | "enviando">("idle");
@@ -996,7 +996,7 @@ export default function ConsultaLocal() {
                           <span className="text-sm font-semibold text-violet-800 dark:text-violet-300 inline-flex items-center gap-1.5"><Megaphone className="h-4 w-4" /> Prospectar vizinhos{clienteRef ? ` de ${clienteRef.nome}` : ""}</span>
                           <button type="button" className="text-xs text-violet-700 dark:text-violet-300 hover:underline" onClick={() => setSelProsp(n ? {} : Object.fromEntries(todos.slice(0, 10).map((p) => [p.placeId, true])))} data-testid="button-prosp-todos">{n ? "Limpar seleção" : "Selecionar todos"}</button>
                         </div>
-                        <p className="text-[11px] text-muted-foreground">Marque os pontos. Cada um vira lead no seu nome, recebe a mensagem oficial pelo 1841 (modelo de amostra grátis) e a conversa entra no Chat com a etiqueta do Flávio. Quem responder recebe o portfólio de revenda pela IA.</p>
+                        <p className="text-[11px] text-muted-foreground">Marque os pontos. Cada um vira lead no seu nome, recebe a mensagem oficial pelo 1841 (modelo de amostra grátis) e a conversa entra no Chat com a etiqueta Cinthia. Quem responder recebe o portfólio de revenda pela IA.</p>
                         {prospFase === "confirmar" ? (
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-xs font-medium">Enviar para {n} ponto{n > 1 ? "s" : ""}?</span>
