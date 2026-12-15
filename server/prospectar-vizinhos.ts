@@ -3,13 +3,13 @@
 //  Pedido do Flavio (15/12/2026): na Consulta Local, escolher um cliente de
 //  referencia (ex.: DOLCCI T3), selecionar os pontos novos/leads no raio e:
 //    1) registrar os leads no nome de quem usou o botao (por enquanto so a Cinthia);
-//    2) abrir a conversa no Chat com a etiqueta "Cinthia" (pedido do Flavio, 15/12);
+//    2) abrir a conversa no Chat com a etiqueta de quem usou o botao (ex.: Cinthia);
 //    3) mandar a 1a mensagem pelo canal oficial 1841 com o modelo aprovado
 //       `sdr_amostra` (MARKETING). Quem responder cai no atendente de IA do 1841,
 //       que manda o portfolio de revenda (card da geladeira + tabela de revenda).
 //
 //  Acesso: system_settings.prospectar_vizinhos_emails (CSV; padrao = Cinthia).
-//  Etiqueta: system_settings.prospectar_vizinhos_etiqueta (padrao "Cinthia").
+//  Etiqueta: a de quem usou o botao (mesma regra da auto-etiqueta do Chat).
 //  Rotas: GET /api/prospectar-vizinhos/acesso · POST /api/prospectar-vizinhos
 // =============================================================================
 import type { Express } from "express";
@@ -56,19 +56,23 @@ function celular(tel: any, endereco?: string): string | null {
   return /^[1-9][0-9]9[0-9]{8}$/.test(d) ? "55" + d : null;
 }
 
-// Etiqueta com o nome configurado (ex.: "Cinthia"); cria se ainda nao existir, no nome do dono.
-async function etiquetaId(): Promise<{ id: string; nome: string } | null> {
-  const nome = await getSetting("prospectar_vizinhos_etiqueta", "Cinthia");
-  const alvo = norm(nome);
+// Etiqueta de QUEM USOU O BOTAO (Flavio, 15/12): mesma regra da auto-etiqueta do Chat —
+// a etiqueta com o nome da pessoa ("Cinthia" casa com "Cinthia Marques"; vale a de nome mais
+// longo), senao a mais antiga criada por ela; sem nenhuma, cria uma com o primeiro nome.
+async function etiquetaDoUsuario(u: any): Promise<{ id: string; nome: string } | null> {
   try {
-    const todas = rowsOf(await db.execute(sql`SELECT id, name FROM chat_labels ORDER BY created_at ASC`));
-    const achou = todas.find((l: any) => norm(l.name) === alvo) || todas.find((l: any) => norm(l.name).startsWith(alvo + " "));
+    const nomeCompleto = [u?.firstName, u?.lastName].filter(Boolean).join(" ").trim() || String(u?.email || "").split("@")[0];
+    const nm = norm(nomeCompleto);
+    const todas = rowsOf(await db.execute(sql`SELECT id, name, created_by FROM chat_labels ORDER BY created_at ASC`));
+    const porNome = nm ? todas
+      .filter((l: any) => { const ln = norm(l.name); return ln.length >= 3 && (nm === ln || nm.startsWith(ln + " ")); })
+      .sort((a: any, b: any) => norm(b.name).length - norm(a.name).length)[0] : null;
+    const achou = porNome || todas.find((l: any) => String(l.created_by) === String(u?.id));
     if (achou) return { id: String(achou.id), nome: String(achou.name) };
-    const dono = rowsOf(await db.execute(sql`SELECT id, first_name, last_name FROM users
-      WHERE role::text = 'admin' AND lower(first_name) IN ('flavio', 'flávio') ORDER BY created_at ASC LIMIT 1`))[0];
+    const primeiro = String(u?.firstName || nomeCompleto).trim().split(/\s+/)[0] || "Prospecção";
     const ins = rowsOf(await db.execute(sql`INSERT INTO chat_labels (name, color, created_by, created_by_name)
-      VALUES (${nome}, '#7C3AED', ${dono?.id || "sistema"}, ${dono ? [dono.first_name, dono.last_name].filter(Boolean).join(" ") : "Sistema"}) RETURNING id`));
-    return ins[0]?.id ? { id: String(ins[0].id), nome } : null;
+      VALUES (${primeiro}, '#7C3AED', ${String(u?.id || "sistema")}, ${nomeCompleto}) RETURNING id`));
+    return ins[0]?.id ? { id: String(ins[0].id), nome: primeiro } : null;
   } catch (e: any) { console.warn("[PROSPECTAR-VIZINHOS] etiqueta:", e?.message || e); return null; }
 }
 
@@ -196,7 +200,7 @@ export function registerProspectarVizinhos(app: Express) {
 
       const { storage } = await import("./storage");
       const { enqueueOfficialDispatch } = await import("./official-dispatch");
-      const etq = await etiquetaId();
+      const etq = await etiquetaDoUsuario(u);
       const resultados: any[] = [];
 
       for (const p of pontos) {
@@ -274,7 +278,7 @@ export function registerProspectarVizinhos(app: Express) {
           });
           r.dispatch = dr;
 
-          // 3) Conversa no Chat, pelo 1841, com a etiqueta configurada (Cinthia)
+          // 3) Conversa no Chat, pelo 1841, com a etiqueta de quem usou o botao
           let conversaId: string | null = null;
           try {
             let cc: any = await storage.getChatCustomerByPhone(tel);
