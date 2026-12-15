@@ -91,8 +91,8 @@ const ORDER_TOOL: any = {
       bairro: { type: 'string' },
       cidade: { type: 'string' },
       cep: { type: 'string' },
-      forma_pagamento: { type: 'string', description: 'pix, dinheiro, cartão, boleto ou a prazo' },
-      dia_entrega: { type: 'string', description: 'dia preferido de entrega (ex: segunda, amanhã)' },
+      forma_pagamento: { type: 'string', description: 'SO para cliente que NUNCA comprou: pix, dinheiro, cartão, boleto ou a prazo. Cliente que ja comprou: omita — o sistema usa a do ultimo pedido (so envie se o cliente pedir para mudar).' },
+      dia_entrega: { type: 'string', description: 'NAO pergunte: a entrega segue a rota do cliente. Envie so se o proprio cliente pediu um dia especifico.' },
       horario: { type: 'string' },
       observacoes: { type: 'string' },
       cupom: { type: 'string', description: 'codigo de cupom de desconto, SOMENTE se o cliente informar ou se o contexto da conversa (bloco ESTE CLIENTE / mensagem de resgate) disser que ele tem um cupom' },
@@ -100,7 +100,7 @@ const ORDER_TOOL: any = {
     // nov/2026: nome/documento/endereco/tipo NAO sao mais obrigatorios no schema — para
     // cliente ja cadastrado o sistema completa pelo cadastro (registrarPedido). Para
     // cliente novo a validacao continua no servidor e devolve o que falta.
-    required: ['itens', 'forma_pagamento', 'dia_entrega'],
+    required: ['itens'],
   },
 };
 
@@ -687,8 +687,15 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       if (!String(inp.bairro || '').trim()) faltando.push('bairro');
       if (!String(inp.cidade || '').trim()) faltando.push('cidade');
     }
-    if (!String(inp.forma_pagamento || '').trim()) faltando.push('forma de pagamento');
-    if (!String(inp.dia_entrega || '').trim()) faltando.push('dia de entrega');
+    // 15/dez/2026: quem ja comprou usa a forma do ULTIMO pedido; entrega e pela rota (sem dia).
+    const _pagUlt = clienteCadastro?.pagamento || null;
+    if (_pagUlt) {
+      const _pedido = String(inp.forma_pagamento || '').trim();
+      if (_pedido && mapPayment(_pedido) !== mapPayment(_pagUlt)) inp.observacoes = [inp.observacoes, 'Cliente pediu pagamento: ' + _pedido + ' (ultimo pedido: ' + _pagUlt + ')'].filter(Boolean).join(' | ');
+      else inp.forma_pagamento = _pagUlt;
+    }
+    if (!String(inp.forma_pagamento || '').trim()) faltando.push('forma de pagamento (cliente sem pedido anterior)');
+    if (!String(inp.dia_entrega || '').trim()) inp.dia_entrega = clienteCadastro?.rotaDia || '';
     if (tipo !== 'consumidor' && tipo !== 'revenda') faltando.push('tipo de cliente (consumidor ou revenda)');
     if (tipo === 'revenda' && !['goiania', 'interior', 'brasilia'].includes(regiao)) faltando.push('região da revenda (goiania, interior ou brasilia)');
     // Instagram: WhatsApp obrigatorio (out/2026). Usa o informado agora ou o ja salvo na conversa.
@@ -942,7 +949,7 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       'Perfil: ' + (tipo === 'revenda' ? 'Revenda' : 'Consumidor') + ' | Tabela de preço: ' + (tabelaLabel[table] || table),
       'Endereço: ' + inp.endereco + ', ' + inp.bairro + ', ' + inp.cidade + (inp.cep ? ' - CEP ' + inp.cep : ''),
       'Pagamento (informado): ' + inp.forma_pagamento,
-      'Entrega (preferida): ' + inp.dia_entrega + (inp.horario ? ' às ' + inp.horario : ''),
+      'Entrega: ' + (inp.dia_entrega ? 'pela rota (' + inp.dia_entrega + ')' : 'pela rota do cliente') + (inp.horario ? ' às ' + inp.horario : ''),
       inp.observacoes ? 'Obs: ' + inp.observacoes : '',
       cupomInfo ? ('CUPOM ' + cupomInfo.code + (cupomInfo.pct ? ' (' + cupomInfo.pct + '%)' : '') + ': desconto ' + brl(cupomInfo.desconto) + ' — total antes ' + brl((inp as any)._totalAntes || 0)) : '',
       customer ? ('Cliente cadastrado: ' + (customer.fantasyName || customer.name || customer.id)) : '** Cliente NÃO cadastrado — vincular/cadastrar antes de faturar **',
@@ -1428,6 +1435,11 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       'Saudacao correta neste momento: "' + _saudacao + '". Use EXATAMENTE essa — nunca outra.',
       'Regra: ate 11:59 e "bom dia"; das 12:00 as 17:59 e "boa tarde"; a partir das 18:00 e "boa noite".',
       'Se o cliente saudar com o periodo errado, responda com o periodo CERTO, sem corrigi-lo.',
+      'O historico pode ter mensagens de OUTROS dias: nunca repita a saudacao de uma mensagem antiga.',
+      '',
+      '# REGRAS FIXAS DE PEDIDO (Flavio, 15/12/2026)',
+      '- A entrega e feita pela ROTA do cliente. NUNCA pergunte dia, data ou horario de entrega.',
+      '- Forma de pagamento: so pergunte a quem NUNCA comprou. Quem ja comprou usa a forma do ultimo pedido (o sistema aplica sozinho).',
     ].join('\n');
     const _aviso = ctx?.phone ? await contextoDoAviso(String(ctx.phone)) : '';
     // Calendario + retrato do cliente. Sem isso a IA falou em "finalzinho de julho" no dia
