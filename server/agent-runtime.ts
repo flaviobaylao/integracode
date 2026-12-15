@@ -1584,7 +1584,9 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       const permitidas: string[] = Array.isArray(agent.ferramentas) ? agent.ferramentas.map(String)
         : (typeof agent.ferramentas === 'string' ? JSON.parse(agent.ferramentas || '[]') : []);
       // buscar_cliente/vincular_cliente ficam sempre: sem elas o robo volta a pedir cadastro a cliente ativo.
-      const _sempre = ['transferir_humano', 'buscar_cliente', 'vincular_cliente', 'salvar_dados_cliente'];
+      // enviar_material (cards de preco) SEMPRE disponivel (15/12/2026, caso Benedita): o agente 'whatsapp'
+      // nao tinha a ferramenta na lista dele — a IA prometia 'vou te mandar a tabela' e nunca mandava.
+      const _sempre = ['transferir_humano', 'buscar_cliente', 'vincular_cliente', 'salvar_dados_cliente', 'enviar_material'];
       if (tools && permitidas.length) tools = tools.filter((t: any) => _sempre.includes(t.name) || permitidas.includes(t.name));
     } catch {}
     // Retomada do dialogo (ia-reengajar.ts): so escreve, nao executa nenhuma ferramenta.
