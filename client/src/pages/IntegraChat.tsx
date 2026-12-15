@@ -1351,7 +1351,7 @@ export default function IntegraChat() {
                 <div className="flex-1 overflow-y-auto p-4 space-y-4">
                   <div className="flex flex-col items-center gap-2 text-center">
                     <Avatar nome={nomeConversa(conv)} tamanho={64} />
-                    <div className="font-semibold text-[15px]">{nomeConversa(conv)}</div>
+                    <NomeCliente convId={conv.id} nomeAtual={nomeConversa(conv)} />
                     <div className="text-gray-500">{formatarFone(conv.customerPhone)}</div>
                   </div>
                   <ContatoCliente convId={conv.id} />
@@ -1482,6 +1482,65 @@ function SinoNotificacoes({ celular }: { celular: boolean }) {
 }
 
 // Contato (a pessoa) + o que já sabemos do cliente — a IA lê e grava no mesmo lugar.
+// Nome do cliente da conversa, editavel (ex.: conversa iniciada pela equipe que ficou com o
+// nome do nosso proprio WhatsApp). Da para digitar o nome ou escolher um cliente do Integra.
+function NomeCliente({ convId, nomeAtual }: { convId: string; nomeAtual: string }) {
+  const { toast } = useToast();
+  const [editando, setEditando] = useState(false);
+  const [nome, setNome] = useState("");
+  const [busca, setBusca] = useState("");
+  useEffect(() => { const t = setTimeout(() => setBusca(nome.trim()), 350); return () => clearTimeout(t); }, [nome]);
+  const { data } = useQuery<any>({
+    queryKey: ["/api/integra-chat/clientes-busca?q=" + encodeURIComponent(busca)],
+    enabled: editando && busca.length >= 2,
+  });
+  const salvar = useMutation({
+    mutationFn: (b: any) => apiRequest("POST", `/api/integra-chat/conversations/${convId}/nome`, b),
+    onSuccess: () => {
+      setEditando(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", convId, "contato"] });
+      toast({ title: "Nome do cliente atualizado" });
+    },
+    onError: (e: any) => toast({ title: "Não foi possível salvar", description: e?.message, variant: "destructive" }),
+  });
+  if (!editando) {
+    return (
+      <button onClick={() => { setNome(nomeAtual); setEditando(true); }} title="Alterar o nome do cliente"
+        className="group flex items-center gap-1.5 font-semibold text-[15px] hover:text-[#3b5bdb]" data-testid="editar-nome-cliente">
+        <span>{nomeAtual}</span><PenLine className="h-3.5 w-3.5 text-gray-400 group-hover:text-[#3b5bdb]" />
+      </button>
+    );
+  }
+  const clientes: any[] = data?.clientes || [];
+  return (
+    <div className="w-full text-left space-y-1.5" data-testid="form-nome-cliente">
+      <div className="text-[11px] text-gray-500">Nome do cliente</div>
+      <input autoFocus value={nome} onChange={e => setNome(e.target.value)} placeholder="Nome ou busque um cliente do Integra"
+        onKeyDown={e => { if (e.key === "Enter" && nome.trim()) salvar.mutate({ nome: nome.trim() }); if (e.key === "Escape") setEditando(false); }}
+        className="w-full border rounded-lg px-2 py-1.5 text-[13px] outline-none focus:border-[#3b5bdb]" data-testid="input-nome-cliente" />
+      {clientes.length > 0 && (
+        <div className="border rounded-lg max-h-48 overflow-y-auto">
+          <div className="px-2 pt-1.5 text-[10px] uppercase tracking-wide text-gray-400">Clientes do Integra</div>
+          {clientes.map((c: any) => (
+            <button key={c.id} onClick={() => salvar.mutate({ nome: c.nome, customerId: c.id })} disabled={salvar.isPending}
+              className="w-full text-left px-2 py-1.5 hover:bg-[#eef1fb]" data-testid={`cliente-busca-${c.id}`}>
+              <div className="text-[13px] font-medium truncate">{c.nome}</div>
+              <div className="text-[11px] text-gray-500 truncate">{[c.razao !== c.nome ? c.razao : null, c.documento, c.cidade].filter(Boolean).join(" · ")}</div>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-1.5">
+        <button disabled={!nome.trim() || salvar.isPending} onClick={() => salvar.mutate({ nome: nome.trim() })}
+          className="flex-1 h-8 rounded-lg bg-[#3b5bdb] text-white text-xs font-medium disabled:opacity-50" data-testid="salvar-nome-cliente">Salvar nome</button>
+        <button onClick={() => setEditando(false)} className="h-8 px-3 rounded-lg border text-xs">Cancelar</button>
+      </div>
+      <div className="text-[11px] text-gray-400">Escolha um cliente da lista para vincular a conversa ao cadastro.</div>
+    </div>
+  );
+}
+
 function ContatoCliente({ convId }: { convId: string }) {
   const { toast } = useToast();
   const { data } = useQuery<any>({ queryKey: ["/api/integra-chat/conversations", convId, "contato"] });
