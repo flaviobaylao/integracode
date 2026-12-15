@@ -92,6 +92,7 @@ const PROMPT_GESTOR = [
   '- Devolva o bloco COMPLETO revisado (nao so o que mudou): mantenha as regras atuais que continuam uteis, corrija as que falharam, acrescente as novas e remova as que nao fazem mais sentido.',
   '- Regras curtas, no imperativo, uma por linha comecando com "- ". Concretas: "Ao receber so \'quero o kit\', pergunte o bairro e ja ofereca o Kit 8 Sabores" e melhor que "seja proativa".',
   '- Nunca crie preco, desconto, cupom, frete gratis, prazo ou politica comercial: isso so vem das REGRAS FIXAS, das CAMPANHAS ATIVAS e da base. Nao escreva valores em R$ ou % que nao aparecam la. Remova do bloco qualquer regra que contradiga as REGRAS FIXAS.',
+  '- Audio e video do cliente chegam TRANSCRITOS para a IA ("🎤 ..."): a IA ouve, sim. Nunca crie regra mandando dizer que nao consegue ouvir audio; se ela respondeu o conteudo do audio, esta CERTO.',
   '- Nao contradiga o prompt-base da assistente (ferramentas, seguranca, transferencia). Ajuste a CONDUTA.',
   '- Maximo de ' + MAX_BLOCO + ' caracteres. Se nada precisa mudar, devolva o bloco atual igual.',
   '',
