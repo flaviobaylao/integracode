@@ -810,7 +810,8 @@ function HotsiteContent() {
         <div className="max-w-6xl mx-auto px-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-10 mb-10">
             <div>
-              <img src="/shop/honest-logo-white.png" alt="Honest Sucos e Bebidas Naturais" className="h-20 w-auto mb-4" />
+              <img src="/shop/honest-logo-white.png" alt="Honest Sucos Naturais" className="h-20 w-auto mb-4" />
+              <p className="font-display font-bold text-lg mb-2">Honest Sucos Naturais</p>
               <p className="text-sm text-white/80 max-w-xs">
                 Suco natural, sem adição de açúcares, direto da fábrica para você.
               </p>
@@ -829,8 +830,8 @@ function HotsiteContent() {
             </div>
           </div>
           <div className="border-t border-white/15 pt-6 text-sm text-white/60">
-            <p className="mb-1">Honest Sucos e Bebidas Naturais é uma marca da PURO INDÚSTRIA E COMÉRCIO DE PRODUTOS NATURAIS LTDA — CNPJ 28.295.493/0001-53</p>
-            <p>&copy; {new Date().getFullYear()} Honest Sucos e Bebidas Naturais. Todos os direitos reservados.</p>
+            <p className="mb-1">Honest Sucos Naturais é uma marca da PURO INDÚSTRIA E COMÉRCIO DE PRODUTOS NATURAIS LTDA — CNPJ 28.295.493/0001-53</p>
+            <p>&copy; {new Date().getFullYear()} Honest Sucos Naturais. Todos os direitos reservados.</p>
           </div>
         </div>
       </footer>
