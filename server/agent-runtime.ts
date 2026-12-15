@@ -1747,6 +1747,8 @@ export function textoParaIA(conteudo: string): string {
   if (/^\[Mídia: audio\]$/i.test(t)) return '[O cliente mandou um áudio que não pôde ser transcrito. Peça com gentileza que ele escreva a mensagem.]';
   if (t.startsWith('🎥')) return '🎥 (vídeo do cliente; o texto abaixo é a fala transcrita do vídeo — você não vê as imagens) ' + t.replace(/^🎥\s*/, '');
   if (/^\[(Vídeo|Mídia: video)\]$/i.test(t)) return '[O cliente mandou um VÍDEO (não é áudio) que você não consegue ver. Agradeça e peça que ele escreva o que precisa.]';
+  if (t.startsWith('🖼️')) return '🖼️ (o cliente mandou uma IMAGEM; abaixo está a leitura do que aparece nela — use isso na resposta como se você tivesse visto a imagem; não diga que não consegue abrir) ' + t.replace(/^🖼️\s*/, '');
+  if (/^\[(Imagem|Mídia: image|Mídia: sticker|Figurinha)\]$/i.test(t)) return '[O cliente mandou uma imagem que não pôde ser aberta. Peça com gentileza que ele descreva por escrito o que mostra.]';
   if (/^\[Mensagem de mídia\]$/i.test(t)) return '[O cliente mandou um arquivo de mídia que você não consegue abrir. Peça que ele escreva o que precisa.]';
   return conteudo;
 }

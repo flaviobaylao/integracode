@@ -2628,6 +2628,28 @@ export function registerChatRoutes(app: Express): void {
         })().catch((e: any) => { console.error('[TRANSCRIBE] erro:', e && e.message ? e.message : String(e)); return null; });
       }
 
+      // 🖼️ IMAGEM do cliente (15/12/2026): a IA passa a VER a imagem. Um modelo com visao le
+      // a imagem (o que mostra, textos escritos, valores de comprovante, itens de pedido) e a
+      // leitura entra na mensagem e na resposta da IA - como o audio transcrito.
+      let imagemLeituraPromise: Promise<string | null> | null = null;
+      if (finalMessageType === 'image' && !isFromMe && savedMsg?.id) {
+        const imgSrc = finalMediaUrl;
+        const imgMime = mediaInfo.mediaType;
+        const legenda = messageText && !/^\[(Imagem|Mensagem de mídia|Mídia: image|Mídia: sticker|Figurinha)\]$/i.test(String(messageText).trim()) ? String(messageText).trim() : '';
+        imagemLeituraPromise = (async () => {
+          const { descreverImagem } = await import('./visao-imagem');
+          const leitura = await descreverImagem(String(imgSrc || ''), imgMime, legenda);
+          if (leitura) {
+            await storage.updateChatMessage(savedMsg.id, {
+              content: '🖼️ ' + (legenda ? legenda + '\n' : '') + '(leitura da imagem) ' + leitura,
+              metadata: { ...((savedMsg as any).metadata || {}), imageDescription: leitura, describedAt: new Date().toISOString() },
+            } as any);
+            console.log(`🖼️ [VISAO] Imagem lida (${savedMsg.id}): ${leitura.slice(0, 60)}`);
+          }
+          return leitura ? (legenda ? `Legenda do cliente: ${legenda}\n` : '') + leitura : null;
+        })().catch((e: any) => { console.error('[VISAO] erro:', e?.message || e); return null; });
+      }
+
       // 4. Atualizar Conversa - Forçar lastMessageTime para ordenação
       // IMPORTANTE: NÃO mudar status para 'new' se conversa já tem agente atribuído
       // Isso evita redistribuição indesejada de conversas que já estão em atendimento
@@ -2688,11 +2710,16 @@ export function registerChatRoutes(app: Express): void {
             // Audio: espera a transcricao (ate 25s) para a IA responder ao que o cliente FALOU.
             // Sem transcricao (sem chave, falha ou demora), segue com o marcador de midia como antes.
             const _transcricaoPromise = audioTranscriptPromise;
+            const _imagemPromise = imagemLeituraPromise;
             (async () => {
               let textoIA = finalContent;
               if (_transcricaoPromise) {
                 const t = await Promise.race([_transcricaoPromise, new Promise<null>(r => setTimeout(() => r(null), 25000))]);
                 if (t && t.trim()) textoIA = '🎤 (áudio transcrito) ' + t.trim();
+              }
+              if (_imagemPromise) {
+                const t = await Promise.race([_imagemPromise, new Promise<null>(r => setTimeout(() => r(null), 25000))]);
+                if (t && t.trim()) textoIA = '🖼️ ' + t.trim();
               }
               const { reactiveInbound } = await import('./ia-takeover');
               await reactiveInbound(conversation.id, normalizedPhone, textoIA);
