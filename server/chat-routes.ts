@@ -2677,6 +2677,34 @@ export function registerChatRoutes(app: Express): void {
       if (!isFromMe && savedMsg?.id) {
         import('./integra-push').then(m => m.avisarMensagemCliente(conversation.id, String(finalContent || ''), String(finalMessageType || ''))).catch(() => {});
       }
+      // 📣 ANUNCIO (CTWA) no caminho REAL do webhook (15/12/2026): a leitura do referral
+      // so existia em processIncomingMessage, que ninguem chama — conversa vinda de anuncio
+      // entrava sem etiqueta "Anúncio PF/PJ" e sem o toque de atribuicao. Mesma logica aqui,
+      // ANTES da IA responder (no max. ~5 s). Nunca derruba o atendimento.
+      if (!isFromMe) {
+        try {
+          const msgA: any = (data && data.message) || {};
+          const ctxA = msgA.extendedTextMessage?.contextInfo || msgA.imageMessage?.contextInfo || msgA.videoMessage?.contextInfo || (data && data.contextInfo) || null;
+          const adA = ctxA?.externalAdReply || (data && data.referral) || null;
+          if (adA && (adA.ctwaClid || adA.ctwa_clid || adA.sourceId || adA.source_id)) {
+            const { lerReferral, referralUtil, registrarToqueDeConversa } = await import('./mkt-ctwa');
+            const refA = lerReferral({ ctwa_clid: adA.ctwaClid || adA.ctwa_clid, source_id: adA.sourceId || adA.source_id, source_url: adA.sourceUrl || adA.source_url,
+              source_type: adA.sourceType || adA.source_type || 'ad', headline: adA.title || adA.headline, body: adA.body });
+            if (referralUtil(refA)) {
+              void registrarToqueDeConversa({ conversaId: conversation.id, canal: 'whatsapp', referral: refA!, clienteId: (customer as any)?.id || null, telefone: normalizedPhone }).catch(() => {});
+            }
+            if (refA && (refA.adId || refA.sourceId || refA.body)) {
+              const { publicoDoAnuncio, marcarConversa } = await import('./anuncio-publico');
+              const pubA = await Promise.race([
+                publicoDoAnuncio(refA.adId || refA.sourceId, { headline: refA.headline, body: refA.body }),
+                new Promise<null>((ok) => setTimeout(() => ok(null), 5000)),
+              ]);
+              if (pubA) { await marcarConversa(String(conversation.id), pubA); console.log(`📣 [ANUNCIO] ${conversation.id} -> ${pubA}`); }
+              else console.log(`📣 [ANUNCIO] ${conversation.id} veio de anuncio (${refA.adId || refA.sourceId}) sem PF/PJ identificado`);
+            }
+          }
+        } catch (e: any) { console.error('[ANUNCIO] webhook (segue):', e?.message || e); }
+      }
       if (!isFromMe) {
         debugInfo.steps.push('10a-ai-trigger');
         try {
