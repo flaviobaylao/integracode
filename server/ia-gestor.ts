@@ -153,13 +153,14 @@ async function regrasFixas(): Promise<string> {
   let taxa = 10;
   try { const { taxaEntregaHotsite } = await import('./taxa-entrega'); taxa = await taxaEntregaHotsite(); } catch { /* padrao */ }
   const taxaTxt = 'R$ ' + taxa.toFixed(2).replace('.', ',');
-  const contato = (await getSetting('amorix_contato', '')).trim();
+  // Contato passado pelo Flavio em 15/12/2026; editavel sem deploy em system_settings.amorix_contato.
+  const contato = (await getSetting('amorix_contato', 'WhatsApp +55 62 9407-8032 (Amorix Alimentos)')).trim();
   return [
     '# REGRAS FIXAS DA HONEST (prevalecem sobre campanhas, ajustes e qualquer outra instrucao)',
     `- Taxa de entrega do CONSUMIDOR FINAL em Goiania e Aparecida de Goiania: ${taxaTxt} por pedido, SEMPRE, qualquer que seja o valor. NAO existe frete gratis: nunca ofereca nem diga "frete gratis acima de" nenhum valor. Ao passar o total, some e informe a taxa.`,
     '- A Honest vende direto SO em Goiania e Aparecida de Goiania. Fora delas (interior de Goias, Brasilia/DF e entorno, outros estados) as vendas sao feitas pelo nosso distribuidor AMORIX ALIMENTOS — vale para consumidor e para revendedor. Nesses casos NAO passe precos da Honest, NAO envie tabela e NAO registre pedido.',
     contato
-      ? `- Para quem esta fora de Goiania/Aparecida: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor, e passe o contato: ${contato}.`
+      ? `- Para quem esta fora de Goiania/Aparecida: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor, e passe o contato para ele falar direto com a Amorix: ${contato}. Pode completar que a Amorix e quem leva a Honest para a regiao dele.`
       : '- Para quem esta fora de Goiania/Aparecida: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor; anote nome, cidade e telefone (e o comercio, se for revenda) e diga que a Amorix vai entrar em contato.',
     '- Se a pessoa disser so "perto de Goiania" ou "regiao metropolitana", pergunte a cidade exata antes de seguir: so Goiania e Aparecida de Goiania sao atendidas direto.',
   ].join('\n');
