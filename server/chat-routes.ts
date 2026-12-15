@@ -2474,6 +2474,8 @@ export function registerChatRoutes(app: Express): void {
          console.log('[OFICIAL-OPTOUT] ' + normalizedPhone + ' pediu SAIR');
        }
        console.log('[OFICIAL-INBOUND] canal 1841 -> janela 24h aberta, conversa ' + conversation.id);
+       // Prospectar vizinhos: lead respondeu -> janela aberta -> sai o portfolio (PDF) pendente.
+       import('./prospectar-vizinhos').then(m => m.enviarPortfolioPendente(conversation.id, normalizedPhone)).catch(() => {});
      } catch (e) { console.error('[OFICIAL-INBOUND] erro', e); }
    }
    // Cliente escreveu agora pelo 2630/7169: a resposta tem que sair por esse numero. Sem isto,

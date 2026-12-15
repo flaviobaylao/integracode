@@ -81,9 +81,105 @@ async function corpoDoModelo(nome: string): Promise<string> {
   return `(modelo ${TEMPLATE})`;
 }
 
+// ---------------------------------------------------------------------------
+// PORTFOLIO EM PDF (15/12): o prospecto da Honest vai junto com a abordagem.
+// O arquivo e o "Portfolio Honest 2026" do Marketing de Vendas (categoria portfolio),
+// servido numa rota PUBLICA (o WhatsApp/Umbler busca o arquivo pela URL, sem login).
+// Regra do WhatsApp oficial: midia livre so sai DENTRO da janela de 24 h, ou seja,
+// depois que o lead responde. Por isso o envio fica PENDENTE por conversa e sai
+// sozinho na primeira resposta do lead no 1841 (gancho em chat-routes, inbound 1841).
+// Se a janela ja estiver aberta, sai na hora.
+// ---------------------------------------------------------------------------
+const APP_URL = process.env.APP_URL || "https://integracode-production.up.railway.app";
+export const PORTFOLIO_URL = `${APP_URL}/api/publico/portfolio-honest.pdf`;
+const LEGENDA_PORTFOLIO = "Portfólio Honest 2026 — nossos sucos, tamanhos e condições para revenda.";
+let _anexosOk = false;
+async function ensureAnexos() {
+  if (_anexosOk) return;
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS prospeccao_anexos (
+    conversation_id varchar PRIMARY KEY, phone varchar NOT NULL, status varchar NOT NULL DEFAULT 'pendente',
+    tentativas integer NOT NULL DEFAULT 0, erro text, criado_por varchar, created_at timestamptz DEFAULT now(), sent_at timestamptz)`);
+  _anexosOk = true;
+}
+
+// Envia o portfolio se houver pendencia para a conversa. Nunca lanca.
+export async function enviarPortfolioPendente(conversationId: string, phone?: string): Promise<{ enviado: boolean; erro?: string }> {
+  try {
+    await ensureAnexos();
+    const p = rowsOf(await db.execute(sql`SELECT phone, status, tentativas FROM prospeccao_anexos WHERE conversation_id = ${conversationId} LIMIT 1`))[0];
+    if (!p || p.status === "enviado" || Number(p.tentativas) >= 3) return { enviado: false, erro: p ? "nada pendente" : "sem pendencia" };
+    const tel = dig(phone || p.phone);
+    const { sendUmblerTalkMedia } = await import("./chat-routes");
+    const r: any = await sendUmblerTalkMedia(tel, PORTFOLIO_URL, LEGENDA_PORTFOLIO, FONE_1841);
+    if (r && r.success) {
+      await db.execute(sql`UPDATE prospeccao_anexos SET status = 'enviado', sent_at = now(), tentativas = tentativas + 1, erro = NULL WHERE conversation_id = ${conversationId}`);
+      try {
+        const { storage } = await import("./storage");
+        await storage.createChatMessage({ conversationId, senderId: "system", senderType: "system", messageType: "document", mediaUrl: PORTFOLIO_URL,
+          content: `📎 Portfólio Honest 2026 (PDF) enviado ao lead pelo 1841.`, isRead: true } as any);
+      } catch {}
+      console.log(`[PROSPECTAR-VIZINHOS] portfolio enviado conv=${conversationId}`);
+      return { enviado: true };
+    }
+    const erro = String(r?.error || "erro").slice(0, 200);
+    await db.execute(sql`UPDATE prospeccao_anexos SET status = 'falha', tentativas = tentativas + 1, erro = ${erro} WHERE conversation_id = ${conversationId}`);
+    return { enviado: false, erro };
+  } catch (e: any) { return { enviado: false, erro: e?.message || String(e) }; }
+}
+
+// Deixa o portfolio pendente para a conversa; com a janela de 24 h aberta, ja envia.
+async function agendarPortfolio(conversationId: string, phone: string, por: string): Promise<string> {
+  await ensureAnexos();
+  await db.execute(sql`INSERT INTO prospeccao_anexos (conversation_id, phone, criado_por) VALUES (${conversationId}, ${phone}, ${por})
+    ON CONFLICT (conversation_id) DO UPDATE SET status = CASE WHEN prospeccao_anexos.status = 'enviado' THEN 'enviado' ELSE 'pendente' END,
+      tentativas = CASE WHEN prospeccao_anexos.status = 'enviado' THEN prospeccao_anexos.tentativas ELSE 0 END, phone = EXCLUDED.phone`);
+  const j = rowsOf(await db.execute(sql`SELECT (window_open_until IS NOT NULL AND window_open_until > now()) AS aberta FROM chat_conversations WHERE id = ${conversationId} LIMIT 1`))[0];
+  if (j?.aberta) { const r = await enviarPortfolioPendente(conversationId, phone); return r.enviado ? "enviado" : "pendente"; }
+  return "pendente";
+}
+
 type Ponto = { placeId?: string; nome: string; categoria?: string; endereco?: string; lat: number; lng: number; leadId?: string | null; telefone?: string | null };
 
 export function registerProspectarVizinhos(app: Express) {
+  // Arquivo PUBLICO do portfolio (o WhatsApp busca por URL). So o material ativo da categoria portfolio.
+  app.get("/api/publico/portfolio-honest.pdf", async (_req: any, res) => {
+    try {
+      const row = rowsOf(await db.execute(sql`SELECT file_name, mimetype, data FROM marketing_vendas_materiais
+        WHERE categoria = 'portfolio' AND ativo = true AND mimetype ILIKE '%pdf%' ORDER BY updated_at DESC NULLS LAST, created_at DESC LIMIT 1`))[0];
+      if (!row?.data) return res.status(404).send("Portfólio indisponível");
+      const buf = Buffer.from(String(row.data), "base64");
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Length", String(buf.length));
+      res.setHeader("Content-Disposition", 'inline; filename="Portfolio-Honest-2026.pdf"');
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.end(buf);
+    } catch (e: any) { console.error("[PROSPECTAR-VIZINHOS] portfolio:", e?.message || e); res.status(500).send("erro"); }
+  });
+
+  // Anexa o portfolio nas conversas ja abertas pelo botao (pendente ate o lead responder).
+  app.post("/api/prospectar-vizinhos/anexar-portfolio", authenticateUser, async (req: any, res) => {
+    const u = req.currentUser;
+    try {
+      if (!(await temAcesso(u)) && u?.role !== "admin") return res.status(403).json({ ok: false, message: "Sem acesso." });
+      const convs = rowsOf(await db.execute(sql`SELECT DISTINCT c.id, c.customer_name AS nome, c.customer_phone AS phone FROM chat_messages m
+        JOIN chat_conversations c ON c.id = m.conversation_id WHERE m.content LIKE '[Prospecção vizinhos]%'`));
+      const out: any[] = [];
+      for (const c of convs) {
+        const st = await agendarPortfolio(String(c.id), String(c.phone), u?.email || "");
+        if (st !== "enviado") {
+          try {
+            const { storage } = await import("./storage");
+            const ja = rowsOf(await db.execute(sql`SELECT 1 FROM chat_messages WHERE conversation_id = ${c.id} AND content LIKE '📎 Portfólio Honest 2026 (PDF) anexado%' LIMIT 1`));
+            if (!ja.length) await storage.createChatMessage({ conversationId: String(c.id), senderId: "system", senderType: "system", messageType: "document", mediaUrl: PORTFOLIO_URL,
+              content: `📎 Portfólio Honest 2026 (PDF) anexado. Sai pelo 1841 assim que o lead responder (regra do WhatsApp oficial).`, isRead: true } as any);
+          } catch {}
+        }
+        out.push({ nome: c.nome, telefone: c.phone, status: st });
+      }
+      res.json({ ok: true, url: PORTFOLIO_URL, conversas: out });
+    } catch (e: any) { res.status(500).json({ ok: false, message: e?.message || String(e) }); }
+  });
+
   app.get("/api/prospectar-vizinhos/acesso", authenticateUser, async (req: any, res) => {
     res.json({ ok: await temAcesso(req.currentUser) });
   });
@@ -194,13 +290,16 @@ export function registerProspectarVizinhos(app: Express) {
                 await storage.createChatMessage({
                   conversationId: conversaId, senderId: "system", senderType: "system", messageType: "text", isRead: true,
                   content: `[Prospecção vizinhos] ${uNome} registrou este lead${refNome ? ` (vizinho de ${refNome})` : ""}.\n`
-                    + (enviado ? `Mensagem oficial na fila do 1841 (modelo ${TEMPLATE}):\n${corpo}\n\nSe responder, a IA do 1841 manda o portfólio de revenda.`
+                    + (enviado ? `Mensagem oficial na fila do 1841 (modelo ${TEMPLATE}):\n${corpo}\n\n📎 Portfólio Honest 2026 (PDF) anexado: sai pelo 1841 assim que o lead responder (regra do WhatsApp oficial).`
                                : `Mensagem NÃO enviada: ${dr}.`),
                 } as any);
               }
             }
           } catch (e: any) { r.chatErro = e?.message || String(e); }
           r.conversaId = conversaId;
+          if (conversaId && (dr === "enfileirado" || String(dr).startsWith("recente:"))) {
+            try { r.portfolio = await agendarPortfolio(conversaId, tel, u.email || ""); } catch {}
+          }
 
           // Registro para o SDR semanal nao repetir o contato
           if (p.placeId) {
