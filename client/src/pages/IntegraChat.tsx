@@ -509,6 +509,22 @@ export default function IntegraChat() {
     return d;
   }
 
+  // Editar / apagar a propria mensagem nos primeiros 3 minutos.
+  const recarregarMensagens = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations", selecionada, "messages"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", selecionada, "mensagens-ini"] });
+  };
+  const apagarMsg = useMutation({
+    mutationFn: (id: string) => postar(`/api/integra-chat/mensagens/${id}/apagar`, {}),
+    onSuccess: () => { recarregarMensagens(); toast({ title: "Mensagem apagada", description: "Saiu do WhatsApp do cliente e fica guardada no Integra." }); },
+    onError: (e: any) => toast({ title: "Não foi possível apagar", description: e.message, variant: "destructive" }),
+  });
+  const editarMsg = useMutation({
+    mutationFn: ({ id, texto }: { id: string; texto: string }) => postar(`/api/integra-chat/mensagens/${id}/editar`, { texto }),
+    onSuccess: () => { recarregarMensagens(); toast({ title: "Mensagem editada" }); },
+    onError: (e: any) => toast({ title: "Não foi possível editar", description: e.message, variant: "destructive" }),
+  });
+
   const enviarTexto = useMutation({
     mutationFn: (conteudo: string) => postar(`/api/chat/conversations/${selecionada}/message`, { content: conteudo, senderType: "agent", messageType: "text" }),
     onSuccess: () => { setTexto(""); invalidar(); setTimeout(() => textoRef.current?.focus(), 0); },
@@ -1246,17 +1262,25 @@ export default function IntegraChat() {
                       <Fragment key={m.id || i}>
                         {separador && <div className="flex justify-center my-3"><span className="text-[11px] text-gray-500 bg-white/80 rounded-full px-3 py-0.5 shadow-sm">{rotuloDia(d)}</span></div>}
                         <div className={`group flex items-center gap-1 mb-2 ${minha ? "justify-end" : "justify-start"}`}>
-                          {minha && <AcoesMensagem m={m} conversas={conversasRaw} nomeConversa={nomeConversa} atual={selecionada} onEncaminhar={(destino: string) => encaminhar.mutate({ m, destino })} onCopiar={() => copiar(m)} />}
+                          {minha && <AcoesMensagem m={m} conversas={conversasRaw} nomeConversa={nomeConversa} atual={selecionada} onEncaminhar={(destino: string) => encaminhar.mutate({ m, destino })} onCopiar={() => copiar(m)}
+                            meuId={user?.id} onApagar={() => { if (window.confirm("Apagar esta mensagem para o cliente? Ela continua guardada no Integra.")) apagarMsg.mutate(m.id); }}
+                            onEditar={(texto: string) => editarMsg.mutate({ id: m.id, texto })} />}
                           <div className={`${celular ? "max-w-[85%]" : "max-w-[68%]"} min-w-0 rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : interna ? "bg-slate-100 border border-dashed border-slate-300 text-slate-700" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`} data-interna={interna ? "1" : undefined}>
                             {interna ? <div className="text-[11px] font-semibold mb-0.5 text-slate-500">🔒 Interno · só a equipe vê</div>
                               : minha && <div className={`text-[11px] font-semibold mb-0.5 ${a?.ia ? "text-violet-700" : "text-gray-700"}`}>{a?.ia ? "🤖 " : ""}{a?.nome}:</div>}
-                            {corpoMensagem(m)}
+                            <div className={(m.metadata as any)?.apagadaPeloAtendente ? "line-through opacity-50" : undefined}>{corpoMensagem(m)}</div>
+                            {(m.metadata as any)?.apagadaPeloAtendente && (
+                              <div className="mt-1 text-[10px] italic text-red-500" data-testid={`apagada-atendente-${m.id}`} title="Apagada para o cliente; continua guardada no Integra Chat">
+                                🚫 Apagada por {(m.metadata as any).apagadaPeloAtendente.nome || "atendente"} — o cliente não vê mais
+                              </div>
+                            )}
                             {(m.metadata as any)?.apagadaNoWhatsapp && (
                               <div className="mt-1 text-[10px] italic text-red-500" data-testid={`apagada-${m.id}`} title="A mensagem foi apagada no WhatsApp, mas fica guardada no Integra Chat">
                                 🚫 Apagada no WhatsApp {(m.metadata as any)?.apagadaPor === "celular" ? "pelo celular" : "pelo cliente"} — mantida no Integra
                               </div>
                             )}
                             <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-gray-400">
+                              {(m.metadata as any)?.editada && <span className="italic" title={`Texto anterior: ${String((m.metadata as any).editada.anteriores?.[0]?.texto || "")}`}>editada</span>}
                               <span>{format(d, "HH:mm")}</span>{minha && <Ticks ack={m.ack} em={m.createdAt} />}
                             </div>
                           </div>
@@ -1708,8 +1732,21 @@ function RespostasRapidas({ itens, onEscolher }: { itens: any[]; onEscolher: (t:
   );
 }
 
-function AcoesMensagem({ m, conversas, nomeConversa, atual, onEncaminhar, onCopiar }: any) {
+const LIMITE_ALTERAR_MS = 3 * 60 * 1000;
+function AcoesMensagem({ m, conversas, nomeConversa, atual, onEncaminhar, onCopiar, meuId, onApagar, onEditar }: any) {
   const [aberto, setAberto] = useState(false);
+  const [editando, setEditando] = useState(false);
+  const [novoTexto, setNovoTexto] = useState("");
+  const minhaMsg = !!meuId && m.senderType === "agent" && String(m.senderId || "") === String(meuId) && !(m.metadata as any)?.apagadaPeloAtendente;
+  const [agora, setAgora] = useState(Date.now());
+  const restante = minhaMsg ? LIMITE_ALTERAR_MS - (agora - new Date(m.createdAt).getTime()) : 0;
+  useEffect(() => {
+    if (restante <= 0) return;
+    const t = setInterval(() => setAgora(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, [restante > 0]);
+  const podeAlterar = minhaMsg && restante > 0 && !!onApagar;
+  const podeEditar = podeAlterar && m.messageType === "text";
   const [q, setQ] = useState("");
   const lista = useMemo(() => {
     const t = q.trim().toLowerCase(), d = t.replace(/\D/g, "");
@@ -1719,7 +1756,28 @@ function AcoesMensagem({ m, conversas, nomeConversa, atual, onEncaminhar, onCopi
       .slice(0, 40);
   }, [conversas, q, atual]);
   return (
-    <div className={`flex items-center gap-0.5 ${aberto ? "opacity-100" : "opacity-0 group-hover:opacity-100"} transition-opacity`}>
+    <div className={`flex items-center gap-0.5 ${aberto || editando ? "opacity-100" : "opacity-0 group-hover:opacity-100"} transition-opacity`}>
+      {podeEditar && (
+        <Popover open={editando} onOpenChange={(v) => { setEditando(v); if (v) setNovoTexto(String(m.content || "")); }}>
+          <PopoverTrigger asChild>
+            <button title={`Editar (até ${Math.ceil(restante / 60000)} min)`} className="h-7 w-7 rounded-full bg-white/80 text-gray-500 hover:text-gray-800 shadow-sm flex items-center justify-center" data-testid={`editar-msg-${m.id}`}><PenLine className="h-3.5 w-3.5" /></button>
+          </PopoverTrigger>
+          <PopoverContent className="w-80 p-2">
+            <div className="text-xs font-semibold mb-2">Editar mensagem</div>
+            <textarea autoFocus value={novoTexto} onChange={e => setNovoTexto(e.target.value)} rows={4} className="w-full border rounded-lg px-2.5 py-1.5 text-sm outline-none resize-y" data-testid="editar-msg-texto" />
+            <div className="flex items-center justify-between mt-2">
+              <span className="text-[10px] text-gray-400">Pode editar até {Math.ceil(restante / 60000)} min após o envio</span>
+              <div className="flex gap-1">
+                <button onClick={() => setEditando(false)} className="h-7 px-3 rounded-full text-xs text-gray-600 hover:bg-gray-100">Cancelar</button>
+                <button disabled={!novoTexto.trim()} onClick={() => { onEditar(novoTexto.trim()); setEditando(false); }} className="h-7 px-3 rounded-full text-xs text-white bg-[#3b5bdb] disabled:opacity-50" data-testid="salvar-edicao-msg">Salvar</button>
+              </div>
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
+      {podeAlterar && (
+        <button onClick={onApagar} title={`Apagar para o cliente (até ${Math.ceil(restante / 60000)} min)`} className="h-7 w-7 rounded-full bg-white/80 text-gray-500 hover:text-red-600 shadow-sm flex items-center justify-center" data-testid={`apagar-msg-${m.id}`}><Trash2 className="h-3.5 w-3.5" /></button>
+      )}
       <button onClick={onCopiar} title="Copiar" className="h-7 w-7 rounded-full bg-white/80 text-gray-500 hover:text-gray-800 shadow-sm flex items-center justify-center"><Copy className="h-3.5 w-3.5" /></button>
       <Popover open={aberto} onOpenChange={(v) => { setAberto(v); if (!v) setQ(""); }}>
         <PopoverTrigger asChild>
