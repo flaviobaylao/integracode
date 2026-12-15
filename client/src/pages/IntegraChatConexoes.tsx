@@ -13,7 +13,9 @@ export default function IntegraChatConexoes() {
   const [, navegar] = useLocation();
   const { toast } = useToast();
   const { data: qr, isLoading } = useQuery<any>({ queryKey: ["/api/wa-qr/status"], refetchInterval: 3000 });
-  const { data: cloud } = useQuery<any>({ queryKey: ["/api/wa/diagnostico"], refetchInterval: 30000 });
+  // Dono de numero exclusivo (Leticia, Gilmar) ve so o proprio numero; a parte da Meta e so do admin.
+  const admin = qr?.admin === true;
+  const { data: cloud } = useQuery<any>({ queryKey: ["/api/wa/diagnostico"], refetchInterval: 30000, enabled: admin });
   const acao = useMutation({
     mutationFn: async ({ nome, tipo, sair }: { nome: string; tipo: "conectar" | "desconectar"; sair?: boolean }) => {
       const r = await fetch(`/api/wa-qr/${nome}/${tipo}`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sair: !!sair }) });
@@ -30,10 +32,10 @@ export default function IntegraChatConexoes() {
         <div className="flex items-center gap-2">
           <button onClick={() => navegar("/chat")} className="h-8 w-8 rounded-lg hover:bg-white flex items-center justify-center"><ChevronLeft className="h-4 w-4" /></button>
           <h1 className="text-lg font-semibold">Conexões do WhatsApp</h1>
-          <span className="ml-2 text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">modo teste — só registra, não responde</span>
+          
         </div>
 
-        <section className="bg-white rounded-xl p-4 shadow-sm">
+        {admin && <section className="bg-white rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 font-semibold mb-2"><Smartphone className="h-4 w-4 text-[#3b5bdb]" />1841 — API oficial (direto na Meta)<button onClick={() => navegar("/chat/migracao-1841")} className="ml-auto text-xs font-normal text-[#3b5bdb] underline">Migração para a conta em reais →</button></div>
           {!cloud ? <Loader2 className="h-4 w-4 animate-spin" /> : (
             <div className="grid grid-cols-2 gap-x-6 gap-y-1">
@@ -49,7 +51,9 @@ export default function IntegraChatConexoes() {
               <div className="col-span-2 text-gray-500">Eventos 24h: {(cloud.eventos24h || []).map((e: any) => `${e.tipo} ${e.n}`).join(" · ") || "nenhum"}</div>
             </div>
           )}
-        </section>
+        </section>}
+        {qr && !admin && <div className="bg-white rounded-xl p-3 shadow-sm text-gray-600">Abra esta tela num computador (ou outro aparelho) e leia o QR code com o WhatsApp do seu celular.</div>}
+        {!isLoading && !qr && <div className="bg-white rounded-xl p-4 shadow-sm text-gray-600">Esta tela é do admin e dos donos de número exclusivo.</div>}
 
         {isLoading && <Loader2 className="h-5 w-5 animate-spin text-[#3b5bdb]" />}
         {(qr?.sessoes || []).map((s: any) => (
@@ -78,7 +82,7 @@ export default function IntegraChatConexoes() {
               <div className="flex gap-6 items-center">
                 <img src={s.qr} alt="QR code" className="w-56 h-56 border rounded-lg" data-testid={`qr-${s.nome}`} />
                 <ol className="list-decimal pl-5 space-y-1 text-gray-700">
-                  <li>No celular do {s.nome}, abra o WhatsApp.</li>
+                  <li>No celular do número final {s.nome}, abra o WhatsApp.</li>
                   <li>Toque em ⋮ ou Configurações → <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b>.</li>
                   <li>Aponte a câmera para este QR code.</li>
                   <li>O Umbler continua conectado; o Integra entra como mais um aparelho.</li>

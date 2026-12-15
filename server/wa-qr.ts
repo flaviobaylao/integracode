@@ -432,6 +432,25 @@ async function desconectar(sessao: string, sair: boolean) {
   if (s) { s.sock = null; s.estado = "desconectado"; s.qr = null; }
 }
 
+// Numero exclusivo (6422 Leticia, 8875 Gilmar): o DONO pode gerar o QR e desconectar o DELE,
+// e so ve o dele na tela de Conexoes (regra do Flavio, 15/12/2026). Admin ve e mexe em todos.
+async function sessoesDoUsuario(req: Request): Promise<string[] | null> {
+  const u = (req as any).currentUser;
+  if (u?.role === "admin") return NOMES;
+  try {
+    const { numerosDoUsuario } = await import("./canal-exclusivo");
+    // So o DONO: admin/adm/coord livres no chat nao ganham a tela de conexoes por isso.
+    const meus = (await numerosDoUsuario(u?.id, null)).map((x) => x.canal).filter((c) => NOMES.includes(c));
+    return meus.length ? meus : null;
+  } catch { return null; }
+}
+async function podeSessao(req: Request, res: Response, nome: string): Promise<boolean> {
+  const lista = await sessoesDoUsuario(req);
+  if (lista && lista.includes(nome)) return true;
+  res.status(403).json({ error: lista ? `Você só pode conectar o seu número (final ${lista.join(", ")}).` : "Só admin" });
+  return false;
+}
+
 function soAdmin(req: Request, res: Response) {
   const u = (req as any).currentUser;
   if (u?.role !== "admin") { res.status(403).json({ error: "Só admin" }); return false; }
@@ -501,13 +520,15 @@ export function registerWaQr(app: Express) {
   }, 5 * 60 * 1000);
 
   app.get("/api/wa-qr/status", authenticateUser, async (req: Request, res: Response) => {
-    if (!soAdmin(req, res)) return;
+    const permitidas = await sessoesDoUsuario(req);
+    if (!permitidas) return res.status(403).json({ error: "Só admin" });
     await garantirTabelas().catch(() => {});
     const cont: any = await db.execute(sql`SELECT sessao, tipo, count(*)::int AS n, max(created_at) AS ultimo FROM wa_qr_eventos
       WHERE created_at > now() - interval '24 hours' GROUP BY sessao, tipo`).catch(() => ({ rows: [] }));
     res.json({
       modo: "entrada", saida: await saidaLigada(),
-      sessoes: NOMES.map((n) => {
+      admin: (req as any).currentUser?.role === "admin",
+      sessoes: permitidas.map((n) => {
         const s = sessoes.get(n);
         return {
           nome: n, estado: s?.estado || "desconectado", numero: s?.numero || null, erro: s?.erro || null,
@@ -546,16 +567,16 @@ export function registerWaQr(app: Express) {
     res.json({ entregues: n });
   });
   app.post("/api/wa-qr/:nome/conectar", authenticateUser, async (req: Request, res: Response) => {
-    if (!soAdmin(req, res)) return;
     const nome = String(req.params.nome);
     if (!NOMES.includes(nome)) return res.status(400).json({ error: "Número desconhecido" });
+    if (!(await podeSessao(req, res, nome))) return;
     const s = await conectar(nome);
     res.json({ estado: s.estado, erro: s.erro });
   });
   app.post("/api/wa-qr/:nome/desconectar", authenticateUser, async (req: Request, res: Response) => {
-    if (!soAdmin(req, res)) return;
     const nome = String(req.params.nome);
     if (!NOMES.includes(nome)) return res.status(400).json({ error: "Número desconhecido" });
+    if (!(await podeSessao(req, res, nome))) return;
     await desconectar(nome, req.body?.sair === true);
     res.json({ success: true });
   });
