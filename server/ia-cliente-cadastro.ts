@@ -110,6 +110,34 @@ function regiaoDe(c: any): string {
   return 'interior';
 }
 
+// 15/dez/2026 (regra do Flavio): a entrega segue a ROTA do cliente (a IA nao pergunta dia) e
+// quem ja comprou usa a forma de pagamento do ULTIMO pedido (a IA so pergunta a quem nunca comprou).
+export async function ultimaFormaPagamento(customerId: string): Promise<{ codigo: string; rotulo: string } | null> {
+  try {
+    const r: any = await db.execute(sql`
+      SELECT payment_method FROM sales_cards
+       WHERE customer_id = ${customerId} AND COALESCE(operation_type::text, 'venda') = 'venda'
+         AND COALESCE(status::text, '') NOT IN ('no_sale', 'cancelado', 'cancelled', 'lixeira', 'trash', 'deleted')
+         AND payment_method IS NOT NULL
+       ORDER BY created_at DESC LIMIT 1`);
+    let cod = String(r.rows?.[0]?.payment_method || '');
+    if (!cod) {
+      const c: any = await db.execute(sql`SELECT payment_method FROM customers WHERE id = ${customerId} LIMIT 1`);
+      cod = String(c.rows?.[0]?.payment_method || '');
+    }
+    if (!cod) return null;
+    const rot: Record<string, string> = { pix: 'PIX', boleto: 'boleto', a_vista: 'à vista', avista: 'à vista', dinheiro: 'dinheiro', cartao: 'cartão' };
+    return { codigo: cod, rotulo: rot[cod.toLowerCase()] || cod.replace(/_/g, ' ') };
+  } catch { return null; }
+}
+export function diaDaRota(c: any): string | null {
+  try {
+    const w = typeof c?.weekdays === 'string' ? JSON.parse(c.weekdays) : c?.weekdays;
+    const d = Array.isArray(w) ? String(w[0] || '') : '';
+    return d || null;
+  } catch { return null; }
+}
+
 // ---------------------------------------------------------------- bloco do prompt
 export async function blocoCadastroCliente(customerId?: string | null): Promise<string> {
   if (!customerId) return '';
@@ -117,6 +145,8 @@ export async function blocoCadastroCliente(customerId?: string | null): Promise<
   if (!c) return '';
   const doc = docDe(c);
   const tipo = c.is_consumer_client ? 'consumidor' : 'revenda';
+  const _pag = await ultimaFormaPagamento(String(c.id));
+  const _rota = diaDaRota(c);
   const linhas = [
     '# CADASTRO DESTE CLIENTE NO SISTEMA (ja identificado pelo numero desta conversa)',
     `Nome/Fantasia: ${nomeDe(c)}` + (c.company_name && c.company_name !== nomeDe(c) ? ` | Razao social: ${c.company_name}` : ''),
@@ -129,7 +159,9 @@ export async function blocoCadastroCliente(customerId?: string | null): Promise<
     'REGRAS PARA CLIENTE JA CADASTRADO (nao negociaveis):',
     '- NUNCA peca nome, CPF/CNPJ, endereco, bairro, cidade ou CEP: o sistema ja tem. Pedir de novo irrita quem ja compra conosco.',
     '- Se precisar confirmar algo, confirme o que ja temos ("Entrego no endereco de sempre, ' + (c.neighborhood || c.city || 'no cadastro') + '?"), nunca peca para digitar.',
-    '- No registrar_pedido, envie so itens, forma de pagamento e dia de entrega (e observacoes). Nome, documento, endereco, tipo de cliente e regiao o sistema completa sozinho com este cadastro.',
+    _pag ? `- FORMA DE PAGAMENTO: este cliente ja comprou e paga por ${_pag.rotulo}. NAO pergunte a forma de pagamento — o pedido usa a do ultimo pedido. So mude se o CLIENTE pedir outra.` : '- FORMA DE PAGAMENTO: cliente sem pedido anterior — pergunte a forma de pagamento.',
+    '- ENTREGA: a entrega e feita pela ROTA do cliente' + (_rota ? ` (dia de rota: ${_rota})` : '') + '. NUNCA pergunte dia nem horario de entrega.',
+    '- No registrar_pedido, envie so os itens (e observacoes). Nome, documento, endereco, tipo de cliente, regiao, forma de pagamento e dia de entrega o sistema completa sozinho com este cadastro.',
     '- So use outro endereco se o CLIENTE disser que mudou; nesse caso coloque o novo endereco em observacoes e avise que a equipe vai atualizar o cadastro.',
   ].filter(Boolean);
   return linhas.join('\n');
@@ -139,6 +171,7 @@ export async function blocoCadastroCliente(customerId?: string | null): Promise<
 export async function dadosParaPedido(customerId: string): Promise<null | {
   id: string; nome: string; documento: string; endereco: string; bairro: string; cidade: string; cep: string;
   telefone: string; tipo: 'consumidor' | 'revenda'; regiao: string;
+  pagamento: string | null; rotaDia: string | null;
 }> {
   const c = await lerCadastro(customerId);
   if (!c) return null;
@@ -153,6 +186,8 @@ export async function dadosParaPedido(customerId: string): Promise<null | {
     telefone: onlyDigits(c.phone),
     tipo: c.is_consumer_client ? 'consumidor' : 'revenda',
     regiao: regiaoDe(c),
+    pagamento: (await ultimaFormaPagamento(String(c.id)))?.codigo || null,
+    rotaDia: diaDaRota(c),
   };
 }
 
