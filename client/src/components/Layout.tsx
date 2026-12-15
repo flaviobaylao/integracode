@@ -238,6 +238,13 @@ export default function Layout({ children, activeView, setActiveView, user }: La
     staleTime: 5 * 60 * 1000,
   });
   const podeReceberLote = !!recebimentoAcesso?.podeReceber;
+  // Conexoes do WhatsApp (15/dez/2026): admin e donos de numero exclusivo (Leticia 6422, Gilmar 8875).
+  const { data: conexoesAcesso } = useQuery<{ pode: boolean }>({
+    queryKey: ['/api/wa-qr/acesso'],
+    queryFn: async () => { const r = await fetch('/api/wa-qr/acesso', { credentials: 'include' }); return r.ok ? r.json() : { pode: false }; },
+    staleTime: 5 * 60 * 1000,
+  });
+  const podeConexoes = user?.role === 'admin' || !!conexoesAcesso?.pode;
 
   const { data: hotsiteOrdersData } = useQuery<{ orders: any[] }>({
     queryKey: ['/api/hotsite-orders'],
@@ -473,7 +480,7 @@ export default function Layout({ children, activeView, setActiveView, user }: La
       items: [
         { id: 'integra-chat', label: 'Conversas', icon: 'fas fa-comment-dots', available: true, badge: null },
         { id: 'chat-gestao', label: 'Gestão do Atendimento', icon: 'fas fa-chart-column', available: canAccessReports, badge: null },
-        { id: 'chat-conexoes', label: 'Conexões do WhatsApp', icon: 'fas fa-qrcode', available: user?.role === 'admin', badge: null },
+        { id: 'chat-conexoes', label: 'Conexões do WhatsApp', icon: 'fas fa-qrcode', available: podeConexoes, badge: null },
         { id: 'chat-atendentes', label: 'Atendentes', icon: 'fas fa-headset', available: canAccessReports, badge: null },
         { id: 'chat-respostas', label: 'Respostas Rápidas', icon: 'fas fa-bolt', available: true, badge: null },
       ],

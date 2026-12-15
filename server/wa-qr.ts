@@ -519,6 +519,11 @@ export function registerWaQr(app: Express) {
     } catch (e: any) { console.error("[WA-QR] vigia:", e?.message || e); }
   }, 5 * 60 * 1000);
 
+  // Menu: mostra "Conexoes do WhatsApp" para quem pode usar a tela (admin ou dono de numero exclusivo).
+  app.get("/api/wa-qr/acesso", authenticateUser, async (req: Request, res: Response) => {
+    const p = await sessoesDoUsuario(req);
+    res.json({ pode: !!p, numeros: p || [] });
+  });
   app.get("/api/wa-qr/status", authenticateUser, async (req: Request, res: Response) => {
     const permitidas = await sessoesDoUsuario(req);
     if (!permitidas) return res.status(403).json({ error: "Só admin" });
