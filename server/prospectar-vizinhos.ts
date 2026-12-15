@@ -3,13 +3,13 @@
 //  Pedido do Flavio (15/12/2026): na Consulta Local, escolher um cliente de
 //  referencia (ex.: DOLCCI T3), selecionar os pontos novos/leads no raio e:
 //    1) registrar os leads no nome de quem usou o botao (por enquanto so a Cinthia);
-//    2) abrir a conversa no Chat com a etiqueta do Flavio;
+//    2) abrir a conversa no Chat com a etiqueta "Cinthia" (pedido do Flavio, 15/12);
 //    3) mandar a 1a mensagem pelo canal oficial 1841 com o modelo aprovado
 //       `sdr_amostra` (MARKETING). Quem responder cai no atendente de IA do 1841,
 //       que manda o portfolio de revenda (card da geladeira + tabela de revenda).
 //
 //  Acesso: system_settings.prospectar_vizinhos_emails (CSV; padrao = Cinthia).
-//  Etiqueta: system_settings.prospectar_vizinhos_etiqueta (padrao "Flávio").
+//  Etiqueta: system_settings.prospectar_vizinhos_etiqueta (padrao "Cinthia").
 //  Rotas: GET /api/prospectar-vizinhos/acesso · POST /api/prospectar-vizinhos
 // =============================================================================
 import type { Express } from "express";
@@ -56,9 +56,9 @@ function celular(tel: any, endereco?: string): string | null {
   return /^[1-9][0-9]9[0-9]{8}$/.test(d) ? "55" + d : null;
 }
 
-// Etiqueta com o nome configurado (ex.: "Flávio"); cria se ainda nao existir, no nome do dono.
+// Etiqueta com o nome configurado (ex.: "Cinthia"); cria se ainda nao existir, no nome do dono.
 async function etiquetaId(): Promise<{ id: string; nome: string } | null> {
-  const nome = await getSetting("prospectar_vizinhos_etiqueta", "Flávio");
+  const nome = await getSetting("prospectar_vizinhos_etiqueta", "Cinthia");
   const alvo = norm(nome);
   try {
     const todas = rowsOf(await db.execute(sql`SELECT id, name FROM chat_labels ORDER BY created_at ASC`));
@@ -178,7 +178,7 @@ export function registerProspectarVizinhos(app: Express) {
           });
           r.dispatch = dr;
 
-          // 3) Conversa no Chat, pelo 1841, com a etiqueta do Flavio
+          // 3) Conversa no Chat, pelo 1841, com a etiqueta configurada (Cinthia)
           let conversaId: string | null = null;
           try {
             let cc: any = await storage.getChatCustomerByPhone(tel);
