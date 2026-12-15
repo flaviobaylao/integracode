@@ -401,6 +401,22 @@ async function finalizarConversa(id: string, userId: string | null, finalizar: b
       } else {
         await db.execute(sql`DELETE FROM integra_chat_estado WHERE conversation_id = ${id}`);
         await db.execute(sql`UPDATE chat_conversations SET status = 'in-progress', updated_at = now() WHERE id = ${id} AND status = 'resolved'`);
+        // Reabertura (15/12/2026): qualquer usuario reabre, e a conversa fica com QUEM reabriu
+        // (senao, sem responsavel, ela sumia da lista de quem nao e admin logo apos reabrir).
+        if (userId) {
+          try {
+            const a: any = await db.execute(sql`SELECT id, name FROM chat_agents WHERE user_id = ${userId} AND is_active = true ORDER BY created_at DESC LIMIT 1`);
+            const ag = a.rows?.[0];
+            if (ag) {
+              await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = ${ag.id}, last_attended_at = now(), updated_at = now() WHERE id = ${id}`);
+              try { await db.execute(sql`INSERT INTO chat_assignment_history (conversation_id, assigned_agent_id, assigned_agent_name, assigned_by_user_name, reason)
+                VALUES (${id}, ${ag.id}, ${ag.name}, ${ag.name}, 'reabertura')`); } catch { }
+              try { await db.execute(sql`INSERT INTO chat_messages (conversation_id, sender_id, sender_type, content, message_type, is_read)
+                VALUES (${id}, 'system', 'system', ${`[Integra Chat] ${ag.name} reabriu a conversa e assumiu o atendimento.`}, 'text', true)`); } catch { }
+              try { const { humanoAssumiu } = await import("./ia-fila"); await humanoAssumiu(id, userId); } catch { }
+            }
+          } catch (e: any) { console.error("[INTEGRA-CHAT] reabrir:", e?.message || e); }
+        }
       }
 }
 

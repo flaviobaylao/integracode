@@ -3945,6 +3945,19 @@ export function registerChatRoutes(app: Express): void {
           // Usuário sem agente - vê conversas não atribuídas
           filteredConversations = conversations.filter(c => !c.assignedAgentId && !c.agentId);
         }
+        // Regra do Flavio (15/12/2026): conversa FINALIZADA fica visivel para qualquer usuario,
+        // para que qualquer um possa reabri-la (caso Uau Doceria: a Maria Clara nao achava a
+        // conversa porque, finalizada, ela fica sem responsavel). Numero exclusivo continua
+        // restrito pelo filtro abaixo.
+        try {
+          const fr: any = await db.execute(sql`SELECT c.id FROM chat_conversations c
+            LEFT JOIN integra_chat_estado e ON e.conversation_id = c.id
+            WHERE c.status::text = 'resolved'
+               OR (e.finalizada_em IS NOT NULL AND e.finalizada_em >= (coalesce(c.last_message_time, c.created_at) AT TIME ZONE 'UTC') - interval '1 second')`);
+          const fin = new Set((fr.rows || []).map((r: any) => String(r.id)));
+          const ja = new Set(filteredConversations.map((c: any) => String(c.id)));
+          for (const c of conversations) if (fin.has(String(c.id)) && !ja.has(String(c.id))) filteredConversations.push(c);
+        } catch (e: any) { console.error('[CHAT] finalizadas visiveis', e?.message || e); }
       }
       // 📵 Numeros exclusivos de vendedor (6422 Leticia, 8875 Gilmar): o dono ve TODAS as
       // conversas do seu numero (inclusive as que a IA esta atendendo) e ninguem mais ve —
