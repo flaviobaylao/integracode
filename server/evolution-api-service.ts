@@ -1134,6 +1134,9 @@ class EvolutionAPIService {
     if (deepMsg?.audioMessage) {
       return '[Áudio]';
     }
+    if (deepMsg?.videoMessage) {
+      return '[Vídeo]';
+    }
     if (deepMsg?.documentMessage?.fileName) {
       return deepMsg.documentMessage.fileName;
     }

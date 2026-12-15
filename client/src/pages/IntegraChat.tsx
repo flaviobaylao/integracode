@@ -699,7 +699,7 @@ export default function IntegraChat() {
   function corpoMensagem(m: any) {
     const url = mediaUrl(m.mediaUrl);
     const tipo = m.messageType;
-    const legendaM = m.content && !/^\[(imagem|áudio|audio|vídeo|video|documento)\]$/i.test(String(m.content).trim()) ? m.content : "";
+    const legendaM = m.content && !/^\[(imagem|áudio|audio|vídeo|video|documento|mensagem de mídia|mídia: \w+)\]$/i.test(String(m.content).trim()) ? m.content : "";
     if (tipo === "image" && url) return <div><Imagem url={url} />{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
     if (tipo === "audio" && url) return <div><Midia url={url} tipo="audio" />{legendaM && /🎤|transcri/i.test(legendaM) && <div className="mt-1 text-xs text-gray-500 italic whitespace-pre-wrap">{legendaM}</div>}</div>;
     if (tipo === "video" && url) return <div><Midia url={url} tipo="video" />{legendaM && <div className="mt-1 whitespace-pre-wrap">{formatarWhats(legendaM)}</div>}</div>;
