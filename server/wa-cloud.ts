@@ -42,6 +42,39 @@ export function cloudDonoDo1841(fone: any): boolean {
   if (!_entradaCache?.on) return false;
   return Date.now() - _ultimoValido < 2 * 3600e3;
 }
+// NUMERO DIRETO (15/12/2026): numero oficial na conta propria em reais (ex.: 2946), registrado
+// pela tela /chat/migracao-1841. Entra e SAI direto pela Meta, sem Umbler.
+// system_settings 'wa_direto' = {"id":"<phone_number_id>","numero":"5562995702946","sessao":"2946"}
+let _diretoCache: { em: number; v: { id: string; numero: string; sessao: string } | null } | null = null;
+export async function numeroDireto(): Promise<{ id: string; numero: string; sessao: string } | null> {
+  if (_diretoCache && Date.now() - _diretoCache.em < 30000) return _diretoCache.v;
+  let v: any = null;
+  try { const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'wa_direto' LIMIT 1`); v = r.rows?.[0]?.value ? JSON.parse(String(r.rows[0].value)) : null; } catch { v = null; }
+  if (v && (!v.id || !v.numero)) v = null;
+  _diretoCache = { em: Date.now(), v };
+  return v;
+}
+export function limparCacheDireto() { _diretoCache = null; }
+// O envio sai pelo numero direto? (compara os 8 ultimos digitos)
+export async function ehNumeroDireto(fone: any): Promise<boolean> {
+  const d = await numeroDireto(); const f = String(fone || "").replace(/\D/g, "");
+  return !!d && f.length >= 8 && d.numero.slice(-8) === f.slice(-8);
+}
+export async function enviarDireto(para: string, c: { texto?: string; url?: string; legenda?: string }): Promise<{ success: boolean; messageId?: string; error?: string }> {
+  const d = await numeroDireto();
+  if (!d) return { success: false, error: "numero_direto_nao_configurado" };
+  let msg: any;
+  if (c.url) {
+    let u = String(c.url);
+    if (u.startsWith("/")) u = (process.env.PUBLIC_BASE_URL || "https://integracode-production.up.railway.app") + u;
+    const ext = (u.split("?")[0].split(".").pop() || "").toLowerCase();
+    const tipo = /^(jpe?g|png|webp)$/.test(ext) ? "image" : /^(mp4|3gp|mov)$/.test(ext) ? "video" : /^(ogg|opus|mp3|m4a|aac|amr)$/.test(ext) ? "audio" : "document";
+    msg = { type: tipo, [tipo]: { link: u, ...(c.legenda && tipo !== "audio" ? { caption: c.legenda } : {}) } };
+  } else msg = { type: "text", text: { body: String(c.texto || ""), preview_url: true } };
+  const r = await enviarCloud(para, msg, d.id);
+  return r.ok ? { success: true, messageId: "qr-wa-" + r.wamid } : { success: false, error: String(r.erro || "falha") + (r.subcodigo ? " (" + r.subcodigo + ")" : "") };
+}
+
 async function baixarMidia(id: string): Promise<{ base64: string; mime: string } | null> {
   const token = process.env.WA_CLOUD_TOKEN; if (!token || !id) return null;
   try {
@@ -56,7 +89,7 @@ async function baixarMidia(id: string): Promise<{ base64: string; mime: string }
     return { base64: buf.toString("base64"), mime: String(d.mime_type || f.headers.get("content-type") || "application/octet-stream").split(";")[0] };
   } catch (e: any) { console.error("[WA-CLOUD] midia:", e?.message || e); return null; }
 }
-async function entregarAoChat(m: any, nome?: string) {
+async function entregarAoChat(m: any, nome?: string, canal?: { sessao: string; numero: string; canalId: string }) {
   if (!m?.id || !m?.from) return;
   const t = m.type;
   let message: any = null, base64: string | undefined, mimetype: string | undefined;
@@ -75,7 +108,7 @@ async function entregarAoChat(m: any, nome?: string) {
   if (message.conversation !== undefined && !String(message.conversation).trim()) return;
   const { segredoQr } = await import("./wa-qr");
   const corpo = {
-    __qr: { sessao: "1841", numero: "5562994981841", cloud: true },
+    __qr: canal ? { sessao: canal.sessao, numero: canal.numero, cloud: true, canalId: canal.canalId } : { sessao: "1841", numero: "5562994981841", cloud: true },
     data: {
       key: { remoteJid: `${String(m.from).replace(/\D/g, "")}@s.whatsapp.net`, fromMe: false, id: `qr-wa-${m.id}` },
       message, pushName: nome || undefined,
@@ -126,8 +159,8 @@ function garantirTabela() {
 
 // Envio direto pela Cloud API. Usado so depois da virada; deixa pronto texto, midia,
 // resposta citando (context.message_id) e reacao.
-export async function enviarCloud(para: string, msg: Record<string, any>) {
-  const token = process.env.WA_CLOUD_TOKEN, pid = process.env.WA_PHONE_NUMBER_ID;
+export async function enviarCloud(para: string, msg: Record<string, any>, phoneId?: string) {
+  const token = process.env.WA_CLOUD_TOKEN, pid = phoneId || process.env.WA_PHONE_NUMBER_ID;
   if (!token || !pid) return { ok: false, erro: "Cloud API não configurada" };
   const r = await fetch(`https://graph.facebook.com/${GV()}/${pid}/messages`, {
     method: "POST",
@@ -184,13 +217,16 @@ export function registerWaCloud(app: Express) {
       const entrada = await entradaLigada();
       for (const entry of body.entry || []) for (const ch of entry.changes || []) {
         const v = ch.value || {};
-        const doNosso = !process.env.WA_PHONE_NUMBER_ID || String(v.metadata?.phone_number_id || "") === String(process.env.WA_PHONE_NUMBER_ID);
+        const _pidMsg = String(v.metadata?.phone_number_id || "");
+        const _dir = await numeroDireto();
+        const ehDireto = !!_dir && _pidMsg === String(_dir.id);
+        const doNosso = !ehDireto && (!process.env.WA_PHONE_NUMBER_ID || _pidMsg === String(process.env.WA_PHONE_NUMBER_ID));
         for (const m of v.messages || []) {
           await db.execute(sql`INSERT INTO wa_cloud_eventos (tipo, wamid, telefone, corpo) VALUES ('mensagem', ${m.id || null}, ${m.from || null}, ${JSON.stringify(m)}::jsonb)`);
-          if (entrada && doNosso) {
-            const nome = (v.contacts || []).find((c: any) => c?.wa_id === m.from)?.profile?.name;
-            entregarAoChat(m, nome).catch((e) => console.error("[WA-CLOUD] entrada:", e?.message || e));
-          }
+          const nome = (v.contacts || []).find((c: any) => c?.wa_id === m.from)?.profile?.name;
+          // Numero direto: entra sempre (nao depende do Umbler nem da chave de entrada do 1841).
+          if (ehDireto) entregarAoChat(m, nome, { sessao: _dir!.sessao || _dir!.numero.slice(-4), numero: _dir!.numero, canalId: "cloud-" + (_dir!.sessao || _dir!.numero.slice(-4)) }).catch((e) => console.error("[WA-CLOUD] entrada direto:", e?.message || e));
+          else if (entrada && doNosso) entregarAoChat(m, nome).catch((e) => console.error("[WA-CLOUD] entrada:", e?.message || e));
         }
         for (const s of v.statuses || []) {
           await db.execute(sql`INSERT INTO wa_cloud_eventos (tipo, wamid, telefone, status, corpo) VALUES ('status', ${s.id || null}, ${s.recipient_id || null}, ${s.status || null}, ${JSON.stringify(s)}::jsonb)`);

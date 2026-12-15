@@ -54,7 +54,8 @@ export function registerWaMigracao(app: Express) {
       pid ? graph("GET", `${pid}?fields=display_phone_number,verified_name,name_status,new_name_status,new_display_name,status,code_verification_status,platform_type`) : Promise.resolve(null as any),
     ]);
     const log: any = await db.execute(sql`SELECT passo, resultado, em FROM wa_migracao_log ORDER BY id DESC LIMIT 20`).catch(() => ({ rows: [] }));
-    res.json({ origem, destino, numsOrigem, numsDestino, appsDestino, numero, idNovo: await idNovo(), log: log.rows || [] });
+    const dir: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'wa_direto' LIMIT 1`).catch(() => ({ rows: [] }));
+    res.json({ origem, destino, numsOrigem, numsDestino, appsDestino, numero, idNovo: await idNovo(), direto: dir.rows?.[0]?.value || null, log: log.rows || [] });
   });
 
   // 1) Liga o app (webhook) a conta nova.
@@ -73,6 +74,23 @@ export function registerWaMigracao(app: Express) {
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`).catch(() => {});
     }
     await registrarPasso("iniciar_migracao", r); res.json(r);
+  });
+
+  // NUMERO NOVO (15/12/2026): cadastra um numero novo direto na conta em reais (ex.: 2946).
+  app.post("/api/wa/migracao/novo-numero", authenticateUser, async (req, res) => {
+    if (!soAdmin(req, res)) return;
+    let num = String(req.body?.numero || "").replace(/\D/g, "");
+    if (num.startsWith("55") && num.length >= 12) num = num.slice(2);
+    const nome = String(req.body?.nome || "Honest Sucos Naturais").trim();
+    if (num.length < 10 || num.length > 11) return res.status(400).json({ error: "Número inválido (DDD + número)." });
+    const r = await graph("POST", `${DESTINO}/phone_numbers`, { cc: CC, phone_number: num, verified_name: nome });
+    if (r.ok && r.json?.id) {
+      await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES ('wa_migracao_phone_id', ${String(r.json.id)}, 'migracao')
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`).catch(() => {});
+      await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES ('wa_migracao_numero', ${"55" + num}, 'migracao')
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`).catch(() => {});
+    }
+    await registrarPasso("novo_numero", r); res.json(r);
   });
 
   // 3) Pede o codigo por SMS ou ligacao para o chip do 1841.
@@ -103,6 +121,19 @@ export function registerWaMigracao(app: Express) {
     const pin = String(req.body?.pin || "");
     if (!id || !/^\d{6}$/.test(pin)) return res.status(400).json({ error: "PIN deve ter 6 dígitos." });
     const r = await graph("POST", `${id}/register`, { messaging_product: "whatsapp", pin });
+    // Numero novo registrado: passa a entrar e sair direto pela Meta (wa_direto).
+    if (r.ok) {
+      try {
+        const v: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'wa_migracao_numero' LIMIT 1`);
+        const numero = String(v.rows?.[0]?.value || "");
+        if (numero) {
+          const cfg = JSON.stringify({ id: String(id), numero, sessao: numero.slice(-4) });
+          await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES ('wa_direto', ${cfg}, 'migracao')
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+          (await import("./wa-cloud")).limparCacheDireto();
+        }
+      } catch (e: any) { console.error("[WA-MIGRACAO] wa_direto:", e?.message || e); }
+    }
     await registrarPasso("registrar", r); res.json(r);
   });
 

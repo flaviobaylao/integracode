@@ -23,6 +23,7 @@ export default function IntegraChatMigracao1841() {
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [codigo, setCodigo] = useState(""); const [pin, setPin] = useState(""); const [pin2, setPin2] = useState("");
   const [pinOrig, setPinOrig] = useState("");
+  const [novoNum, setNovoNum] = useState("62995702946"); const [novoNome, setNovoNome] = useState("Honest Sucos Naturais");
 
   async function chamar(passo: string, url: string, corpo?: any, confirmar?: string) {
     if (confirmar && !window.confirm(confirmar)) return;
@@ -63,6 +64,18 @@ export default function IntegraChatMigracao1841() {
           <Res r={res.assinar} />
         </section>
 
+        <section className="bg-white rounded-xl p-4 shadow-sm space-y-2 border-2 border-emerald-300">
+          <div className="font-semibold">Número novo na conta em reais (ex.: 2946)</div>
+          <p className="text-xs text-gray-500">A Meta não deixa mover o 1841 entre contas. Cadastre um número novo aqui; depois use os passos 3 e 4 (código no chip e PIN). Entra e sai direto pelo Integra, sem Umbler.</p>
+          <div className="flex gap-2 items-center flex-wrap">
+            <input value={novoNum} onChange={e => setNovoNum(e.target.value)} placeholder="DDD + número" className="border rounded-lg px-2 py-1 w-40" />
+            <input value={novoNome} onChange={e => setNovoNome(e.target.value)} placeholder="nome de exibição" className="border rounded-lg px-2 py-1 w-56" />
+            <button disabled={!!ocupado} onClick={() => chamar("novo", "/api/wa/migracao/novo-numero", { numero: novoNum, nome: novoNome }, `Cadastrar ${novoNum} como "${novoNome}" na conta em reais?`)} className={btn} style={{ background: "#059669" }}>{ocupado === "novo" ? "…" : "Cadastrar número"}</button>
+          </div>
+          {est?.direto && <div className="text-xs text-emerald-700">Número direto ativo: {(() => { try { return JSON.parse(est.direto).numero; } catch { return est.direto; } })()}</div>}
+          <Res r={res.novo} />
+        </section>
+
         <section className="bg-white rounded-xl p-4 shadow-sm">
           <div className="font-semibold">2 · Pedir a migração (teste)</div>
           <p className="text-xs text-gray-500">Só prepara a migração; o 1841 continua funcionando pelo Umbler. Se a Meta exigir o PIN desligado, aparece o erro 2388001.</p>
@@ -71,7 +84,7 @@ export default function IntegraChatMigracao1841() {
         </section>
 
         <section className="bg-white rounded-xl p-4 shadow-sm space-y-2">
-          <div className="font-semibold">3 · Código no chip do 1841</div>
+          <div className="font-semibold">3 · Código no chip (do número cadastrado)</div>
           <div className="flex gap-2">
             <button disabled={!!ocupado || !est?.idNovo} onClick={() => chamar("sms", "/api/wa/migracao/pedir-codigo", { metodo: "SMS" })} className={btn} style={{ background: "#3b5bdb" }}>Enviar SMS</button>
             <button disabled={!!ocupado || !est?.idNovo} onClick={() => chamar("sms", "/api/wa/migracao/pedir-codigo", { metodo: "VOICE" })} className={btn} style={{ background: "#64748b" }}>Ligação</button>
@@ -85,12 +98,12 @@ export default function IntegraChatMigracao1841() {
         </section>
 
         <section className="bg-white rounded-xl p-4 shadow-sm space-y-2">
-          <div className="font-semibold">4 · Ativar o 1841 na conta nova</div>
-          <p className="text-xs text-red-600">A partir daqui o 1841 sai do Umbler e passa a funcionar pelo Integra. Faça fora do horário de pico.</p>
+          <div className="font-semibold">4 · Ativar o número na conta nova</div>
+          <p className="text-xs text-red-600">A partir daqui o número passa a funcionar pelo Integra, direto na Meta.</p>
           <div className="flex gap-2 items-center">
             <input type="password" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="PIN novo (6 dígitos)" inputMode="numeric" autoComplete="new-password" className="border rounded-lg px-2 py-1 w-40" />
             <input type="password" value={pin2} onChange={e => setPin2(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="repita o PIN" inputMode="numeric" autoComplete="new-password" className="border rounded-lg px-2 py-1 w-32" />
-            <button disabled={!!ocupado || pin.length !== 6 || pin !== pin2} onClick={() => chamar("registrar", "/api/wa/migracao/registrar", { pin }, "Ativar o 1841 na conta nova agora? O Umbler deixa de enviar pelo 1841.")} className={btn} style={{ background: "#dc2626" }}>Ativar</button>
+            <button disabled={!!ocupado || pin.length !== 6 || pin !== pin2} onClick={() => chamar("registrar", "/api/wa/migracao/registrar", { pin }, "Ativar o número na conta nova agora?")} className={btn} style={{ background: "#dc2626" }}>Ativar</button>
           </div>
           <p className="text-[11px] text-gray-500">Guarde esse PIN: ele é pedido para mudar o número de conta no futuro.</p>
           <Res r={res.registrar} />
