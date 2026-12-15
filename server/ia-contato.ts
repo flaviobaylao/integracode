@@ -141,4 +141,56 @@ export function registerIaContato(app: any, authenticateUser: any) {
       res.json({ ok: true });
     } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });
+
+  // NOME DO CLIENTE da conversa (15/12, Flavio): conversa iniciada pela equipe ficava com o
+  // nome do nosso proprio WhatsApp ("vendas honest") e nao dava para trocar. Grava o nome na
+  // agenda (que manda no nome exibido na lista), no cliente do chat e na conversa. Se vier
+  // customerId, a agenda fica vinculada ao cliente do Integra.
+  app.post("/api/integra-chat/conversations/:id/nome", authenticateUser, async (req: any, res: any) => {
+    try {
+      const c = await conversa(String(req.params.id));
+      if (!c) return res.status(404).json({ error: "Conversa não encontrada" });
+      const nome = String(req.body?.nome || "").trim().slice(0, 120);
+      if (!nome) return res.status(400).json({ error: "Informe o nome" });
+      const k = chave(c.customer_phone);
+      if (k.fim.length < 8) return res.status(400).json({ error: "Conversa sem telefone válido" });
+      await garantir();
+      let customerId: string | null = null;
+      if (req.body?.customerId) {
+        const cr: any = await db.execute(sql`SELECT id FROM customers WHERE id = ${String(req.body.customerId)} LIMIT 1`);
+        customerId = cr.rows?.[0]?.id ? String(cr.rows[0].id) : null;
+        if (!customerId) return res.status(400).json({ error: "Cliente do Integra não encontrado" });
+      }
+      const up: any = customerId
+        ? await db.execute(sql`UPDATE phonebook_contacts SET name = ${nome}, customer_id = ${customerId}, updated_at = now()
+            WHERE right(regexp_replace(coalesce(phone,''),'[^0-9]','','g'), 8) = ${k.fim} RETURNING id`)
+        : await db.execute(sql`UPDATE phonebook_contacts SET name = ${nome}, updated_at = now()
+            WHERE right(regexp_replace(coalesce(phone,''),'[^0-9]','','g'), 8) = ${k.fim} RETURNING id`);
+      if (!(up.rows || []).length) {
+        await db.execute(sql`INSERT INTO phonebook_contacts (name, phone, customer_id)
+          VALUES (${nome}, ${"55" + dig(c.customer_phone).replace(/^55/, "")}, ${customerId})`);
+      }
+      await db.execute(sql`UPDATE chat_conversations SET customer_name = ${nome} WHERE id = ${String(req.params.id)}`);
+      if (c.customer_id) { try { await db.execute(sql`UPDATE chat_customers SET name = ${nome} WHERE id = ${String(c.customer_id)}`); } catch { } }
+      res.json({ ok: true, nome, customerId });
+    } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
+  });
+
+  // Busca de clientes do Integra para vincular a conversa (nome, fantasia, razao social ou CPF/CNPJ).
+  app.get("/api/integra-chat/clientes-busca", authenticateUser, async (req: any, res: any) => {
+    try {
+      const q = String(req.query?.q || "").trim();
+      if (q.length < 2) return res.json({ clientes: [] });
+      const d = dig(q);
+      const like = "%" + q + "%";
+      const r: any = await db.execute(sql`SELECT id, name, fantasy_name, coalesce(nullif(cnpj,''), cpf) AS documento, city
+        FROM customers
+        WHERE coalesce(is_active, true) = true AND (
+          name ILIKE ${like} OR fantasy_name ILIKE ${like} OR company_name ILIKE ${like}
+          OR (${d.length >= 5} AND regexp_replace(coalesce(cnpj, cpf, ''), '[^0-9]', '', 'g') LIKE ${"%" + d + "%"}))
+        ORDER BY (fantasy_name ILIKE ${q + "%"} OR name ILIKE ${q + "%"}) DESC, coalesce(nullif(fantasy_name,''), name)
+        LIMIT 8`);
+      res.json({ clientes: (r.rows || []).map((x: any) => ({ id: x.id, nome: String(x.fantasy_name || "").trim() || x.name, razao: x.name, documento: x.documento, cidade: x.city })) });
+    } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
+  });
 }
