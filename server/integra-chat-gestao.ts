@@ -15,7 +15,7 @@
 //   escreveu no chat nas 24 h antes do pedido (casando por cliente ou por telefone, DDD + 8).
 // - Grupos (@g.us) ficam fora.
 import type { Express, Request, Response } from "express";
-import { db } from "./db";
+import { db, pool } from "./db";
 import { sql } from "drizzle-orm";
 import { authenticateUser, requireRole } from "./authMiddleware";
 
@@ -40,6 +40,7 @@ async function garantirIndice() {
 const SEM_ACENTO = (x: string) => `translate(lower(split_part(${x}, ' ', 1)), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')`;
 const canon = (x: string) => `coalesce((SELECT a2.name FROM chat_agents a2 WHERE a2.is_active = true AND ${SEM_ACENTO("a2.name")} = ${SEM_ACENTO(x)} ORDER BY a2.created_at LIMIT 1), ${x})`;
 
+const SEP = "/*__SEP__*/";
 // Base: mensagens do periodo, ja classificadas. de/ate/canal JA VALIDADOS (so digitos e datas).
 function base(de: string, ate: string, canal: string) {
   const fimExcl = addDias(ate, 1);
@@ -66,7 +67,7 @@ function base(de: string, ate: string, canal: string) {
     JOIN chat_conversations c ON c.id = m.conversation_id, lim
     WHERE m.created_at >= lim.lo AND m.created_at < lim.hi
       AND coalesce(c.customer_phone,'') NOT LIKE '%@g.us' ${filtroCanal}),
-  turnos AS (
+  ${SEP}turnos AS (
     SELECT x.cid, x.t, x.tl, x.canal FROM (
       SELECT cid, t, tl, canal, quem, lag(quem) OVER (PARTITION BY cid ORDER BY t) AS ant
       FROM m WHERE quem <> 'aviso') x
@@ -87,6 +88,44 @@ async function q(texto: string): Promise<any[]> {
   const r: any = await db.execute(sql.raw(texto));
   return r.rows || [];
 }
+
+// DESEMPENHO (teste de 14/12: 30 dias levava 15-20 s e travava com outras telas abertas).
+// Antes, cada um dos ~12 graficos recalculava a base inteira (mensagens + quem respondeu) em
+// paralelo, ocupando ate 12 das 10 conexoes do pool. Agora: UMA conexao, a base e gravada uma
+// vez em tabelas temporarias (m, turnos, resp) e os graficos so leem dela. Mais um cache curto.
+async function comBase<T>(de: string, ate: string, canal: string, fn: (q: (t: string) => Promise<any[]>, W: string) => Promise<T>): Promise<T> {
+  const cli = await pool.connect();
+  const qc = async (t: string) => { const r: any = await cli.query(t); return r.rows || []; };
+  const [partM, partTR] = base(de, ate, canal).split(SEP);
+  const limpar = "DROP TABLE IF EXISTS pg_temp.resp, pg_temp.turnos, pg_temp.m";
+  try {
+    await cli.query(limpar);
+    await cli.query(`CREATE TEMP TABLE m AS WITH ${partM.trim().replace(/,$/, "")} SELECT * FROM m`);
+    await cli.query(`CREATE INDEX ON pg_temp.m (cid, t)`);
+    await cli.query(`ANALYZE pg_temp.m`);
+    const [partT, partR] = partTR.split(/,\s*resp AS \(/);
+    await cli.query(`CREATE TEMP TABLE turnos AS WITH ${partT} SELECT * FROM turnos`);
+    await cli.query(`CREATE TEMP TABLE resp AS WITH resp AS (${partR} SELECT * FROM resp`);
+    return await fn(qc, "WITH _g AS (SELECT 1)");
+  } finally {
+    await cli.query(limpar).catch(() => {});
+    cli.release();
+  }
+}
+
+const CACHE = new Map<string, { em: number; ttl: number; p: Promise<any> }>();
+function emCache<T>(chave: string, ttlMs: number, fazer: () => Promise<T>): Promise<T> {
+  const agora = Date.now();
+  CACHE.forEach((v, k) => { if (agora - v.em > v.ttl) CACHE.delete(k); });
+  const c = CACHE.get(chave);
+  if (c) return c.p;
+  const p = fazer();
+  CACHE.set(chave, { em: agora, ttl: ttlMs, p });
+  p.catch(() => CACHE.delete(chave));
+  return p;
+}
+// Periodo que ja acabou quase nao muda: 15 min. Periodo com hoje: 1 min.
+const ttlDe = (ate: string) => (ate < hojeBR() ? 15 * 60 * 1000 : 60 * 1000);
 
 function lerFiltros(req: Request) {
   const hoje = hojeBR();
@@ -147,9 +186,9 @@ export function registerIntegraChatGestao(app: Express) {
 
   app.get("/api/integra-chat/gestao", authenticateUser, requireRole(PAPEIS), async (req: Request, res: Response) => {
     const { de, ate, canal, agrupar } = lerFiltros(req);
-    const W = "WITH " + base(de, ate, canal);
     const B = (expr: string) => BUCKET(agrupar, expr);
     try {
+      const dados = await emCache(`g|${de}|${ate}|${canal}|${agrupar}`, ttlDe(ate), () => comBase(de, ate, canal, async (q, W) => {
       const [porDia, turnosDia, porHora, porCanal, porAtendente, respAtendente, porCliente, tipos, pedidos, eventos, portas, novas] = await Promise.all([
         q(`${W} SELECT ${B("tl")} AS dia,
               count(DISTINCT cid) AS conversas,
@@ -270,7 +309,7 @@ export function registerIntegraChatGestao(app: Express) {
       const vendasPorVendedor: Record<string, { n: number; v: number }> = {};
       for (const p of pedChat) { const k = String(p.vendedor || "?"); vendasPorVendedor[k] = vendasPorVendedor[k] || { n: 0, v: 0 }; vendasPorVendedor[k].n++; vendasPorVendedor[k].v += num(p.valor); }
 
-      res.json({
+      return ({
         filtros: { de, ate, canal: canal || null, agrupar },
         resumo: {
           clientesQueEscreveram: num(clientesUnicos.n),
@@ -301,6 +340,8 @@ export function registerIntegraChatGestao(app: Express) {
         eventos: evTot,
         portasIa: portas.map((r: any) => ({ porta: r.porta, n: num(r.n) })),
       });
+      }));
+      res.json(dados);
     } catch (e: any) {
       console.error("[CHAT-GESTAO]", e?.message || e);
       res.status(500).json({ error: e?.message || "falhou" });
@@ -313,6 +354,7 @@ export function registerIntegraChatGestao(app: Express) {
     const canal = String(req.query.canal || "").replace(/\D/g, "").slice(-4);
     const W = "WITH " + base(dia, dia, canal);
     try {
+      const dados = await emCache(`d|${dia}|${canal}`, ttlDe(dia), async () => {
       const linhas = await q(`${W},
         pc AS (SELECT cid, max(canal) AS canal,
             min(tl) AS primeira, max(tl) AS ultima,
@@ -341,7 +383,7 @@ export function registerIntegraChatGestao(app: Express) {
       const pedPorConv: Record<string, { n: number; v: number; ia: boolean }> = {};
       for (const p of ped) if (p.cid) { const k = String(p.cid); pedPorConv[k] = pedPorConv[k] || { n: 0, v: 0, ia: false }; pedPorConv[k].n++; pedPorConv[k].v += Number(p.valor || 0); if (p.da_ia) pedPorConv[k].ia = true; }
       const num = (v: any) => Number(v || 0);
-      res.json({
+      return ({
         dia, canal: canal || null,
         conversas: linhas.map((r: any) => {
           const fp = String(r.finalizada_por || "");
@@ -358,6 +400,8 @@ export function registerIntegraChatGestao(app: Express) {
           };
         }),
       });
+      });
+      res.json(dados);
     } catch (e: any) {
       console.error("[CHAT-GESTAO] dia", e?.message || e);
       res.status(500).json({ error: e?.message || "falhou" });
