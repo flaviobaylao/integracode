@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   MapPin, Navigation, Loader2, ArrowLeft, Phone, User, Crosshair,
   Store, Target, XCircle, Ban, HelpCircle, RefreshCw, Plus, Check, Camera, Search, X,
-  MessageCircle, Receipt,
+  MessageCircle, Receipt, Megaphone,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -281,6 +281,18 @@ export default function ConsultaLocal() {
   // Telefone dos Novos pontos, consultado SOB DEMANDA no Google (botão "Ver telefone") — chave = placeId.
   const [telefones, setTelefones] = useState<Record<string, { st: "loading" | "ok" | "sem" | "erro"; num?: string | null; msg?: string }>>({});
 
+  // 📣 Prospectar vizinhos (dez/2026): por enquanto só a Cinthia. Seleciona pontos → registra os
+  // leads no nome dela → manda o modelo oficial pelo 1841 → abre a conversa no Chat com a etiqueta do Flávio.
+  const [podeProspectar, setPodeProspectar] = useState<boolean>(false);
+  const [selProsp, setSelProsp] = useState<Record<string, boolean>>({});
+  const [prospFase, setProspFase] = useState<"idle" | "confirmar" | "enviando">("idle");
+  const [prospRes, setProspRes] = useState<Record<string, { status: string; msg: string }>>({});
+  useEffect(() => {
+    let vivo = true;
+    apiRequest("GET", "/api/prospectar-vizinhos/acesso").then((r: any) => { if (vivo) setPodeProspectar(!!(r && r.ok)); }).catch(() => {});
+    return () => { vivo = false; };
+  }, []);
+
   // ----- interno (telemarketing/administrativo): consulta pela região de um CLIENTE DE REFERÊNCIA -----
   // No PC (mouse/trackpad, sem GPS de campo) TODOS os usuários — inclusive admin e vendedor —
   // consultam pela região de um cliente de referência. No celular, só telemarketing/administrativo;
@@ -474,6 +486,43 @@ export default function ConsultaLocal() {
       setTelefones((m) => ({ ...m, [p.placeId]: { st: "erro", msg: String((e && e.message) || e) } }));
     }
   }, []);
+
+  const prospectarSelecionados = useCallback(async () => {
+    const alvos = novos.filter((p) => p.placeId && selProsp[p.placeId]);
+    if (!alvos.length) return;
+    setProspFase("enviando");
+    try {
+      // Telefone de cada ponto: o que já está na tela ou consulta agora no Google ("Ver telefone", com cache)
+      const pontos: any[] = [];
+      for (const p of alvos) {
+        const t = telefones[p.placeId];
+        let tel: string | null | undefined = t?.st === "ok" ? t.num : (p.telefoneConsultado ? p.telefone : undefined);
+        if (tel === undefined) {
+          try {
+            const r: any = await apiRequest("POST", "/api/radar/telefone", { placeId: p.placeId });
+            tel = r && r.ok ? (r.telefone || null) : null;
+            if (r && r.ok) setTelefones((m) => ({ ...m, [p.placeId]: r.telefone ? { st: "ok", num: r.telefone } : { st: "sem" } }));
+          } catch { tel = null; }
+        }
+        pontos.push({ placeId: p.placeId, nome: p.nome, categoria: p.categoria, endereco: p.endereco, lat: p.lat, lng: p.lng, leadId: p.leadId || null, telefone: tel ? completaDDD(tel, p.endereco) : null });
+      }
+      const r: any = await apiRequest("POST", "/api/prospectar-vizinhos", { referencia: clienteRef ? { id: clienteRef.id, nome: clienteRef.nome } : null, pontos });
+      if (r && r.ok) {
+        const m: Record<string, { status: string; msg: string }> = {};
+        for (const x of r.resultados || []) if (x.placeId) m[x.placeId] = { status: x.status, msg: x.msg || "" };
+        setProspRes((old) => ({ ...old, ...m }));
+        setSelProsp({});
+        const env = (r.resultados || []).filter((x: any) => x.status === "enviado").length;
+        toast({ title: `Prospecção: ${env} mensagem${env === 1 ? "" : "s"} na fila do 1841`, description: `${(r.resultados || []).length} ponto(s) processado(s) · leads no seu nome · conversas no Chat${r.etiqueta ? ` com a etiqueta ${r.etiqueta}` : ""}.` });
+      } else {
+        toast({ title: "Não foi possível prospectar", description: (r && r.message) || "", variant: "destructive" });
+      }
+    } catch (e: any) {
+      toast({ title: "Erro ao prospectar", description: String((e && e.message) || e), variant: "destructive" });
+    } finally {
+      setProspFase("idle");
+    }
+  }, [novos, selProsp, telefones, clienteRef, toast]);
 
   // Bloco do telefone no card do Novo ponto: número (WhatsApp se celular), "sem telefone" ou botão.
   const renderTelefonePonto = (p: NovoPonto) => {
@@ -937,6 +986,32 @@ export default function ConsultaLocal() {
               <>
                 <p className="text-xs text-muted-foreground">{novos.length} estabelecimento{novos.length > 1 ? "s" : ""} em até {novosRaio} m · ainda não cadastrado{novos.length > 1 ? "s" : ""}</p>
                 {novosOcultos > 0 && <p className="text-[11px] text-amber-700 dark:text-amber-400">{novosOcultos} ponto{novosOcultos > 1 ? "s" : ""} fora dos bairros/setores escolhidos pelo administrador {novosOcultos > 1 ? "foram ocultados" : "foi ocultado"}.</p>}{novosOcultosNota.n > 0 && <p className="text-[11px] text-amber-700 dark:text-amber-400">{novosOcultosNota.n} ponto{novosOcultosNota.n > 1 ? "s" : ""} com nota no Google abaixo de {novosOcultosNota.min.toLocaleString("pt-BR")} (ou sem nota) {novosOcultosNota.n > 1 ? "foram ocultados" : "foi ocultado"}.</p>}
+                {podeProspectar && (() => {
+                  const n = novos.filter((p) => p.placeId && selProsp[p.placeId]).length;
+                  const todos = novos.filter((p) => p.placeId && !prospRes[p.placeId]);
+                  return (
+                    <Card className="border-l-4 border-l-violet-500 bg-violet-50/60 dark:bg-violet-950/20" data-testid="barra-prospectar">
+                      <CardContent className="py-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-violet-800 dark:text-violet-300 inline-flex items-center gap-1.5"><Megaphone className="h-4 w-4" /> Prospectar vizinhos{clienteRef ? ` de ${clienteRef.nome}` : ""}</span>
+                          <button type="button" className="text-xs text-violet-700 dark:text-violet-300 hover:underline" onClick={() => setSelProsp(n ? {} : Object.fromEntries(todos.slice(0, 10).map((p) => [p.placeId, true])))} data-testid="button-prosp-todos">{n ? "Limpar seleção" : "Selecionar todos"}</button>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">Marque os pontos. Cada um vira lead no seu nome, recebe a mensagem oficial pelo 1841 (modelo de amostra grátis) e a conversa entra no Chat com a etiqueta do Flávio. Quem responder recebe o portfólio de revenda pela IA.</p>
+                        {prospFase === "confirmar" ? (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium">Enviar para {n} ponto{n > 1 ? "s" : ""}?</span>
+                            <Button size="sm" className="bg-violet-600 hover:bg-violet-700" onClick={prospectarSelecionados} data-testid="button-prosp-confirmar"><Check className="h-4 w-4 mr-1.5" /> Confirmar</Button>
+                            <Button size="sm" variant="outline" onClick={() => setProspFase("idle")}>Cancelar</Button>
+                          </div>
+                        ) : (
+                          <Button size="sm" className="bg-violet-600 hover:bg-violet-700" disabled={!n || prospFase === "enviando"} onClick={() => setProspFase("confirmar")} data-testid="button-prospectar">
+                            {prospFase === "enviando" ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Enviando…</> : <><Megaphone className="h-4 w-4 mr-1.5" /> Prospectar selecionados{n ? ` (${n})` : ""}</>}
+                          </Button>
+                        )}
+                      </CardContent>
+                    </Card>
+                  );
+                })()}
                 {novos.map((p) => {
                   const st = cadastrados[p.placeId];
                   return (
@@ -944,6 +1019,10 @@ export default function ConsultaLocal() {
                       <CardContent className="py-4 space-y-2">
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-start gap-2 min-w-0">
+                            {podeProspectar && p.placeId && !prospRes[p.placeId] && (
+                              <input type="checkbox" className="mt-1 h-4 w-4 accent-violet-600 shrink-0" checked={!!selProsp[p.placeId]} disabled={prospFase === "enviando"}
+                                onChange={(e) => setSelProsp((m) => { if (e.target.checked && Object.values(m).filter(Boolean).length >= 10) { toast({ title: "Máximo de 10 pontos por envio" }); return m; } return { ...m, [p.placeId]: e.target.checked }; })} data-testid="check-prospectar" />
+                            )}
                             {p.disponivel ? <Target className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" /> : p.jaVisitado ? <Ban className="h-5 w-5 text-gray-500 shrink-0 mt-0.5" /> : <MapPin className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />}
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 min-w-0">
@@ -970,6 +1049,11 @@ export default function ConsultaLocal() {
                         </div>
                         {p.endereco && <div className="text-xs text-muted-foreground pl-7 flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" />{p.endereco}</div>}
                         {renderTelefonePonto(p)}
+                        {prospRes[p.placeId] && (
+                          <div className={`text-xs pl-7 inline-flex items-center gap-1.5 ${prospRes[p.placeId].status === "enviado" ? "text-violet-700 dark:text-violet-300" : prospRes[p.placeId].status === "erro" ? "text-red-600" : "text-amber-700 dark:text-amber-400"}`} data-testid="prosp-resultado">
+                            <Megaphone className="h-3.5 w-3.5" /> {prospRes[p.placeId].status === "enviado" ? "Prospectado · " : ""}{prospRes[p.placeId].msg}
+                          </div>
+                        )}
                         <div className="pl-7 pt-1 flex items-center gap-3 flex-wrap">
                           {p.disponivel ? (
                             renderPegar(p.leadId)
