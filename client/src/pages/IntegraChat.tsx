@@ -1062,9 +1062,13 @@ export default function IntegraChat() {
                 <button onClick={fecharConversa} className={`text-gray-500 hover:text-gray-700 ${celular ? "h-9 w-9 flex items-center justify-center shrink-0" : ""}`} data-testid="voltar-lista"><ChevronLeft className={celular ? "h-6 w-6" : "h-4 w-4"} /></button>
                 <Avatar nome={nomeConversa(conv)} tamanho={34} />
                 <div className={`min-w-0 ${celular ? "flex-1" : ""}`} onClick={() => { if (celular) setPainelContato(true); }}>
-                  <div className="font-semibold truncate leading-tight">{nomeConversa(conv)}{contatoConversa(conv) && <span className="font-normal text-gray-500"> · {contatoConversa(conv)}</span>}</div>
+                  <div className="font-semibold truncate leading-tight">{nomeConversa(conv)}</div>
                   <div className={`flex items-center gap-1.5 text-[11px] text-gray-500 ${celular ? "whitespace-nowrap overflow-hidden" : ""}`}>
-                    <span className="truncate">{formatarFone(conv.customerPhone)}</span><span>·</span><span className="truncate">{nomeCanal(conv.channelPhone)}</span>
+                    <span className="truncate">{formatarFone(conv.customerPhone)}</span>
+                    {contatoConversa(conv)
+                      ? <><span>·</span><span className="truncate font-medium text-gray-700" title="Contato / comprador" data-testid="contato-topo">{contatoConversa(conv)}</span></>
+                      : !celular && <><span>·</span><button onClick={() => setPainelContato(true)} className="text-[#3b5bdb] hover:underline whitespace-nowrap" title="Informar o nome do comprador" data-testid="contato-topo-vazio">sem contato</button></>}
+                    <span>·</span><span className="truncate">{nomeCanal(conv.channelPhone)}</span>
                     {!celular && <>
                     {(etiquetasPorConversa[conv.id] || []).map(id => etiquetaPorId[id]).filter(Boolean).map((e: any) =>
                       <span key={e.id} className="px-1.5 rounded border text-[10px]" style={{ borderColor: e.color, color: e.color }}>{e.name}</span>)}
