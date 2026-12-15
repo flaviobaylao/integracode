@@ -4033,6 +4033,13 @@ export function registerChatRoutes(app: Express): void {
         }
       } catch (e: any) { console.error('[CHAT-LIST] nome fantasia', e?.message || e); }
 
+      // OBSERVACAO (15/12/2026): atendente acompanhando a conversa enquanto a IA atende.
+      const observacaoPorConv: Record<string, { agentId: string; userId: string; nome: string }> = {};
+      try {
+        const or: any = await db.execute(sql`SELECT conversation_id, agent_id, user_id, agent_nome FROM integra_chat_observacao`);
+        for (const r of (or.rows || [])) observacaoPorConv[String(r.conversation_id)] = { agentId: String(r.agent_id || ''), userId: String(r.user_id || ''), nome: String(nomeResponsavel[String(r.agent_id || '')] || r.agent_nome || '') };
+      } catch { /* tabela criada no primeiro uso */ }
+
       // Enriquecer conversas com dados relacionados
       const enrichedConversations = filteredConversations.map((conv: any) => {
         const assignedAgent = agents.find(a => a.id === conv.assignedAgentId);
@@ -4063,6 +4070,7 @@ export function registerChatRoutes(app: Express): void {
           // true = a IA esta conduzindo esta conversa agora (card roxo + envio travado no ChatCenter)
           iaAtendendo: iaConvs.has(String(conv.id)),
           tagCadeia: cadeiaConvs.has(String(conv.id)),
+          observador: observacaoPorConv[String(conv.id)] || null,
           customerId: conv.customerId,
           customerName: displayName,
           fantasyName: fantasiaPorCliente[String(conv.customerId || '')] || null,
