@@ -17,7 +17,7 @@ export function HonestLogo({ className = '', size = 'md' }: HonestLogoProps) {
     <div className={`flex items-center ${className}`}>
       <img
         src="/shop/honest-logo.png"
-        alt="Honest Sucos - Sucos e Bebidas Naturais"
+        alt="Honest Sucos Naturais"
         className={`${currentSize} w-auto object-contain`}
       />
     </div>

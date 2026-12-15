@@ -57,7 +57,7 @@ function Moldura({
             100% suco, sem adição de açúcares. Feito em Bela Vista de Goiás.
           </p>
           <p className="mt-3 text-xs text-gray-400">
-            Honest Sucos e Bebidas Naturais · WhatsApp (62) 9498-1841 · Av. T-63, 4466 - Anhanguera, Goiânia - GO<br />
+            Honest Sucos Naturais · WhatsApp (62) 9498-1841 · Av. T-63, 4466 - Anhanguera, Goiânia - GO<br />
             Uma marca da PURO INDÚSTRIA E COMÉRCIO DE PRODUTOS NATURAIS LTDA — CNPJ 28.295.493/0001-53
           </p>
         </div>
