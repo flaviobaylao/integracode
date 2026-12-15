@@ -16,6 +16,7 @@ import crypto from "crypto";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { authenticateUser } from "./authMiddleware";
+import { registerWaMigracao } from "./wa-migracao";
 
 const GV = () => process.env.WA_GRAPH_VERSION || "v21.0";
 const ultimos: any[] = [];
@@ -145,6 +146,7 @@ export async function enviarCloud(para: string, msg: Record<string, any>) {
 }
 
 export function registerWaCloud(app: Express) {
+  registerWaMigracao(app);
   garantirTabela().catch((e) => console.error("[WA-CLOUD] tabela:", e?.message || e));
   entradaLigada().catch(() => {});
   setInterval(() => { entradaLigada().catch(() => {}); }, 30000);

@@ -61,6 +61,7 @@ import ChatManagement from "@/pages/ChatManagement";
 import ChatCenter from "@/pages/ChatCenter";
 import IntegraChat from "@/pages/IntegraChat";
 import IntegraChatConexoes from "@/pages/IntegraChatConexoes";
+import IntegraChatMigracao1841 from "@/pages/IntegraChatMigracao1841";
 import AgentManagement from "@/pages/AgentManagement";
 import QuickTemplates from "@/pages/QuickTemplates";
 import TelemarketingHub from "@/pages/TelemarketingHub";
@@ -160,7 +161,7 @@ import ContabilidadeContabil from "@/pages/ContabilidadeContabil";
 // Casca que exibe a sidebar de seções persistente nas páginas de módulo
 // (rotas autenticadas que renderizam fora do Layout do Dashboard).
 // Não exibe em "/" (Home já tem sua própria sidebar) nem nas telas públicas.
-const NO_SIDEBAR_PATHS = ["/", "/login", "/set-password", "/admin-login", "/limpar-cache", "/pedido-rapido", "/chat", "/chat/conexoes"];
+const NO_SIDEBAR_PATHS = ["/", "/login", "/set-password", "/admin-login", "/limpar-cache", "/pedido-rapido", "/chat", "/chat/conexoes", "/chat/migracao-1841"];
 function AppShell({ isAuthenticated, children }: { isAuthenticated: boolean; children: React.ReactNode }) {
   const [location] = useLocation();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -351,6 +352,7 @@ function Router() {
           <Route path="/telemarketing/conversas" component={ChatManagement} />
           <Route path="/telemarketing/atendimento" component={ChatCenter} />
           <Route path="/chat/conexoes" component={IntegraChatConexoes} />
+          <Route path="/chat/migracao-1841" component={IntegraChatMigracao1841} />
           <Route path="/chat/gestao" component={IntegraChatGestao} />
           <Route path="/chat" component={IntegraChat} />
           <Route path="/telemarketing/agentes" component={AgentManagement} />
