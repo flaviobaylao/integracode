@@ -91,6 +91,16 @@ export async function avisarMensagemCliente(conversationId: string, texto: strin
       WHERE (${c.resp_user || ""} <> '' AND user_id = ${c.resp_user || ""})
          OR (modo = 'todas' AND ${iaAtende ? "nao" : "sim"} = 'sim')`);
     let rows = (alvos.rows || []) as any[];
+    // Quem esta OBSERVANDO a conversa (15/12/2026) tambem recebe o aviso.
+    try {
+      const ob: any = await db.execute(sql`SELECT user_id FROM integra_chat_observacao WHERE conversation_id = ${conversationId} LIMIT 1`);
+      const ou = String(ob.rows?.[0]?.user_id || "");
+      if (ou) {
+        const extra: any = await db.execute(sql`SELECT id, user_id, endpoint, p256dh, auth FROM push_inscricoes WHERE user_id = ${ou}`);
+        const ja = new Set(rows.map((x: any) => String(x.id)));
+        for (const x of (extra.rows || [])) if (!ja.has(String(x.id))) rows.push(x);
+      }
+    } catch { /* sem observacao */ }
     // Numero exclusivo de vendedor: so o dono e admin/administrativo recebem.
     try {
       const ce = await import("./canal-exclusivo");

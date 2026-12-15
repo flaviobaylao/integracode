@@ -310,7 +310,8 @@ export default function IntegraChat() {
         if (!ok) return false;
       }
       if (filtros.atendentes.length || filtros.semAtendente) {
-        const ok = (filtros.semAtendente && !c.assignedAgentId) || (c.assignedAgentId && filtros.atendentes.includes(c.assignedAgentId));
+        const ok = (filtros.semAtendente && !c.assignedAgentId) || (c.assignedAgentId && filtros.atendentes.includes(c.assignedAgentId))
+          || (!!c.observador?.agentId && filtros.atendentes.includes(c.observador.agentId));
         if (!ok) return false;
       }
       if (filtros.canais.length && !filtros.canais.includes(String(c.channelPhone || "").replace(/\D/g, ""))) return false;
@@ -475,6 +476,19 @@ export default function IntegraChat() {
     mutationFn: () => postar(`/api/integra-chat/conversations/${selecionada}/capturar`, {}),
     onSuccess: () => { toast({ title: "Conversa capturada", description: "A IA saiu. Ao terminar, finalize a conversa. Sem resposta sua por 1 hora, ela volta para a IA." }); invalidar(); queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", selecionada, "captura"] }); },
     onError: (e: any) => toast({ title: "Não capturou", description: e.message, variant: "destructive" }),
+  });
+  // OBSERVAR (regra do Flavio, 15/12/2026): acompanha a conversa sem tirar a IA.
+  const observacaoAtual = capturaData?.observacao || null;
+  const observadaPorMim = !!observacaoAtual && String(observacaoAtual.userId) === String((user as any)?.id);
+  const observar = useMutation({
+    mutationFn: () => postar(`/api/integra-chat/conversations/${selecionada}/observar`, {}),
+    onSuccess: () => { toast({ title: "Observando a conversa", description: "A IA continua atendendo. A conversa fica com você para acompanhar; capture se precisar assumir." }); invalidar(); queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", selecionada, "captura"] }); },
+    onError: (e: any) => toast({ title: "Não deu para observar", description: e.message, variant: "destructive" }),
+  });
+  const pararObservar = useMutation({
+    mutationFn: () => postar(`/api/integra-chat/conversations/${selecionada}/parar-observar`, {}),
+    onSuccess: () => { toast({ title: "Você parou de observar" }); invalidar(); queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", selecionada, "captura"] }); },
+    onError: (e: any) => toast({ title: "Não deu", description: e.message, variant: "destructive" }),
   });
   const devolverIA = useMutation({
     mutationFn: () => postar(`/api/integra-chat/conversations/${selecionada}/devolver-ia`, {}),
@@ -1000,6 +1014,7 @@ export default function IntegraChat() {
                     <div className="flex items-center gap-1 mt-1.5">
                       <div className="flex-1 flex flex-wrap gap-1 min-w-0">
                         {c.iaAtendendo && <span className="px-1.5 py-px rounded border border-violet-300 text-violet-700 text-[10px]">IA atendendo</span>}
+                        {c.iaAtendendo && c.observador?.nome && <span className="px-1.5 py-px rounded border border-sky-300 bg-sky-50 text-sky-700 text-[10px] truncate max-w-[110px]" title={`${c.observador.nome} está observando — a IA continua atendendo`} data-testid="observador">👁 {String(c.observador.nome).split(/[\s@.]/)[0]}</span>}
                         {ets.slice(0, 3).map((e: any) => <span key={e.id} className="px-1.5 py-px rounded border text-[10px] truncate max-w-[90px]" style={{ borderColor: e.color || "#94a3b8", color: e.color || "#475569" }}>{e.name}</span>)}
                       </div>
                       {(() => {
@@ -1232,8 +1247,31 @@ export default function IntegraChat() {
                   </div>
                 )}
                 {!travada && iaAtendendo && !convFinalizada && (
-                  <div className="mb-2 px-3 py-1.5 rounded-lg bg-violet-50 text-violet-800 text-xs flex items-center gap-2" data-testid="aviso-ia-atendendo">
-                    <span>🤖</span><span className="flex-1">A IA está atendendo{conv?.tagCadeia && conv?.assignedAgentName ? ` (aguardando ${conv.assignedAgentName})` : ""}. Se você responder, assume a conversa e a IA sai.</span>
+                  <div className="mb-2 px-3 py-1.5 rounded-lg bg-violet-50 text-violet-800 text-xs flex flex-wrap items-center gap-2" data-testid="aviso-ia-atendendo">
+                    <span>🤖</span>
+                    <span className="flex-1 min-w-[180px]">
+                      {observacaoAtual
+                        ? (observadaPorMim ? "Você está observando. A IA continua atendendo; se responder ou capturar, você assume e a IA sai." : `A IA está atendendo, com ${observacaoAtual.nome || "outro atendente"} observando. Se você responder, assume a conversa e a IA sai.`)
+                        : <>A IA está atendendo{conv?.tagCadeia && conv?.assignedAgentName ? ` (aguardando ${conv.assignedAgentName})` : ""}. Se você responder, assume a conversa e a IA sai.</>}
+                    </span>
+                    {!observacaoAtual && (
+                      <button onClick={() => observar.mutate()} disabled={observar.isPending} data-testid="observar"
+                        className="shrink-0 h-7 px-3 rounded-full border border-sky-400 bg-white text-sky-700 text-xs font-semibold disabled:opacity-50"
+                        title="Acompanhar a conversa sem tirar a IA">
+                        {observar.isPending ? "…" : "👁 Observar"}
+                      </button>
+                    )}
+                    {(observadaPorMim || (observacaoAtual && gestor)) && (
+                      <button onClick={() => pararObservar.mutate()} disabled={pararObservar.isPending} data-testid="parar-observar"
+                        className="shrink-0 text-sky-700 text-xs font-medium underline">Parar de observar</button>
+                    )}
+                    {(!observacaoAtual || observadaPorMim || gestor) && (
+                      <button onClick={() => capturar.mutate()} disabled={capturar.isPending} data-testid="capturar-ia"
+                        className="shrink-0 h-7 px-3 rounded-full text-white text-xs font-semibold disabled:opacity-50" style={{ background: AZUL }}
+                        title="Assumir o atendimento: a IA sai da conversa">
+                        {capturar.isPending ? "Capturando…" : "Capturar"}
+                      </button>
+                    )}
                   </div>
                 )}
                 {capturaAtual && !convFinalizada && (

@@ -37,6 +37,14 @@ function garantirTabela() {
       finalizada_por varchar
     )`);
     await db.execute(sql`ALTER TABLE integra_chat_estado ADD COLUMN IF NOT EXISTS ultimo_atendente varchar`);
+    // OBSERVACAO (regra do Flavio, 15/12/2026): o atendente acompanha a conversa sem tirar a IA.
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS integra_chat_observacao (
+      conversation_id varchar PRIMARY KEY,
+      user_id varchar,
+      agent_id varchar,
+      agent_nome varchar,
+      desde timestamptz NOT NULL DEFAULT now()
+    )`);
   })().catch((e) => { tabela = null; throw e; });
   return tabela;
 }
@@ -76,6 +84,7 @@ export async function capturaDe(conversationId: string): Promise<any | null> {
 // Fim do atendimento (finalizar): sem responsavel, IA livre para o proximo contato.
 export async function encerrarResponsavel(conversationId: string): Promise<void> {
   try { await garantirTabela(); await db.execute(sql`DELETE FROM integra_chat_captura WHERE conversation_id = ${conversationId}`); } catch { }
+  try { await db.execute(sql`DELETE FROM integra_chat_observacao WHERE conversation_id = ${conversationId}`); } catch { }
   try { await db.execute(sql`UPDATE chat_conversations SET assigned_agent_id = NULL, assigned_agent_color = NULL WHERE id = ${conversationId}`); } catch { }
   try { await db.execute(sql`DELETE FROM system_settings WHERE key = ${'ia_devolvida:' + conversationId}`); } catch { }
   try { const { liberarIA } = await import("./ia-fila"); await liberarIA(conversationId); } catch { }
@@ -153,9 +162,61 @@ export async function capturarConversa(id: string, userId: string): Promise<{ ok
     status = CASE WHEN status::text = 'resolved' THEN status ELSE 'in-progress' END, last_attended_at = now(), updated_at = now() WHERE id = ${id}`);
   await db.execute(sql`DELETE FROM system_settings WHERE key = ${'ia_devolvida:' + id}`);
   try { const { humanoAssumiu } = await import("./ia-fila"); await humanoAssumiu(id, userId); } catch { }
+  // Quem observava passa a atender (ou outro atendente assumiu): a observacao acaba.
+  try { await db.execute(sql`DELETE FROM integra_chat_observacao WHERE conversation_id = ${id}`); } catch { }
   await historico(id, ag.id, ag.name, ag.name, "captura");
   await msgSistema(id, `[Integra Chat] ${ag.name} capturou a conversa e assumiu o atendimento.`);
   return { ok: true, nome: ag.name };
+}
+
+// ---------------------------------------------------------------------------
+// OBSERVAR (regra do Flavio, 15/12/2026)
+// O atendente "puxa para si" a conversa so para ACOMPANHAR: ela aparece com ele na lista,
+// ele recebe os avisos de mensagem nova, mas a IA CONTINUA atendendo (o responsavel da
+// conversa nao muda, entao nada na regra da IA e afetado). Se precisar, ele captura de vez
+// (botao Capturar, ou escrevendo) e a observacao vira atendimento. Finalizar encerra.
+// ---------------------------------------------------------------------------
+export async function observacaoDe(conversationId: string): Promise<any | null> {
+  try {
+    await garantirTabela();
+    const r: any = await db.execute(sql`SELECT * FROM integra_chat_observacao WHERE conversation_id = ${conversationId} LIMIT 1`);
+    return r.rows?.[0] || null;
+  } catch { return null; }
+}
+
+export async function observarConversa(id: string, userId: string): Promise<{ ok: boolean; status?: number; error?: string; nome?: string }> {
+  await garantirTabela();
+  {
+    const { podeNoCanal } = await import("./canal-exclusivo");
+    const ru: any = await db.execute(sql`SELECT role FROM users WHERE id = ${userId} LIMIT 1`);
+    const v = await podeNoCanal(id, userId, ru.rows?.[0]?.role);
+    if (!v.ok) return { ok: false, status: 403, error: v.message || "Conversa de número exclusivo." };
+  }
+  const ag = await agenteDoUsuario(userId);
+  if (!ag) return { ok: false, status: 403, error: "Seu usuário não é atendente do chat (Telemarketing → Agentes)." };
+  const c: any = await db.execute(sql`SELECT status::text AS status FROM chat_conversations WHERE id = ${id} LIMIT 1`);
+  if (!c.rows?.length) return { ok: false, status: 404, error: "Conversa não encontrada." };
+  if (String(c.rows[0].status) === "resolved") return { ok: false, status: 409, error: "Conversa finalizada." };
+  if (!(await iaEstaNaConversa(id))) return { ok: false, status: 409, error: "A IA não está atendendo esta conversa: não há o que observar. Capture ou responda normalmente." };
+  const atual = await observacaoDe(id);
+  if (atual && String(atual.user_id) === String(userId)) return { ok: true, nome: ag.name };
+  if (atual) return { ok: false, status: 409, error: `${atual.agent_nome || "Outro atendente"} já está observando esta conversa.` };
+  await db.execute(sql`INSERT INTO integra_chat_observacao (conversation_id, user_id, agent_id, agent_nome, desde)
+    VALUES (${id}, ${userId}, ${ag.id}, ${ag.name}, now())
+    ON CONFLICT (conversation_id) DO UPDATE SET user_id = EXCLUDED.user_id, agent_id = EXCLUDED.agent_id, agent_nome = EXCLUDED.agent_nome, desde = now()`);
+  await historico(id, ag.id, ag.name, ag.name, "observacao");
+  await msgSistema(id, `[Integra Chat] 👁 ${ag.name} está observando a conversa. A IA continua atendendo.`);
+  return { ok: true, nome: ag.name };
+}
+
+export async function pararObservacao(id: string, userId: string, gestor: boolean): Promise<{ ok: boolean; status?: number; error?: string }> {
+  const atual = await observacaoDe(id);
+  if (!atual) return { ok: true };
+  if (String(atual.user_id) !== String(userId) && !gestor) return { ok: false, status: 403, error: `Quem observa é ${atual.agent_nome}.` };
+  await db.execute(sql`DELETE FROM integra_chat_observacao WHERE conversation_id = ${id}`);
+  await historico(id, String(atual.agent_id || ""), String(atual.agent_nome || ""), String(atual.agent_nome || ""), "fim_observacao");
+  await msgSistema(id, `[Integra Chat] ${atual.agent_nome || "O atendente"} parou de observar a conversa.`);
+  return { ok: true };
 }
 
 async function agenteDoUsuario(userId: string): Promise<{ id: string; name: string; color: string | null } | null> {
@@ -270,6 +331,7 @@ async function inatividadeTick() {
     }
     // Finalizada com captura aberta: limpa.
     await db.execute(sql`DELETE FROM integra_chat_captura k USING chat_conversations c WHERE c.id = k.conversation_id AND c.status::text = 'resolved'`);
+    await db.execute(sql`DELETE FROM integra_chat_observacao o USING chat_conversations c WHERE c.id = o.conversation_id AND c.status::text = 'resolved'`);
     // Conversa encerrada por outro caminho (status 'resolved') aparece finalizada no Integra Chat.
     await db.execute(sql`INSERT INTO integra_chat_estado (conversation_id, finalizada_em, finalizada_por)
       SELECT c.id, now(), 'sincronia' FROM chat_conversations c
@@ -293,7 +355,39 @@ export function registerIntegraCaptura(app: Express) {
   app.get("/api/integra-chat/conversations/:id/captura", authenticateUser, async (req: Request, res: Response) => {
     const id = String(req.params.id);
     const cap = await capturaDe(id);
-    res.json({ captura: cap ? { userId: cap.user_id, agentId: cap.agent_id, nome: cap.agent_nome, em: cap.capturada_em } : null, iaAtendendo: await iaEstaNaConversa(id) });
+    const obs = await observacaoDe(id);
+    res.json({
+      captura: cap ? { userId: cap.user_id, agentId: cap.agent_id, nome: cap.agent_nome, em: cap.capturada_em } : null,
+      observacao: obs ? { userId: obs.user_id, agentId: obs.agent_id, nome: obs.agent_nome, desde: obs.desde } : null,
+      iaAtendendo: await iaEstaNaConversa(id),
+    });
+  });
+
+  app.post("/api/integra-chat/conversations/:id/observar", authenticateUser, async (req: Request, res: Response) => {
+    try {
+      const u = (req as any).currentUser || (req as any).user;
+      if (!u?.id) return res.status(401).json({ error: "Faça login" });
+      const r = await observarConversa(String(req.params.id), String(u.id));
+      if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+      res.json({ success: true, nome: r.nome });
+    } catch (e: any) {
+      console.error("[OBSERVAR]", e?.message || e);
+      res.status(500).json({ error: "Não foi possível observar" });
+    }
+  });
+
+  app.post("/api/integra-chat/conversations/:id/parar-observar", authenticateUser, async (req: Request, res: Response) => {
+    try {
+      const u = (req as any).currentUser || (req as any).user;
+      if (!u?.id) return res.status(401).json({ error: "Faça login" });
+      const gestor = ["admin", "administrative", "coordinator"].includes(String(u.role || ""));
+      const r = await pararObservacao(String(req.params.id), String(u.id), gestor);
+      if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+      res.json({ success: true });
+    } catch (e: any) {
+      console.error("[OBSERVAR] parar:", e?.message || e);
+      res.status(500).json({ error: "Não foi possível parar de observar" });
+    }
   });
 
   app.post("/api/integra-chat/conversations/:id/capturar", authenticateUser, async (req: Request, res: Response) => {

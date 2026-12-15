@@ -1054,6 +1054,8 @@ export async function marcarAtendida(conversationId: string, userId?: string): P
 export async function humanoAssumiu(conversationId: string, userId?: string): Promise<void> {
   if (!conversationId) return;
   await marcarAtendida(conversationId, userId);
+  // Humano assumiu: quem so observava passa a atender (ou outro assumiu) - fim da observacao.
+  try { await db.execute(sql`DELETE FROM integra_chat_observacao WHERE conversation_id = ${conversationId}`); } catch { /* tabela pode nao existir ainda */ }
   try {
     if ((await getSetting('ia_sai_quando_humano_entra', 'on')) !== 'on') return;
     // Ja marcada (transferencia ou entrada anterior): nao reescreve, para o horario da
