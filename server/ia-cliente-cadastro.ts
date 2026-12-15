@@ -117,7 +117,7 @@ export async function ultimaFormaPagamento(customerId: string): Promise<{ codigo
     const r: any = await db.execute(sql`
       SELECT payment_method FROM sales_cards
        WHERE customer_id = ${customerId} AND COALESCE(operation_type::text, 'venda') = 'venda'
-         AND COALESCE(status::text, '') NOT IN ('cancelado', 'cancelled', 'lixeira', 'trash', 'deleted')
+         AND COALESCE(status::text, '') NOT IN ('no_sale', 'cancelado', 'cancelled', 'lixeira', 'trash', 'deleted')
          AND payment_method IS NOT NULL
        ORDER BY created_at DESC LIMIT 1`);
     let cod = String(r.rows?.[0]?.payment_method || '');
