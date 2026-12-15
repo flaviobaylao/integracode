@@ -1180,6 +1180,11 @@ export default function IntegraChat() {
                           <div className={`${celular ? "max-w-[85%]" : "max-w-[68%]"} min-w-0 rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`}>
                             {minha && <div className={`text-[11px] font-semibold mb-0.5 ${a?.ia ? "text-violet-700" : "text-gray-700"}`}>{a?.ia ? "🤖 " : ""}{a?.nome}:</div>}
                             {corpoMensagem(m)}
+                            {(m.metadata as any)?.apagadaNoWhatsapp && (
+                              <div className="mt-1 text-[10px] italic text-red-500" data-testid={`apagada-${m.id}`} title="A mensagem foi apagada no WhatsApp, mas fica guardada no Integra Chat">
+                                🚫 Apagada no WhatsApp {(m.metadata as any)?.apagadaPor === "celular" ? "pelo celular" : "pelo cliente"} — mantida no Integra
+                              </div>
+                            )}
                             <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-gray-400">
                               <span>{format(d, "HH:mm")}</span>{minha && <Ticks ack={m.ack} em={m.createdAt} />}
                             </div>

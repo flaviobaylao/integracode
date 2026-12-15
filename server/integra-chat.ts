@@ -150,6 +150,7 @@ async function enviarAgendadas() {
 }
 
 export function registerIntegraChat(app: Express): void {
+  import("./chat-imutavel").then(m => m.garantirMensagensImutaveis()).catch(() => {});
   registerIntegraCaptura(app);
   registerIntegraChatGestao(app);
   garantirTabelas().catch((e) => console.error("[INTEGRA-CHAT] tabelas:", e?.message || e));

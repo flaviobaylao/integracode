@@ -348,6 +348,14 @@ async function entregarAoChat(sessao: string, m: any, deMim = false) {
   const fone = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
   if (!fone || !key.id) return;
   const c = conteudo(m.message);
+  // Apagada no WhatsApp (pelo cliente ou pelo celular): a mensagem FICA no chat; so marcamos.
+  if (c?.protocolMessage && (c.protocolMessage.type === 0 || c.protocolMessage.type === "REVOKE") && c.protocolMessage.key?.id) {
+    try {
+      await db.execute(sql`UPDATE chat_messages SET metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('apagadaNoWhatsapp', true, 'apagadaNoWhatsappEm', now()::text, 'apagadaPor', ${deMim ? "celular" : "cliente"}::text)
+        WHERE external_id = ${"qr-" + String(c.protocolMessage.key.id)}`);
+    } catch (e: any) { console.error("[WA-QR] marcar apagada:", e?.message || e); }
+    return;
+  }
   if (!c || c.protocolMessage || c.reactionMessage || c.senderKeyDistributionMessage && Object.keys(c).length === 1 || c.pollUpdateMessage) return;
 
   let message: any = null; let base64: string | undefined; let mimetype: string | undefined;
