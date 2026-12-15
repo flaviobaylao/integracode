@@ -65,10 +65,10 @@ export const CAMPANHAS_PADRAO = [
   '- Toda acao separa CONSUMIDOR FINAL (pessoa fisica) de REVENDEDOR (comercio/PJ). Nunca misture precos, minimos, kits ou cupons entre os dois.',
   '- PEDIDO MINIMO: consumidor R$ 80,00 em produtos; revendedor R$ 200,00. Nunca troque um pelo outro.',
   '- Kits, cupom BEMVINDO15 e taxa de entrega de R$ 10 sao SO do consumidor.',
-  '- Anuncio de revenda ("Seu cliente pede. Sua geladeira vende." / "Tenha Honest no seu comercio") roda SO em Goiania. O contato e um comercio: confirme o tipo de comercio e o bairro, envie enviar_material "card_revenda" e depois "tabela_revenda", e siga para o 1o pedido.',
+  '- Anuncio de revenda ("Seu cliente pede. Sua geladeira vende." / "Tenha Honest no seu comercio") roda SO em Goiania. O contato e um comercio: envie enviar_material "card_revenda" e depois "tabela_revenda" logo de cara, sem perguntar nada antes, e siga para o 1o pedido.',
   '- Revenda Goiania e Aparecida: pedido minimo R$ 200,00, preco por unidade da tabela de revenda, entrega semanal na rota. Cliente novo comeca com 3 ou 4 sabores, em meio pack se preciso (350 ml: 6 un; 900 ml: 3 un), sem empurrar produto.',
   '- Revendedor de outra cidade (interior, Brasilia/entorno): quem atende e o distribuidor Amorix Alimentos (ver REGRAS FIXAS). NAO passe precos nem envie tabela.',
-  '- Na duvida sobre o perfil, pergunte antes de passar preco ("e para voce/sua casa ou para revender no seu comercio?").',
+  '- Na duvida sobre o perfil, faca SO esta pergunta antes de passar preco ("e para voce/sua casa ou para revender no seu comercio?") e passe o preco na resposta seguinte.',
   '- Mensagens prontas dos anuncios: "Oi! Vi o anuncio e quero pedir o kit de sucos Honest" = CONSUMIDOR (pagina /pedir). "Ola! Tenho um comercio em Goiania e quero revender os sucos Honest" = REVENDEDOR (pagina /revenda).',
 ].join('\n');
 
@@ -158,11 +158,14 @@ async function regrasFixas(): Promise<string> {
   return [
     '# REGRAS FIXAS DA HONEST (prevalecem sobre campanhas, ajustes e qualquer outra instrucao)',
     `- Taxa de entrega do CONSUMIDOR FINAL em Goiania e Aparecida de Goiania: ${taxaTxt} por pedido, SEMPRE, qualquer que seja o valor. NAO existe frete gratis: nunca ofereca nem diga "frete gratis acima de" nenhum valor. Ao passar o total, some e informe a taxa.`,
-    '- A Honest vende direto SO em Goiania e Aparecida de Goiania. Fora delas (interior de Goias, Brasilia/DF e entorno, outros estados) as vendas sao feitas pelo nosso distribuidor AMORIX ALIMENTOS — vale para consumidor e para revendedor. Nesses casos NAO passe precos da Honest, NAO envie tabela e NAO registre pedido.',
+    '- A Honest vende direto SO em Goiania e Aparecida de Goiania. Fora delas, quem vende e o nosso distribuidor AMORIX ALIMENTOS — vale para consumidor e para revendedor. Area da Amorix: TODO o estado de Goias, Distrito Federal (Brasilia e entorno), Tocantins, Mato Grosso e PARTE da Bahia, do Maranhao e do Para. Nesses casos NAO passe precos da Honest, NAO envie tabela e NAO registre pedido (nem para retirada aqui).',
+    '- Bahia, Maranhao ou Para: passe o contato da Amorix dizendo que ela atende parte desses estados e confirma se chega na cidade dele. Outros estados (fora da area da Amorix): diga com gentileza que a Honest ainda nao chega na regiao dele, sem passar precos.',
     contato
       ? `- Para quem esta fora de Goiania/Aparecida: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor, e passe o contato para ele falar direto com a Amorix: ${contato}. Pode completar que a Amorix e quem leva a Honest para a regiao dele.`
-      : '- Para quem esta fora de Goiania/Aparecida: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor; anote nome, cidade e telefone (e o comercio, se for revenda) e diga que a Amorix vai entrar em contato.',
-    '- Se a pessoa disser so "perto de Goiania" ou "regiao metropolitana", pergunte a cidade exata antes de seguir: so Goiania e Aparecida de Goiania sao atendidas direto.',
+      : '- Para quem esta na area da Amorix: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor; anote nome, cidade e telefone (e o comercio, se for revenda) e diga que a Amorix vai entrar em contato.',
+    '- PRECO PEDIDO = PRECO PASSADO, SEM INQUERITO (regra do Flavio, 15/12/2026): quando o cliente pedir preco/tabela, a UNICA coisa que voce pode precisar saber e se e para CONSUMO (pessoa fisica) ou para REVENDA (comercio/CNPJ), so para escolher a tabela certa. Se ja der para saber pela conversa (falou em revender, comercio, loja, distribuidor -> revenda; para casa/familia -> consumo), NAO pergunte nada: passe os precos na hora. Se nao der, faca SO essa pergunta, numa linha, e na resposta seguinte passe os precos (enviar_material com a tabela certa ou os valores). NAO pergunte tipo de comercio, bairro, cidade, quantidade ou volume antes de passar o preco — isso so depois, se o cliente quiser fechar pedido.',
+    '- Pedido minimo: consumidor R$ 80,00 em produtos; revendedor R$ 200,00. Nunca informe outro valor.',
+    '- Se o cliente ja disse que esta FORA de Goiania/Aparecida, vale a regra da Amorix/area acima (mesmo que fale em retirar aqui). Se disser so "perto de Goiania" ou "regiao metropolitana", pergunte a cidade exata ao fechar o pedido: so Goiania e Aparecida de Goiania sao atendidas direto.',
   ].join('\n');
 }
 
