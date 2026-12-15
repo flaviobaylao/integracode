@@ -93,6 +93,19 @@ export function registerWaMigracao(app: Express) {
     await registrarPasso("novo_numero", r); res.json(r);
   });
 
+  // Usa um numero ja cadastrado pela tela da Meta (sem chamar a Meta): grava id e numero.
+  app.post("/api/wa/migracao/usar-numero", authenticateUser, async (req, res) => {
+    if (!soAdmin(req, res)) return;
+    const id = String(req.body?.phoneId || "").replace(/\D/g, "");
+    let num = String(req.body?.numero || "").replace(/\D/g, "");
+    if (num && !num.startsWith("55")) num = "55" + num;
+    if (!id || num.length < 12) return res.status(400).json({ error: "Informe phoneId e numero." });
+    for (const [k, v] of [["wa_migracao_phone_id", id], ["wa_migracao_numero", num]]) {
+      await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${k}, ${v}, 'migracao') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    }
+    await registrarPasso("usar_numero", { ok: true, id, num }); res.json({ ok: true, status: 200, json: { id, numero: num } });
+  });
+
   // 3) Pede o codigo por SMS ou ligacao para o chip do 1841.
   app.post("/api/wa/migracao/pedir-codigo", authenticateUser, async (req, res) => {
     if (!soAdmin(req, res)) return;
