@@ -955,9 +955,43 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       customer ? ('Cliente cadastrado: ' + (customer.fantasyName || customer.name || customer.id)) : '** Cliente NÃO cadastrado — vincular/cadastrar antes de faturar **',
     ].filter(Boolean).join('\n');
 
+    // 👤 VENDEDOR DA VENDA FEITA PELA IA (regra do Flavio, 15/12/2026):
+    //  1) atendente OBSERVANDO a conversa quando a IA fechou o pedido -> a venda e dele;
+    //  2) senao, o vendedor do CADASTRO do cliente (carteira real);
+    //  3) senao (cliente novo / sem carteira) -> HOTSITE.
+    let _vendedorIA: { id: string; nome: string; motivo: string } | null = null;
+    try {
+      if (ctx?.conversationId) {
+        const ob: any = await db.execute(sql`SELECT a.user_id, coalesce(o.agent_nome, a.name) AS nome
+          FROM integra_chat_observacao o JOIN chat_agents a ON a.id = o.agent_id
+          WHERE o.conversation_id = ${String(ctx.conversationId)} AND a.user_id IS NOT NULL LIMIT 1`);
+        const r = ob.rows?.[0];
+        if (r?.user_id) _vendedorIA = { id: String(r.user_id), nome: String(r.nome || ''), motivo: 'observando a conversa' };
+      }
+    } catch { /* sem observacao */ }
+    // Carteira PADRAO da IA (ia_carteira_padrao, hoje "Honest Admin") nao e vendedor: conta como sem carteira.
+    let _carteiraPadraoIA = '';
+    try { _carteiraPadraoIA = String(await (await import('./ia-fila')).carteiraPadrao()); } catch { }
+    if (!_vendedorIA && walletSellerId && walletSellerId !== _carteiraPadraoIA) {
+      let nome = '';
+      try { const u = await storage.getUser(walletSellerId); if (u) nome = `${(u as any).firstName || ''} ${(u as any).lastName || ''}`.trim(); } catch { }
+      _vendedorIA = { id: walletSellerId, nome, motivo: 'vendedor do cadastro do cliente' };
+    }
+    if (!_vendedorIA) {
+      try {
+        const h: any = await db.execute(sql`SELECT id FROM users WHERE upper(trim(coalesce(first_name,'') || ' ' || coalesce(last_name,''))) LIKE 'HOTSITE%'
+          OR upper(split_part(coalesce(email,''), '@', 1)) = 'HOTSITE' ORDER BY coalesce(is_active, true) DESC LIMIT 1`);
+        const hid = h.rows?.[0]?.id ? String(h.rows[0].id) : await (await import('./ia-fila')).carteiraPadrao();
+        _vendedorIA = { id: hid, nome: 'HOTSITE', motivo: 'cliente novo / sem vendedor no cadastro' };
+      } catch {
+        _vendedorIA = { id: await (await import('./ia-fila')).carteiraPadrao(), nome: 'HOTSITE', motivo: 'cliente novo / sem vendedor no cadastro' };
+      }
+    }
+    console.log(`👤 [IA-VENDA] vendedor da venda: ${_vendedorIA.nome || _vendedorIA.id} (${_vendedorIA.motivo})`);
+
     const card: any = await storage.createSalesCard({
       customerId: customer?.id || ('ig-order-' + rid()),
-      sellerId: 'chatgpt-ai',
+      sellerId: _vendedorIA.id,
       status: 'pending',
       // Origem real do pedido: antes era fixo 'instagram', o que rotulava errado todo
       // pedido feito por outro canal (WhatsApp) no pipeline e nos relatorios de origem.
@@ -965,7 +999,7 @@ async function registrarPedido(input: any, ctx: any): Promise<string> {
       operationType: 'venda',
       saleValue: total.toFixed(2),
       products,
-      notes,
+      notes: notes + '\nVendedor da venda: ' + (_vendedorIA.nome || _vendedorIA.id) + ' (' + _vendedorIA.motivo + ')',
       routeDay: mapWeekday(inp.dia_entrega),
       recurrenceType: 'semanal',
       paymentMethod: mapPayment(inp.forma_pagamento),
