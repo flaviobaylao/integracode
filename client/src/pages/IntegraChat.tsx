@@ -896,28 +896,33 @@ export default function IntegraChat() {
               <ListChecks className="h-4 w-4" />
             </BotaoIcone>
           </div>
-          {etiquetas.length > 0 && (
-            <div className="flex items-center gap-1.5 px-3 pb-2 overflow-x-auto whitespace-nowrap" data-testid="filtro-rapido-etiquetas" title="Filtrar por etiqueta">
-              <Tag className="h-3.5 w-3.5 shrink-0 text-gray-400" />
-              <button onClick={() => setFiltros(f => ({ ...f, etiquetas: [], semEtiqueta: false }))}
-                className={`h-6 px-2.5 rounded-full text-[11px] border shrink-0 ${!filtros.etiquetas.length && !filtros.semEtiqueta ? "bg-[#3b5bdb] text-white border-[#3b5bdb]" : "bg-white text-gray-600 hover:bg-gray-50"}`}
-                data-testid="etiqueta-rapida-todas">Todas</button>
-              {etiquetas.map((e: any) => {
-                const on = filtros.etiquetas.includes(e.id);
-                return (
-                  <button key={e.id} onClick={() => setFiltros(f => ({ ...f, etiquetas: alternar(f.etiquetas, e.id) }))}
-                    className={`h-6 px-2.5 rounded-full text-[11px] border shrink-0 flex items-center gap-1 ${on ? "text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
-                    style={on ? { background: e.color || AZUL, borderColor: e.color || AZUL } : undefined}
-                    data-testid={`etiqueta-rapida-${e.id}`}>
-                    {!on && <span className="h-2 w-2 rounded-full" style={{ background: e.color || "#999" }} />}{e.name}
-                  </button>
-                );
-              })}
-              <button onClick={() => setFiltros(f => ({ ...f, semEtiqueta: !f.semEtiqueta }))}
-                className={`h-6 px-2.5 rounded-full text-[11px] border shrink-0 ${filtros.semEtiqueta ? "bg-gray-700 text-white border-gray-700" : "bg-white text-gray-600 hover:bg-gray-50"}`}
-                data-testid="etiqueta-rapida-sem">Sem etiqueta</button>
-            </div>
-          )}
+          {etiquetas.length > 0 && (() => {
+            const valorEtiqueta = filtros.semEtiqueta && !filtros.etiquetas.length ? "__sem__"
+              : filtros.etiquetas.length === 1 && !filtros.semEtiqueta ? filtros.etiquetas[0]
+              : (filtros.etiquetas.length || filtros.semEtiqueta) ? "__varias__" : "";
+            const corSel = etiquetaPorId[valorEtiqueta]?.color;
+            return (
+              <div className="flex items-center gap-2 px-3 pb-2" data-testid="filtro-rapido-etiquetas">
+                <Tag className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                {corSel && <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: corSel }} />}
+                <select value={valorEtiqueta} data-testid="filtro-etiqueta-select" title="Filtrar por etiqueta"
+                  onChange={e => {
+                    const v = e.target.value;
+                    setFiltros(f => v === "" ? { ...f, etiquetas: [], semEtiqueta: false }
+                      : v === "__sem__" ? { ...f, etiquetas: [], semEtiqueta: true }
+                      : v === "__varias__" ? f
+                      : { ...f, etiquetas: [v], semEtiqueta: false });
+                  }}
+                  className={`flex-1 h-8 px-2 rounded-lg border text-xs bg-white outline-none ${valorEtiqueta ? "border-[#3b5bdb] text-[#3b5bdb] font-medium" : "text-gray-600"}`}>
+                  <option value="">Todas as etiquetas</option>
+                  {etiquetas.map((e: any) => <option key={e.id} value={e.id}>{e.name}</option>)}
+                  <option value="__sem__">Sem etiqueta</option>
+                  {valorEtiqueta === "__varias__" && <option value="__varias__">Várias (pelo filtro)</option>}
+                </select>
+                {valorEtiqueta && <button onClick={() => setFiltros(f => ({ ...f, etiquetas: [], semEtiqueta: false }))} className="text-gray-400 hover:text-gray-700" title="Limpar etiqueta" data-testid="limpar-etiqueta"><X className="h-3.5 w-3.5" /></button>}
+              </div>
+            );
+          })()}
           {modoSelecao && (
             <div className="mx-3 mb-2 p-2 rounded-lg border bg-white space-y-2" data-testid="barra-acoes-massa">
               <div className="flex items-center gap-2">
