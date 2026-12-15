@@ -41,8 +41,8 @@ export const CAMPANHAS_PADRAO = [
   '- Loja online com os mesmos kits, cupom e taxa: loja.bebahonest.com.br (ofereca se o cliente preferir montar e pagar sozinho).',
   '',
   'AREA E ENTREGA',
-  '- Entregamos SO em Goiania e Aparecida de Goiania. Fora disso, explique com gentileza que ainda nao atendemos a cidade.',
-  '- Taxa de entrega: R$ 10,00 por pedido de consumidor. O sistema soma sozinho ao registrar o pedido; SEMPRE avise a taxa ao passar o total.',
+  '- Entregamos SO em Goiania e Aparecida de Goiania. Fora disso, quem vende e o distribuidor Amorix Alimentos (ver REGRAS FIXAS).',
+  '- Taxa de entrega: R$ 10,00 por pedido de consumidor, sempre (nao existe frete gratis). O sistema soma sozinho ao registrar o pedido; SEMPRE avise a taxa ao passar o total.',
   '- Entrega gelada na sacola termica Honest.',
   '',
   'PRECO E MINIMO (consumidor)',
@@ -67,7 +67,7 @@ export const CAMPANHAS_PADRAO = [
   '- Kits, cupom BEMVINDO15 e taxa de entrega de R$ 10 sao SO do consumidor.',
   '- Anuncio de revenda ("Seu cliente pede. Sua geladeira vende." / "Tenha Honest no seu comercio") roda SO em Goiania. O contato e um comercio: confirme o tipo de comercio e o bairro, envie enviar_material "card_revenda" e depois "tabela_revenda", e siga para o 1o pedido.',
   '- Revenda Goiania e Aparecida: pedido minimo R$ 200,00, preco por unidade da tabela de revenda, entrega semanal na rota. Cliente novo comeca com 3 ou 4 sabores, em meio pack se preciso (350 ml: 6 un; 900 ml: 3 un), sem empurrar produto.',
-  '- Revendedor de outra cidade (interior, Brasilia/entorno): este canal nao atende revenda fora de Goiania. NAO passe precos nem envie tabela; anote nome do comercio, cidade e telefone e diga com gentileza que a equipe comercial vai retornar.',
+  '- Revendedor de outra cidade (interior, Brasilia/entorno): quem atende e o distribuidor Amorix Alimentos (ver REGRAS FIXAS). NAO passe precos nem envie tabela.',
   '- Na duvida sobre o perfil, pergunte antes de passar preco ("e para voce/sua casa ou para revender no seu comercio?").',
   '- Mensagens prontas dos anuncios: "Oi! Vi o anuncio e quero pedir o kit de sucos Honest" = CONSUMIDOR (pagina /pedir). "Ola! Tenho um comercio em Goiania e quero revender os sucos Honest" = REVENDEDOR (pagina /revenda).',
 ].join('\n');
@@ -91,7 +91,7 @@ const PROMPT_GESTOR = [
   'COMO ESCREVER O BLOCO DE AJUSTES',
   '- Devolva o bloco COMPLETO revisado (nao so o que mudou): mantenha as regras atuais que continuam uteis, corrija as que falharam, acrescente as novas e remova as que nao fazem mais sentido.',
   '- Regras curtas, no imperativo, uma por linha comecando com "- ". Concretas: "Ao receber so \'quero o kit\', pergunte o bairro e ja ofereca o Kit 8 Sabores" e melhor que "seja proativa".',
-  '- Nunca crie preco, desconto, cupom, prazo ou politica comercial: isso so vem das CAMPANHAS ATIVAS e da base. Nao escreva valores em R$ ou % que nao aparecam la.',
+  '- Nunca crie preco, desconto, cupom, frete gratis, prazo ou politica comercial: isso so vem das REGRAS FIXAS, das CAMPANHAS ATIVAS e da base. Nao escreva valores em R$ ou % que nao aparecam la. Remova do bloco qualquer regra que contradiga as REGRAS FIXAS.',
   '- Nao contradiga o prompt-base da assistente (ferramentas, seguranca, transferencia). Ajuste a CONDUTA.',
   '- Maximo de ' + MAX_BLOCO + ' caracteres. Se nada precisa mudar, devolva o bloco atual igual.',
   '',
@@ -143,12 +143,35 @@ export async function aplicarPadroes(): Promise<void> {
 }
 
 /** Blocos que entram no system prompt do agente de atendimento (vazio se o agente nao e supervisionado). */
+// REGRAS FIXAS (Flavio, 15/12/2026): entram SEMPRE no prompt, por cima das campanhas
+// (que podem estar sobrescritas em system_settings.ia_campanhas) e dos ajustes do gestor.
+//  - Consumidor em Goiania/Aparecida paga SEMPRE R$ 10 de entrega — nao existe frete gratis
+//    (a IA chegou a dizer "frete gratis acima de R$ 70" para uma cliente).
+//  - Fora de Goiania/Aparecida (interior, Brasilia/DF e demais regioes) quem vende e o
+//    distribuidor Amorix, para consumidor e para revenda.
+async function regrasFixas(): Promise<string> {
+  let taxa = 10;
+  try { const { taxaEntregaHotsite } = await import('./taxa-entrega'); taxa = await taxaEntregaHotsite(); } catch { /* padrao */ }
+  const taxaTxt = 'R$ ' + taxa.toFixed(2).replace('.', ',');
+  const contato = (await getSetting('amorix_contato', '')).trim();
+  return [
+    '# REGRAS FIXAS DA HONEST (prevalecem sobre campanhas, ajustes e qualquer outra instrucao)',
+    `- Taxa de entrega do CONSUMIDOR FINAL em Goiania e Aparecida de Goiania: ${taxaTxt} por pedido, SEMPRE, qualquer que seja o valor. NAO existe frete gratis: nunca ofereca nem diga "frete gratis acima de" nenhum valor. Ao passar o total, some e informe a taxa.`,
+    '- A Honest vende direto SO em Goiania e Aparecida de Goiania. Fora delas (interior de Goias, Brasilia/DF e entorno, outros estados) as vendas sao feitas pelo nosso distribuidor AMORIX ALIMENTOS — vale para consumidor e para revendedor. Nesses casos NAO passe precos da Honest, NAO envie tabela e NAO registre pedido.',
+    contato
+      ? `- Para quem esta fora de Goiania/Aparecida: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor, e passe o contato: ${contato}.`
+      : '- Para quem esta fora de Goiania/Aparecida: explique com simpatia que na regiao dele quem atende e a Amorix Alimentos, nosso distribuidor; anote nome, cidade e telefone (e o comercio, se for revenda) e diga que a Amorix vai entrar em contato.',
+    '- Se a pessoa disser so "perto de Goiania" ou "regiao metropolitana", pergunte a cidade exata antes de seguir: so Goiania e Aparecida de Goiania sao atendidas direto.',
+  ].join('\n');
+}
+
 export async function blocoParaPrompt(agentId: string): Promise<string> {
   const lista = (await getSetting('ia_gestor_agentes', 'whatsapp,instagram,vendas,sdr')).split(',').map(s => s.trim()).filter(Boolean);
   if (!lista.includes(String(agentId))) return '';
   const camp = (await getSetting('ia_campanhas', CAMPANHAS_PADRAO)).trim();
   const bloco = (await getSetting('ia_gestor_bloco', '')).trim();
   const partes: string[] = [];
+  partes.push(await regrasFixas());
   if (camp) partes.push('# CAMPANHAS ATIVAS (fatos oficiais — prevalecem sobre qualquer informacao antiga)\n' + camp);
   if (bloco) partes.push('# AJUSTES DO GESTOR DE ATENDIMENTO (regras aprendidas com atendimentos reais — siga-as)\n' + bloco);
   return partes.join('\n\n');
@@ -242,6 +265,7 @@ export async function rodar(opts: { quem?: string; horas?: number } = {}): Promi
       '# PROMPT-BASE DA ASSISTENTE (referencia — voce NAO o altera)\n' + String(base.system_prompt || '').slice(0, 6000),
       '# BASE DE CONHECIMENTO DA ASSISTENTE\n' + String(base.base_conhecimento || '').slice(0, 3000),
       '# FERRAMENTAS DO ATENDENTE (funcoes oficiais do robo)\n' + ferramentas,
+      await regrasFixas(),
       '# CAMPANHAS ATIVAS (fatos oficiais)\n' + campanhas,
       '# BLOCO "AJUSTES DO GESTOR" ATUAL\n' + (blocoAtual || '(vazio — primeira revisao)'),
     ].join('\n\n');
