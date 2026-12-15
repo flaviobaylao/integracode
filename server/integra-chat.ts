@@ -295,6 +295,59 @@ export function registerIntegraChat(app: Express): void {
     }
   });
 
+  // ✏️🗑️ Editar / apagar uma mensagem enviada pelo proprio atendente (15/12, Flavio): so nos
+  // primeiros 3 minutos. Apagar tira a mensagem do WhatsApp do cliente, mas ela FICA guardada
+  // no Integra (regra: nada que passou pelo Integra Chat e apagado de verdade).
+  const LIMITE_ALTERAR_S = 3 * 60;
+  async function prepararAlteracao(req: any, res: any) {
+    const u = req.currentUser || {};
+    const r: any = await db.execute(sql`SELECT m.id, m.sender_id, m.sender_type, m.message_type, m.content, m.metadata, m.external_id,
+        EXTRACT(EPOCH FROM ((now() AT TIME ZONE 'UTC') - m.created_at)) AS idade,
+        c.channel_phone, c.customer_phone
+      FROM chat_messages m JOIN chat_conversations c ON c.id = m.conversation_id WHERE m.id = ${String(req.params.id)}`);
+    const m = r?.rows?.[0];
+    if (!m) { res.status(404).json({ error: "Mensagem não encontrada" }); return null; }
+    if (m.sender_type !== "agent" || String(m.sender_id || "") !== String(u.id || "")) { res.status(403).json({ error: "Só quem enviou a mensagem pode alterá-la." }); return null; }
+    const meta = m.metadata || {};
+    if (meta.apagadaPeloAtendente) { res.status(409).json({ error: "Esta mensagem já foi apagada." }); return null; }
+    if (Number(m.idade) > LIMITE_ALTERAR_S + 10) { res.status(409).json({ error: "Passaram os 3 minutos: a mensagem não pode mais ser alterada." }); return null; }
+    const idQr = [m.external_id, meta?.delivery?.providerStatus].map((x: any) => String(x || "")).find(x => x.startsWith("qr-")) || "";
+    const entregue = meta?.delivery ? !!meta.delivery.success : !!m.external_id;
+    return { m, meta, u, idQr, entregue };
+  }
+  async function alterarNoWhatsapp(p: any, acao: "apagar" | "editar", texto?: string): Promise<string | null> {
+    if (!p.entregue) return null; // nunca chegou ao cliente: so altera no Integra
+    if (!p.idQr) return "Este número envia pela API oficial do WhatsApp, que não permite apagar nem editar mensagens já enviadas.";
+    const { alterarPeloQr } = await import("./wa-qr");
+    const r = await alterarPeloQr(p.m.channel_phone, p.m.customer_phone, p.idQr, acao, texto);
+    return r.success ? null : (r.error || "O WhatsApp recusou a alteração.");
+  }
+  app.post("/api/integra-chat/mensagens/:id/apagar", authenticateUser, async (req, res) => {
+    try {
+      const p = await prepararAlteracao(req, res); if (!p) return;
+      const erro = await alterarNoWhatsapp(p, "apagar");
+      if (erro) return res.status(409).json({ error: erro });
+      const marca = { em: new Date().toISOString(), por: p.u.id, nome: p.u.name || p.u.firstName || p.u.email || "" };
+      await db.execute(sql`UPDATE chat_messages SET metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('apagadaPeloAtendente', ${JSON.stringify(marca)}::jsonb) WHERE id = ${p.m.id}`);
+      res.json({ success: true });
+    } catch (e: any) { console.error("[INTEGRA-CHAT] apagar msg:", e?.message || e); res.status(500).json({ error: "Erro ao apagar a mensagem" }); }
+  });
+  app.post("/api/integra-chat/mensagens/:id/editar", authenticateUser, async (req, res) => {
+    try {
+      const texto = String(req.body?.texto || "").trim();
+      if (!texto) return res.status(400).json({ error: "Escreva o novo texto." });
+      const p = await prepararAlteracao(req, res); if (!p) return;
+      if (p.m.message_type !== "text") return res.status(409).json({ error: "Só mensagens de texto podem ser editadas." });
+      if (texto === String(p.m.content || "")) return res.json({ success: true, semMudanca: true });
+      const erro = await alterarNoWhatsapp(p, "editar", texto);
+      if (erro) return res.status(409).json({ error: erro });
+      const anteriores = Array.isArray(p.meta?.editada?.anteriores) ? p.meta.editada.anteriores : [];
+      const marca = { em: new Date().toISOString(), por: p.u.id, anteriores: [...anteriores, { texto: p.m.content, ate: new Date().toISOString() }] };
+      await db.execute(sql`UPDATE chat_messages SET content = ${texto}, metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('editada', ${JSON.stringify(marca)}::jsonb) WHERE id = ${p.m.id}`);
+      res.json({ success: true });
+    } catch (e: any) { console.error("[INTEGRA-CHAT] editar msg:", e?.message || e); res.status(500).json({ error: "Erro ao editar a mensagem" }); }
+  });
+
   // Finalizar / reabrir (botao do topo da conversa)
   app.post("/api/integra-chat/conversations/:id/finalizar", authenticateUser, async (req, res) => {
     try {
