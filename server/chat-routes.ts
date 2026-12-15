@@ -556,22 +556,11 @@ async function consolidateDuplicateConversations(storage: any): Promise<{ consol
       
       // Mover mensagens das duplicatas para a principal
       for (const dupConv of duplicateConvs) {
-        const messages = await storage.getChatMessages(dupConv.id);
-        for (const msg of messages) {
-          await storage.createChatMessage({
-            conversationId: mainConv.id,
-            senderId: msg.senderId,
-            senderType: msg.senderType,
-            content: msg.content,
-            messageType: msg.messageType,
-            mediaUrl: msg.mediaUrl,
-            externalId: msg.externalId
-          });
-          mergedMessagesCount++;
-        }
-        
-        // Deletar conversa duplicada
-        await storage.deleteChatConversation(dupConv.id);
+        // Move as mensagens (mesmo id, mesma data) em vez de copiar e apagar.
+        const mv: any = await db.execute(sql`UPDATE chat_messages SET conversation_id = ${mainConv.id} WHERE conversation_id = ${dupConv.id}`);
+        const messages = { length: Number(mv?.rowCount || 0) };
+        mergedMessagesCount += messages.length;
+        await db.execute(sql`DELETE FROM chat_conversations WHERE id = ${dupConv.id}`);
         console.log(`✅ [CONSOLIDATE] Conversa ${dupConv.id} mesclada em ${mainConv.id} (${messages.length} mensagens)`);
       }
     }
@@ -6276,6 +6265,8 @@ export function registerChatRoutes(app: Express): void {
   
   // POST /api/chat/admin/clear-all - Limpar TODOS os dados de chat (ADMIN ONLY)
   app.post("/api/chat/admin/clear-all", authenticateUser, requireRole(['admin']), async (req, res) => {
+    // 15/dez/2026 (regra do Flavio): nenhuma mensagem que passou pelo chat pode ser apagada.
+    return res.status(410).json({ error: "Desativado: as mensagens do chat não podem ser apagadas." });
     try {
       const userId = (req.user as any)?.id;
       const userEmail = (req.user as any)?.email;
@@ -6732,6 +6723,9 @@ export function registerChatRoutes(app: Express): void {
   // Não apaga o registro — marca metadata.deleted e guarda quem excluiu, para exibir
   // "Mensagem excluída pelo usuário [nome]" no lugar do conteúdo.
   app.delete("/api/chat/messages/:messageId", authenticateUser, async (req: any, res: any) => {
+    // 15/dez/2026 (regra do Flavio): nenhuma mensagem que passou pelo chat pode ser apagada,
+    // nem pelo usuario que a escreveu.
+    return res.status(403).json({ error: "As mensagens do chat não podem ser apagadas." });
     try {
       const currentUser = (req as any).currentUser;
       const userId = currentUser?.id;

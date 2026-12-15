@@ -1388,7 +1388,8 @@ function ChatCenterInner() {
   // Só é possível excluir a PRÓPRIA mensagem: senderId da mensagem === id do usuário logado.
   const isOwnMessage = (msg: any): boolean =>
     !!(user as any)?.id && String(msg?.senderId) === String((user as any).id);
-  const isDeletedMessage = (msg: any): boolean => !!(msg?.metadata as any)?.deleted;
+  // 15/dez/2026: mensagens nao se apagam — as antigas marcadas como excluidas voltam a aparecer.
+  const isDeletedMessage = (_msg: any): boolean => false;
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
   // Reenviar mensagem que nao chegou ao cliente. O servidor reaproveita a MESMA mensagem
   // e escolhe outra rota quando a janela de 24h do canal oficial esta fechada — por isso
@@ -2385,7 +2386,7 @@ function ChatCenterInner() {
                                       return <span title="Enviando…" className="text-gray-400" data-testid="ack-pending">🕓</span>;
                                     })()}
                                   </span>
-                                  {isOwnMessage(msg) && !isDeletedMessage(msg) && (
+                                  {false && isOwnMessage(msg) && !isDeletedMessage(msg) && (
                                     confirmDeleteMsgId === msg.id ? (
                                       <span className="flex items-center gap-1 text-xs">
                                         <span className="text-gray-600">Excluir?</span>

@@ -583,7 +583,8 @@ export async function limparEnsaio(ensaioId: string): Promise<{ removidos: numbe
   const alvo = `%${ensaioId}%`;
   await conta("mkt_fila_toques", sql`DELETE FROM mkt_fila_toques WHERE acao_id IN (SELECT id FROM mkt_acoes WHERE titulo LIKE ${alvo})`);
   await conta("mkt_acoes", sql`DELETE FROM mkt_acoes WHERE titulo LIKE ${alvo} OR comentario LIKE ${alvo}`);
-  await conta("chat_messages", sql`DELETE FROM chat_messages WHERE content LIKE ${alvo}`);
+  // Mensagens criadas SO pelo ensaio (teste): unica excecao a trava de "mensagem nao se apaga".
+  await conta("chat_messages", sql`DELETE FROM chat_messages WHERE content LIKE ${alvo} AND (SELECT set_config('integra.apagar_ensaio', '1', true)) = '1'`);
   await conta("official_dispatches", sql`DELETE FROM official_dispatches WHERE status::text = 'fila' AND campaign LIKE ${alvo}`);
   const removidos = Object.values(det).reduce((t, n) => t + n, 0);
   console.log(`[MKT-ENSAIO] limpeza de ${ensaioId}: ${removidos} registro(s)`, det);
