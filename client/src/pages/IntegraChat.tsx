@@ -11,7 +11,7 @@ import {
   MessageSquare, Users, Plus, Filter, Search, X, ArrowDownWideNarrow, ArrowUpWideNarrow, ChevronLeft,
   ChevronRight, User, ArrowRightLeft, Check, CheckCheck, Clock, RotateCcw, Paperclip, Smile, Send,
   MessageSquareText, MapPin, Tag, Home, Bot, BarChart3, Settings, Headphones, FileText, Loader2,
-  Lock, LockOpen, Mail, MailOpen, ListChecks, CheckCircle2, Hourglass, Download, Phone, Copy, Forward, StickyNote, CalendarClock, PenLine, Trash2, Mic, Square, Bell, BellOff,
+  Lock, LockOpen, Mail, MailOpen, ListChecks, CheckCircle2, Hourglass, Download, Phone, Copy, Forward, StickyNote, CalendarClock, PenLine, Trash2, Mic, AudioLines, Square, Bell, BellOff,
 } from "lucide-react";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
@@ -218,6 +218,9 @@ export default function IntegraChat() {
   const gravadorRef = useRef<MediaRecorder | null>(null);
   const pedacosRef = useRef<Blob[]>([]);
   const cancelarGravacaoRef = useRef(false);
+  // "enviar" = vai como audio para o cliente; "ditar" = vira texto na caixa de mensagem
+  const destinoGravacaoRef = useRef<"enviar" | "ditar">("enviar");
+  const [gravandoDitado, setGravandoDitado] = useState(false);
   const [agendarAberto, setAgendarAberto] = useState(false);
   const [agendarTexto, setAgendarTexto] = useState("");
   const [agendarQuando, setAgendarQuando] = useState("");
@@ -529,8 +532,24 @@ export default function IntegraChat() {
     onSuccess: () => invalidar(),
     onError: (e: any) => toast({ title: "Áudio não enviado", description: e.message, variant: "destructive" }),
   });
-  async function iniciarGravacao() {
-    if (!podeEnviar) return;
+  // Ditado: o atendente fala e o texto transcrito (Whisper) entra na caixa, para revisar antes de enviar.
+  const transcreverDitado = useMutation({
+    mutationFn: async (blob: Blob) => {
+      const fd = new FormData(); fd.append("audio", blob, blob.type.includes("ogg") ? "ditado.ogg" : "ditado.webm");
+      const r = await fetch("/api/agenda/transcribe", { method: "POST", body: fd, credentials: "include" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d?.text) throw new Error(d?.message || "Não foi possível transcrever");
+      return String(d.text).trim();
+    },
+    onSuccess: (t: string) => {
+      setTexto(atual => (atual && !/\s$/.test(atual) ? atual + " " : atual) + t);
+      setTimeout(() => { const el = textoRef.current; if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; } }, 0);
+    },
+    onError: (e: any) => toast({ title: "Ditado não transcrito", description: e.message, variant: "destructive" }),
+  });
+  async function iniciarGravacao(destino: "enviar" | "ditar" = "enviar") {
+    if (destino === "enviar" ? !podeEnviar : !conv) return;
+    destinoGravacaoRef.current = destino;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const tipo = ["audio/ogg;codecs=opus", "audio/webm;codecs=opus", "audio/webm"].find(t => (window as any).MediaRecorder?.isTypeSupported?.(t)) || "";
@@ -539,14 +558,15 @@ export default function IntegraChat() {
       rec.ondataavailable = (e) => { if (e.data.size) pedacosRef.current.push(e.data); };
       rec.onstop = () => {
         stream.getTracks().forEach(t => t.stop());
-        setGravando(false);
+        setGravando(false); setGravandoDitado(false);
         if (cancelarGravacaoRef.current) return;
         const blob = new Blob(pedacosRef.current, { type: rec.mimeType || "audio/webm" });
         if (blob.size < 1500) { toast({ title: "Áudio muito curto" }); return; }
-        enviarAudio.mutate(blob);
+        if (destinoGravacaoRef.current === "ditar") transcreverDitado.mutate(blob);
+        else enviarAudio.mutate(blob);
       };
       rec.start(250);
-      gravadorRef.current = rec; setSegundos(0); setGravando(true);
+      gravadorRef.current = rec; setSegundos(0); setGravando(true); setGravandoDitado(destino === "ditar");
     } catch {
       toast({ title: "Microfone bloqueado", description: "Libere o microfone para este site no navegador.", variant: "destructive" });
     }
@@ -1315,20 +1335,26 @@ export default function IntegraChat() {
                         </Popover>
                       </div>
                     )}
-                    {modo === "mensagem" && !texto.trim() && !arquivo ? (
-                      gravando ? (
+                    {!gravando && !arquivo && (
+                      <button onClick={() => iniciarGravacao("ditar")} disabled={!conv || transcreverDitado.isPending}
+                        title="Ditar: fale e o texto aparece na caixa para você revisar antes de enviar" data-testid="ditar"
+                        className="h-9 w-9 rounded-full text-gray-600 hover:bg-gray-100 flex items-center justify-center disabled:opacity-40">
+                        {transcreverDitado.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <AudioLines className="h-4 w-4" />}
+                      </button>
+                    )}
+                    {gravando ? (
                         <div className="flex items-center gap-2" data-testid="gravando">
-                          <span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" />
+                          <span className={`h-2.5 w-2.5 rounded-full animate-pulse ${gravandoDitado ? "bg-[#3b5bdb]" : "bg-red-500"}`} />
+                          {gravandoDitado && <span className="text-xs text-[#3b5bdb] font-medium">Ditando…</span>}
                           <span className="text-xs tabular-nums text-gray-700">{Math.floor(segundos / 60)}:{String(segundos % 60).padStart(2, "0")}</span>
                           <button onClick={() => pararGravacao(true)} title="Descartar" className="h-8 w-8 rounded-full text-gray-500 hover:bg-gray-100 flex items-center justify-center"><Trash2 className="h-4 w-4" /></button>
-                          <button onClick={() => pararGravacao(false)} title="Enviar áudio" className="h-9 w-9 rounded-full text-white flex items-center justify-center" style={{ background: AZUL }}><Send className="h-4 w-4" /></button>
+                          <button onClick={() => pararGravacao(false)} title={gravandoDitado ? "Parar e transcrever" : "Enviar áudio"} data-testid="parar-gravacao" className="h-9 w-9 rounded-full text-white flex items-center justify-center" style={{ background: AZUL }}>{gravandoDitado ? <Square className="h-4 w-4" /> : <Send className="h-4 w-4" />}</button>
                         </div>
-                      ) : (
-                        <button onClick={iniciarGravacao} disabled={!podeEnviar || enviarAudio.isPending} title="Gravar áudio" data-testid="gravar"
+                    ) : modo === "mensagem" && !texto.trim() && !arquivo ? (
+                        <button onClick={() => iniciarGravacao("enviar")} disabled={!podeEnviar || enviarAudio.isPending} title="Gravar áudio" data-testid="gravar"
                           className="h-9 w-9 rounded-full text-white flex items-center justify-center disabled:opacity-40" style={{ background: AZUL }}>
                           {enviarAudio.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />}
                         </button>
-                      )
                     ) : (
                     <button onClick={enviar} data-testid="enviar"
                       disabled={modo === "nota" ? (!texto.trim() || salvarNota.isPending) : (!podeEnviar || (!texto.trim() && !arquivo) || enviarTexto.isPending || enviarArquivo.isPending)}
