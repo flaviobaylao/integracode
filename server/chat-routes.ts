@@ -859,6 +859,8 @@ export async function sendUmblerTalkText(toPhone: string, text: string, fromPhon
   if (!digits) return { success: false, error: 'Telefone do cliente vazio' };
   // 🔕 nov/2026: número sem notificações — só passa resposta a conversa (cliente falou nas últimas 24h).
   try { const { envioTextoBarrado } = await import('./notificacoes-bloqueio'); if (await envioTextoBarrado(digits)) { console.warn('[SEM-NOTIFICACAO] texto barrado para', digits); return { success: false, error: 'notificacoes_bloqueadas' }; } } catch {}
+  // Numero oficial direto na Meta (ex.: 2946): sai pela Cloud API, sem Umbler.
+  try { const { ehNumeroDireto, enviarDireto } = await import('./wa-cloud'); if (await ehNumeroDireto(_from)) return await enviarDireto(digits, { texto: text }); } catch (e: any) { return { success: false, error: e?.message || String(e) }; }
   // 2630/7169 conectados por QR no Integra: sai direto por la (sem Umbler).
   {
     const { enviarPeloQr } = await import('./wa-qr');
@@ -923,6 +925,7 @@ export async function sendUmblerTalkMedia(toPhone: string, fileUrl: string, capt
   if (!fileUrl) return { success: false, error: 'URL de midia vazia' };
   // 🔕 nov/2026: mesma regra do texto.
   try { const { envioTextoBarrado } = await import('./notificacoes-bloqueio'); if (await envioTextoBarrado(digits)) { console.warn('[SEM-NOTIFICACAO] mídia barrada para', digits); return { success: false, error: 'notificacoes_bloqueadas' }; } } catch {}
+  try { const { ehNumeroDireto, enviarDireto } = await import('./wa-cloud'); if (await ehNumeroDireto(fromPhoneOverride)) return await enviarDireto(digits, { url: fileUrl, legenda: caption }); } catch (e: any) { return { success: false, error: e?.message || String(e) }; }
   {
     const { enviarPeloQr } = await import('./wa-qr');
     const rq = await enviarPeloQr(fromPhoneOverride || '5562992682630', digits, { url: fileUrl, legenda: caption });
@@ -1986,7 +1989,7 @@ export function registerChatRoutes(app: Express): void {
         event = 'messages.upsert';
         data = req.body.data;
         // 1841 pela Meta: mesmo id de canal do Umbler para valer a janela de 24h do oficial.
-        (data as any).__channelId = req.body.__qr.cloud ? 'ajqNf-Vjp4yjcaJf' : 'qr-' + String(req.body.__qr.sessao);
+        (data as any).__channelId = req.body.__qr.cloud ? (req.body.__qr.canalId || 'ajqNf-Vjp4yjcaJf') : 'qr-' + String(req.body.__qr.sessao);
         // Formato do Integra (55 + DDD + 9 + numero): o WhatsApp devolve o numero sem o 9.
         {
           let _n = String(req.body.__qr.numero || '').replace(/\D/g, '');
