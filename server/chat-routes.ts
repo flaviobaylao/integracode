@@ -4885,11 +4885,18 @@ export function registerChatRoutes(app: Express): void {
 
           // 🏷️ Auto-etiqueta: marca a etiqueta pessoal do atendente na conversa ao assumir
           try {
-            const lbls: any = await db.execute(sql`SELECT id, name FROM chat_labels WHERE created_by = ${userId} ORDER BY created_at ASC`);
-            const rowsL = lbls?.rows || [];
-            if (rowsL.length > 0) {
-              const nm = (userAgent.name || '').toLowerCase();
-              const personal = rowsL.find((l: any) => nm && String(l.name || '').toLowerCase() === nm) || rowsL[0];
+            // 15/12: procura a etiqueta com o NOME do atendente, nao importa quem a criou
+            // (ex.: "Robson" criada pela Cinthia). "Maria Clara" casa com "Maria Clara Silva";
+            // vale a etiqueta de nome mais longo. Sem nenhuma, cai na mais antiga criada por ele.
+            const norm = (x: any) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+            const nm = norm(userAgent.name);
+            const todas: any = await db.execute(sql`SELECT id, name, created_by FROM chat_labels ORDER BY created_at ASC`);
+            const rowsT: any[] = todas?.rows || [];
+            const porNome = nm ? rowsT
+              .filter((l: any) => { const ln = norm(l.name); return ln.length >= 3 && (nm === ln || nm.startsWith(ln + ' ')); })
+              .sort((a: any, b: any) => norm(b.name).length - norm(a.name).length)[0] : null;
+            const personal = porNome || rowsT.find((l: any) => String(l.created_by) === String(userId));
+            if (personal) {
               await db.execute(sql`INSERT INTO chat_conversation_labels (conversation_id, label_id) VALUES (${conversation.id}, ${personal.id}) ON CONFLICT DO NOTHING`);
             }
           } catch (e: any) { console.warn('⚠️ [AUTO-LABEL] erro ao marcar etiqueta do atendente:', e?.message || e); }
@@ -6702,6 +6709,14 @@ export function registerChatRoutes(app: Express): void {
       if (currentUser.role !== 'admin' && row.created_by !== currentUser.id) return res.status(403).json({ error: "Você só pode alterar suas próprias etiquetas" });
       if (req.body?.name !== undefined) { const nm = String(req.body.name).trim().slice(0, 40); if (nm) await db.execute(sql`UPDATE chat_labels SET name = ${nm} WHERE id = ${id}`); }
       if (req.body?.color !== undefined) { const cl = String(req.body.color).slice(0, 20); await db.execute(sql`UPDATE chat_labels SET color = ${cl} WHERE id = ${id}`); }
+      // Admin pode passar a etiqueta para outro dono (ex.: etiqueta "Maria Clara" criada pelo admin -> Maria Clara)
+      if (currentUser.role === 'admin' && req.body?.ownerUserId) {
+        const ou: any = await db.execute(sql`SELECT id, first_name, last_name FROM users WHERE id = ${String(req.body.ownerUserId)} LIMIT 1`);
+        const u = ou.rows?.[0];
+        if (!u) return res.status(400).json({ error: "Usuário não encontrado" });
+        const unome = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
+        await db.execute(sql`UPDATE chat_labels SET created_by = ${String(u.id)}, created_by_name = ${unome} WHERE id = ${id}`);
+      }
       res.json({ ok: true });
     } catch (e: any) { console.error('[LABELS] update:', e); res.status(500).json({ error: e?.message }); }
   });
