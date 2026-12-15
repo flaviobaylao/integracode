@@ -1725,5 +1725,8 @@ export function textoParaIA(conteudo: string): string {
   if (/^🎤\s*\(áudio transcrito\)/i.test(t)) return t;
   if (t.startsWith('🎤')) return '🎤 (áudio do cliente, já transcrito — responda ao que ele falou) ' + t.replace(/^🎤\s*/, '');
   if (/^\[Mídia: audio\]$/i.test(t)) return '[O cliente mandou um áudio que não pôde ser transcrito. Peça com gentileza que ele escreva a mensagem.]';
+  if (t.startsWith('🎥')) return '🎥 (vídeo do cliente; o texto abaixo é a fala transcrita do vídeo — você não vê as imagens) ' + t.replace(/^🎥\s*/, '');
+  if (/^\[(Vídeo|Mídia: video)\]$/i.test(t)) return '[O cliente mandou um VÍDEO (não é áudio) que você não consegue ver. Agradeça e peça que ele escreva o que precisa.]';
+  if (/^\[Mensagem de mídia\]$/i.test(t)) return '[O cliente mandou um arquivo de mídia que você não consegue abrir. Peça que ele escreva o que precisa.]';
   return conteudo;
 }

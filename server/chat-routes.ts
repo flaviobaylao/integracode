@@ -2605,14 +2605,18 @@ export function registerChatRoutes(app: Express): void {
       // texto chegar, respondendo "não consigo ouvir". Agora guardamos a promessa e o gatilho
       // da IA (abaixo) espera a transcricao (ate 25s) e responde ao TEXTO do audio.
       let audioTranscriptPromise: Promise<string | null> | null = null;
-      if (finalMessageType === 'audio' && !isFromMe && savedMsg?.id) {
+      // 15/dez: VIDEO do cliente tambem e transcrito (fala do video) — antes a IA recebia
+      // "[Mensagem de mídia]" e respondia "recebi seu áudio, não consigo ouvir".
+      const _ehVideo = finalMessageType === 'video';
+      if ((finalMessageType === 'audio' || _ehVideo) && !isFromMe && savedMsg?.id) {
         const audioSrc = finalMediaUrl;
-        const audioMime = mediaInfo.mediaType;
+        const audioMime = _ehVideo ? 'video/mp4' : mediaInfo.mediaType;
         audioTranscriptPromise = (async () => {
           const transcript = await transcribeAudioSource(audioSrc as string, audioMime);
           if (transcript) {
+            const _leg = _ehVideo && messageText && !/^\[(Mensagem de mídia|Vídeo|Mídia: video)\]$/i.test(messageText) ? messageText + '\n' : '';
             await storage.updateChatMessage(savedMsg.id, {
-              content: '🎤 ' + transcript,
+              content: _ehVideo ? '🎥 ' + _leg + '(fala do vídeo) ' + transcript : '🎤 ' + transcript,
               metadata: { ...((savedMsg as any).metadata || {}), transcription: transcript, transcribedAt: new Date().toISOString() },
             } as any);
             console.log(`🎤 [TRANSCRIBE] Audio transcrito (${savedMsg.id}): ${transcript.slice(0, 60)}`);
