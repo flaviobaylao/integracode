@@ -364,9 +364,20 @@ export async function processIncomingMessage(data: any, originalPhone: string): 
         if (ad && (ad.ctwaClid || ad.ctwa_clid || ad.sourceId || ad.source_id)) {
           const { lerReferral, referralUtil, registrarToqueDeConversa } = await import('./mkt-ctwa');
           const ref = lerReferral({ ctwa_clid: ad.ctwaClid || ad.ctwa_clid, source_id: ad.sourceId || ad.source_id, source_url: ad.sourceUrl || ad.source_url,
-            source_type: ad.sourceType || ad.source_type || 'ad', headline: ad.title, body: ad.body });
+            source_type: ad.sourceType || ad.source_type || 'ad', headline: ad.title || ad.headline, body: ad.body });
           if (referralUtil(ref)) {
             void registrarToqueDeConversa({ conversaId: conversation.id, canal: 'whatsapp', referral: ref!, clienteId: customer.id || null, telefone: normalizedPhone });
+          }
+          // Etiqueta "Anúncio PF" / "Anúncio PJ" ANTES da IA responder (no máx. ~5 s).
+          if (ref && (ref.adId || ref.sourceId || ref.body)) {
+            try {
+              const { publicoDoAnuncio, marcarConversa } = await import('./anuncio-publico');
+              const pub = await Promise.race([
+                publicoDoAnuncio(ref.adId || ref.sourceId, { headline: ref.headline, body: ref.body }),
+                new Promise<null>((ok) => setTimeout(() => ok(null), 5000)),
+              ]);
+              if (pub) await marcarConversa(String(conversation.id), pub);
+            } catch (e: any) { console.error('[ANUNCIO] etiqueta (segue):', e?.message || e); }
           }
         }
       } catch (e: any) { console.error('[WPP-IN] ctwa (segue):', e?.message || e); }

@@ -1496,6 +1496,14 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       } catch (e: any) { console.error('[PACK-PJ] bloco prompt:', e?.message || e); }
     }
     // GESTOR DE ATENDIMENTO (dez/2026): campanhas ativas + regras aprendidas pelo gestor.
+    // Origem PF/PJ do anuncio (dez/2026): a IA ja sabe o perfil de quem veio do anuncio.
+    try {
+      if (ctx && (ctx as any).conversationId) {
+        const { blocoPublicoAnuncio } = await import('./anuncio-publico');
+        const _pub = await blocoPublicoAnuncio(String((ctx as any).conversationId));
+        if (_pub) _cli = (_cli ? _cli + '\n\n' : '') + _pub;
+      }
+    } catch (e: any) { console.error('[ANUNCIO] bloco prompt:', e?.message || e); }
     let _gestor = '';
     try { const { blocoParaPrompt } = await import('./ia-gestor'); _gestor = await blocoParaPrompt(String(agent.id || agentId)); } catch (e: any) { console.error('[IA-GESTOR] bloco prompt:', e?.message || e); }
     const systemPrompt = _tempo + '\n\n'
