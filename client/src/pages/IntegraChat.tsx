@@ -1238,13 +1238,18 @@ export default function IntegraChat() {
                     const achada = termo && String(m.content || "").toLowerCase().includes(termo);
                     if (termo && !achada) return separador ? <Fragment key={m.id} /> : null;
                     const nota = String(m.content || "").startsWith("[IA · lembrete]") || m.messageType === "note";
+                    // 🔒 Visualizacao INTERNA (15/12, Flavio): registro do sistema que NUNCA saiu pelo WhatsApp
+                    // (sender 'system' sem id externo — avisos do Integra Chat, IA, prospeccao). Cor propria,
+                    // para nao se confundir com o que o cliente recebeu. Mensagem enviada tem external_id.
+                    const interna = !nota && minha && String(m.senderId || "") === "system" && !m.externalId;
                     return (
                       <Fragment key={m.id || i}>
                         {separador && <div className="flex justify-center my-3"><span className="text-[11px] text-gray-500 bg-white/80 rounded-full px-3 py-0.5 shadow-sm">{rotuloDia(d)}</span></div>}
                         <div className={`group flex items-center gap-1 mb-2 ${minha ? "justify-end" : "justify-start"}`}>
                           {minha && <AcoesMensagem m={m} conversas={conversasRaw} nomeConversa={nomeConversa} atual={selecionada} onEncaminhar={(destino: string) => encaminhar.mutate({ m, destino })} onCopiar={() => copiar(m)} />}
-                          <div className={`${celular ? "max-w-[85%]" : "max-w-[68%]"} min-w-0 rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`}>
-                            {minha && <div className={`text-[11px] font-semibold mb-0.5 ${a?.ia ? "text-violet-700" : "text-gray-700"}`}>{a?.ia ? "🤖 " : ""}{a?.nome}:</div>}
+                          <div className={`${celular ? "max-w-[85%]" : "max-w-[68%]"} min-w-0 rounded-xl px-3 py-2 shadow-sm ${nota ? "bg-amber-50 border border-amber-200" : interna ? "bg-slate-100 border border-dashed border-slate-300 text-slate-700" : minha ? "bg-[#e6f4dd] border border-[#d3ebc4]" : "bg-white"}`} data-interna={interna ? "1" : undefined}>
+                            {interna ? <div className="text-[11px] font-semibold mb-0.5 text-slate-500">🔒 Interno · só a equipe vê</div>
+                              : minha && <div className={`text-[11px] font-semibold mb-0.5 ${a?.ia ? "text-violet-700" : "text-gray-700"}`}>{a?.ia ? "🤖 " : ""}{a?.nome}:</div>}
                             {corpoMensagem(m)}
                             {(m.metadata as any)?.apagadaNoWhatsapp && (
                               <div className="mt-1 text-[10px] italic text-red-500" data-testid={`apagada-${m.id}`} title="A mensagem foi apagada no WhatsApp, mas fica guardada no Integra Chat">
