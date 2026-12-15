@@ -34,7 +34,7 @@ export default function IntegraChatConexoes() {
         </div>
 
         <section className="bg-white rounded-xl p-4 shadow-sm">
-          <div className="flex items-center gap-2 font-semibold mb-2"><Smartphone className="h-4 w-4 text-[#3b5bdb]" />1841 — API oficial (direto na Meta)</div>
+          <div className="flex items-center gap-2 font-semibold mb-2"><Smartphone className="h-4 w-4 text-[#3b5bdb]" />1841 — API oficial (direto na Meta)<button onClick={() => navegar("/chat/migracao-1841")} className="ml-auto text-xs font-normal text-[#3b5bdb] underline">Migração para a conta em reais →</button></div>
           {!cloud ? <Loader2 className="h-4 w-4 animate-spin" /> : (
             <div className="grid grid-cols-2 gap-x-6 gap-y-1">
               <div>Token: <b>{cloud.cfg?.token ? "configurado" : "falta WA_CLOUD_TOKEN"}</b></div>
