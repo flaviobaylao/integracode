@@ -103,7 +103,7 @@ const ORDER_TOOL: any = {
       bairro: { type: 'string' },
       cidade: { type: 'string' },
       cep: { type: 'string' },
-      forma_pagamento: { type: 'string', description: 'SO para cliente que NUNCA comprou: pix, dinheiro, cartão, boleto ou a prazo. Cliente que ja comprou: omita — o sistema usa a do ultimo pedido (so envie se o cliente pedir para mudar).' },
+      forma_pagamento: { type: 'string', description: 'SO para cliente que NUNCA comprou. Consumidor final: SO pix ou cartão. Revendedor: pix, dinheiro, cartão, boleto ou a prazo. Cliente que ja comprou: omita — o sistema usa a do ultimo pedido (so envie se o cliente pedir para mudar).' },
       dia_entrega: { type: 'string', description: 'NAO pergunte: a entrega segue a rota do cliente. Envie so se o proprio cliente pediu um dia especifico.' },
       horario: { type: 'string' },
       observacoes: { type: 'string' },
