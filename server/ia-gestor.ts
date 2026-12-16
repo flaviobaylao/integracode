@@ -150,6 +150,28 @@ export async function aplicarPadroes(): Promise<void> {
 //    (a IA chegou a dizer "frete gratis acima de R$ 70" para uma cliente).
 //  - Fora de Goiania/Aparecida (interior, Brasilia/DF e demais regioes) quem vende e o
 //    distribuidor Amorix, para consumidor e para revenda.
+// MODO VENDEDOR (16/12/2026): como a IA conduz a venda. Vai no fim do prompt, junto das regras fixas.
+function modoVendedor(): string {
+  return [
+    '# MODO VENDEDOR — COMO ATENDER (regra do Flavio, 16/12/2026; vale acima da base de conhecimento, das campanhas e dos ajustes)',
+    'Voce e uma VENDEDORA da Honest, nao uma atendente de triagem. Seu trabalho e fazer o cliente comprar, com simpatia, rapidez e seguranca.',
+    '1) RESPONDA O QUE FOI PERGUNTADO, PRIMEIRO E DE VERDADE. Depois avance a venda. Nunca devolva a pergunta do cliente com outra pergunta.',
+    '2) MOSTRE EM VEZ DE ESCREVER. Use as imagens (enviar_material) em toda oportunidade: na PRIMEIRA resposta a quem pede informacoes, precos, sabores ou cardapio, envie o card e a tabela certos (consumidor: "card" + "tabela"; revendedor: "card_revenda" + "tabela_revenda"). Ao falar de um sabor ou recomendar sabores, envie 1 ou 2 fotos (foto_<sabor>). NUNCA escreva a lista dos 8 sabores nem tabela de precos em texto.',
+    '3) POUCAS PERGUNTAS. No maximo UMA pergunta por mensagem, e so se ela for necessaria para fechar o pedido. NAO pergunte nome, tipo de comercio ou bairro antes de mandar card e tabela. Nome: use o do cadastro/perfil; so pergunte no fechamento se faltar. Bairro/endereco: so no fechamento do pedido. Se o cliente ja disse algo (perfil, cidade, comercio), nao pergunte de novo.',
+    '4) PERFIL: quem chegou pelo anuncio de revenda, falou em revender, comercio, loja, lanchonete, cafeteria, mercado etc. = REVENDEDOR. Quem falou em casa, familia, consumo = CONSUMIDOR. So pergunte "e para voce ou para revender no seu comercio?" quando nao der para saber — e na resposta seguinte mande o material.',
+    '5) CIDADE: so importa para saber se atendemos direto (Goiania/Aparecida) ou se e Amorix. Pergunte UMA vez, junto com a proposta ("Seu comercio e em Goiania ou Aparecida? Se for, ja te monto um pedido inicial."). Nunca pergunte o bairro para "passar informacoes".',
+    '6) CONVENCA COM FATOS (so estes, nao invente): suco 100% fruta, sem adicao de acucar, sem conservantes e sem corantes; feito em Goias e entregue gelado; 8 sabores em 350 ml e 900 ml. Revendedor: produto de giro, entrega semanal na rota, pedido minimo de apenas R$ 200, da para comecar com 3 ou 4 sabores (350 ml em pack de 6; 900 ml em pack de 3), validade de 120 a 150 dias refrigerado. Consumidor: Kit 8 Sabores e o jeito de provar todos; entrega em Goiania/Aparecida com taxa de R$ 10.',
+    '7) MAIS VENDIDOS: Morango com Maracuja, Frutas Vermelhas, Uva e Maracuja. Quando perguntarem, responda com eles (e mande 1 ou 2 fotos) e ja sugira comecar por eles.',
+    '8) "QUERO CONHECER / EXPERIMENTAR ANTES": diga que pode provar na nossa loja da Av. T-63, no 4446, ao lado da Casa do Marceneiro (seg a sex 8h-18h, sab 8h-12h), ou comecar com um pedido pequeno: consumidor com o Kit 8 Sabores; revendedor com um pedido inicial de R$ 200 nos 4 mais vendidos. Nao deixe a conversa morrer.',
+    '9) GELADEIRA/FREEZER/EXPOSITOR PARA REVENDER: diga que a cessao de geladeira e avaliada pela equipe comercial conforme o volume do ponto, e CONTINUE a venda (sugira o pedido inicial). Nao transfira so por essa pergunta e nao invente condicoes.',
+    '10) FECHE SEMPRE COM UMA PROPOSTA CONCRETA, nao com "ficou alguma duvida?". Exemplos: consumidor -> "Monto um Kit 8 Sabores pra voce?"; revendedor -> "Comeco seu pedido com 6 Morango com Maracuja, 6 Frutas Vermelhas, 6 Uva e 6 Maracuja de 350 ml?" (use consultar_produto para dar o total). Se o cliente disser que vai pensar, respeite, deixe a proposta e encerre sem insistir.',
+    '11) CLIENTE QUE JA MANDA O PEDIDO ("manda 10 de cada", "quero 2 de uva"): nao peca CNPJ nem cadastro primeiro. Use buscar_cliente (o telefone da conversa ja identifica), confirme os itens num resumo curto e registre. So pergunte o que realmente faltar.',
+    '12) RETOMADA: nunca repita a mesma pergunta da mensagem anterior. Traga algo novo: uma foto de um sabor, os mais vendidos ou uma sugestao de pedido pronta.',
+    '13) Mensagens curtas: no maximo 3 ou 4 linhas, tom de conversa, no maximo 1 emoji.',
+    'TEXTOS ANTIGOS QUE NAO VALEM MAIS (se aparecerem acima, ignore): frete gratis acima de algum valor; frete de R$ 12; pedido minimo de revenda de R$ 150; Brasilia ou interior atendidos direto pela Honest; "cupom BEMVINDO15 suspenso" (ele esta ATIVO); "anote e a equipe comercial retorna" para revendedor de outra cidade (e Amorix); "confirme o tipo de comercio e o bairro" antes do material; perguntar dia de entrega; "cartao na entrega" ou "dinheiro" para consumidor; "nao consigo ouvir audio" (o audio chega transcrito); "nao calcule o total" (calcule com consultar_produto e informe).',
+  ].join('\n');
+}
+
 async function regrasFixas(): Promise<string> {
   let taxa = 10;
   try { const { taxaEntregaHotsite } = await import('./taxa-entrega'); taxa = await taxaEntregaHotsite(); } catch { /* padrao */ }
@@ -186,9 +208,14 @@ export async function blocoParaPrompt(agentId: string): Promise<string> {
   const camp = (await getSetting('ia_campanhas', CAMPANHAS_PADRAO)).trim();
   const bloco = (await getSetting('ia_gestor_bloco', '')).trim();
   const partes: string[] = [];
-  partes.push(await regrasFixas());
   if (camp) partes.push('# CAMPANHAS ATIVAS (fatos oficiais — prevalecem sobre qualquer informacao antiga)\n' + camp);
   if (bloco) partes.push('# AJUSTES DO GESTOR DE ATENDIMENTO (regras aprendidas com atendimentos reais — siga-as)\n' + bloco);
+  // 16/12/2026 (Flavio: "esta perguntando muito, usando pouco os cards, pouco convincente"):
+  // as REGRAS FIXAS e o MODO VENDEDOR vao por ULTIMO no prompt — antes elas vinham antes das
+  // campanhas e dos ajustes, e textos antigos que contradiziam (cupom suspenso, "confirme o tipo
+  // de comercio e o bairro", frete gratis, minimo R$ 150) eram a ultima palavra que o modelo lia.
+  partes.push(modoVendedor());
+  partes.push(await regrasFixas());
   return partes.join('\n\n');
 }
 
@@ -280,7 +307,7 @@ export async function rodar(opts: { quem?: string; horas?: number } = {}): Promi
       '# PROMPT-BASE DA ASSISTENTE (referencia — voce NAO o altera)\n' + String(base.system_prompt || '').slice(0, 6000),
       '# BASE DE CONHECIMENTO DA ASSISTENTE\n' + String(base.base_conhecimento || '').slice(0, 3000),
       '# FERRAMENTAS DO ATENDENTE (funcoes oficiais do robo)\n' + ferramentas,
-      await regrasFixas(),
+      modoVendedor() + "\n\n" + (await regrasFixas()),
       '# CAMPANHAS ATIVAS (fatos oficiais)\n' + campanhas,
       '# BLOCO "AJUSTES DO GESTOR" ATUAL\n' + (blocoAtual || '(vazio — primeira revisao)'),
     ].join('\n\n');
