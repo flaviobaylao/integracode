@@ -3344,6 +3344,9 @@ app.post('/api/admin/checkin/max-dist', async (req: Request, res: Response) => {
   // pipeline com cliente, solicitante, motivo, data e foto — so admins e Naiara — 28/set/2026.
   // Rotas /api/industria/trocas*.
   try { registerTrocasIndustriaRoutes(app); } catch (e) { console.error('[trocas-ind]', e); }
+  // Alíquota de crédito de ICMS do Simples Nacional por mês de emissão (rodapé da NF-e,
+  // Res. CGSN 140/2018 art. 60) — 27/nov/2026. Rotas /api/fiscal/simples-aliquota*.
+  try { const { registerSimplesAliquotaRoutes } = await import('./simples-aliquota'); registerSimplesAliquotaRoutes(app); } catch (e: any) { console.error('[simples-aliq]', e?.message || e); }
   // Rastreabilidade de lote (Faturamentos > aba Rastreabilidade): todas as NFs faturadas
   // com o lote X (do produto Y), com a instancia emissora; sem transferencias — 22/out/2026.
   // Rotas /api/rastreabilidade-lote*.

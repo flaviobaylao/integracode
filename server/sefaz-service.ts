@@ -17,6 +17,7 @@ import os from 'os';
 import path from 'path';
 import https from 'https';
 import zlib from 'zlib';
+import { aliquotaCreditoParaEmissao } from './simples-aliquota';
 
 // node-nfe-nfce mudou a superficie publica na 1.0.120: os use-cases sairam de
 // named exports na raiz e passaram para os namespaces `certificado` e `nf`.
@@ -1229,11 +1230,12 @@ function buildDocumento(
         snCsosn = '101';
       }
       if (snCsosn === '101') {
-        const pCredSN = Math.max(0, parseFloat(
-          item.aliqIcms?.toString() ||
-          scenario?.aliqIcms?.toString() ||
-          (snCreditAliq > 0 ? String(snCreditAliq) : '0')
-        ));
+        // A alíquota do crédito é SEMPRE a do Simples do mês (art. 60 § 1º da Res. CGSN
+        // 140) — nunca a alíquota "cheia" de ICMS do item/cenário. Antes lia-se primeiro
+        // item.aliqIcms: o pipeline grava '0' em todo item (a string '0' é truthy), o que
+        // zerava o crédito e o rodapé saía sem valor; e um cenário com 12% concederia
+        // crédito de 12%, muito acima do que a empresa recolhe.
+        const pCredSN = Math.max(0, snCreditAliq);
         const vCredICMSSN = parseFloat(totPrc) * (pCredSN / 100);
         imposto.ICMS.ICMSSN101 = {
           orig: icmsOrig,
@@ -1928,26 +1930,57 @@ function buildDocumento(
       ...(isNFCe ? { vTroco: '0.00' } : {}),
     },
     ...((() => {
-      const parts: string[] = [];
-      if (destEmail) parts.push(`Email do Destinatario: ${sanitizeStr(destEmail, 60)}`);
-      if (invoice.notes) parts.push(String(invoice.notes).trim());
-      if (usedRcteRedBc) {
-        const rcteTxt = 'Reducao de base de calculo conforme: Artigo 8o, inciso VIII, do Anexo IX do RCTE/GO';
-        if (!parts.some(p => p.toLowerCase().includes('rcte'))) parts.push(rcteTxt);
-      }
-      // Legenda do Simples Nacional. Quando a nota concede crédito de ICMS
-      // (CSOSN 101), informa o valor e a alíquota para aproveitamento pelo
-      // destinatário, nos termos do art. 23 da LC 123/2006.
+      // RODAPÉ (infCpl) — nov/2026. Ordem: primeiro as legendas FISCAIS obrigatórias,
+      // depois e-mail e observações do pedido. Antes as observações vinham na frente e o
+      // texto era cortado em 500 caracteres, o que podia decepar a legenda do Simples;
+      // o leiaute da NF-e aceita até 5.000 em infCpl.
+      const fmtBR = (n: number, d = 2) => n.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+      const fiscal: string[] = [];
       if (crt === '1' || crt === '2') {
-        const fmtBR = (n: number, d: number) => n.toFixed(d).replace('.', ',');
-        let snTxt = 'Inf. Contribuinte: I-Documento emitido por ME ou EPP, optante pelo Simples Nacional. II-Nao gera direito a credito fiscal de IPI.';
+        // Res. CGSN 140/2018, art. 60 (LC 123/2006, art. 23): texto LITERAL da norma.
+        let snTxt = 'DOCUMENTO EMITIDO POR ME OU EPP OPTANTE PELO SIMPLES NACIONAL. NAO GERA DIREITO A CREDITO FISCAL DE IPI.';
         if (sumVCredSN > 0 && snCredAliqUsed > 0) {
-          snTxt += ` Permite o aproveitamento de credito do ICMS de R$ ${fmtBR(sumVCredSN, 2)} conforme aliquota do Simples Nacional de ${fmtBR(snCredAliqUsed, 2)}%, nos termos do art. 23 da LC 123.`;
+          snTxt += ` PERMITE O APROVEITAMENTO DO CREDITO DE ICMS NO VALOR DE R$ ${fmtBR(sumVCredSN)}; CORRESPONDENTE A ALIQUOTA DE ${fmtBR(snCredAliqUsed)}%, NOS TERMOS DO ART. 23 DA LEI COMPLEMENTAR N 123, DE 2006.`;
         }
-        if (!parts.some(p => p.toLowerCase().includes('simples nacional'))) parts.push(snTxt);
+        fiscal.push(snTxt);
+      } else {
+        // Regime Normal (SERV): resumo do ICMS destacado, por alíquota — mesmo número dos
+        // campos vBC/pICMS/vICMS dos itens (não cria imposto novo, só o explicita no rodapé).
+        const grupos = new Map<string, { p: number; red: number; vProd: number; bc: number; v: number }>();
+        for (const d of detList as any[]) {
+          const g: any = Object.values(d?.imposto?.ICMS || {})[0] || {};
+          const v = parseFloat(g.vICMS || '0');
+          if (!(v > 0)) continue;
+          const p = parseFloat(g.pICMS || '0');
+          const red = parseFloat(g.pRedBC || '0');
+          const k = `${p}|${red}`;
+          const cur = grupos.get(k) || { p, red, vProd: 0, bc: 0, v: 0 };
+          cur.vProd += parseFloat(d?.prod?.vProd || '0');
+          cur.bc += parseFloat(g.vBC || '0');
+          cur.v += v;
+          grupos.set(k, cur);
+        }
+        if (grupos.size) {
+          const linhas = Array.from(grupos.values()).map(g => {
+            const efetiva = g.vProd > 0 ? (g.v / g.vProd) * 100 : g.p;
+            let t = `BC R$ ${fmtBR(g.bc)} x ALIQUOTA ${fmtBR(g.p)}% = ICMS R$ ${fmtBR(g.v)}`;
+            if (g.red > 0) t += ` (REDUCAO DE BC ${fmtBR(g.red, 3)}%, CARGA EFETIVA ${fmtBR(efetiva)}%)`;
+            return t;
+          });
+          fiscal.push(`ICMS DESTACADO: ${linhas.join('; ')}.`);
+        }
+        if (usedRcteRedBc) fiscal.push('Reducao de base de calculo conforme: Artigo 8o, inciso VIII, do Anexo IX do RCTE/GO');
+      }
+      const parts: string[] = [...fiscal];
+      if (destEmail) parts.push(`Email do Destinatario: ${sanitizeStr(destEmail, 60)}`);
+      if (invoice.notes) {
+        const n = String(invoice.notes).trim();
+        // Não repete legenda que alguém já tenha colado nas observações.
+        const nl = n.toLowerCase();
+        if (n && !(fiscal.length && (nl.includes('simples nacional') && nl.includes('art. 23')))) parts.push(n);
       }
       const cpl = parts.filter(Boolean).join(' | ').trim();
-      return cpl ? { infAdic: { infCpl: sanitizeStr(cpl, 500), obsCont: [], obsFisco: [], procRef: [] } } : {};
+      return cpl ? { infAdic: { infCpl: sanitizeStr(cpl, 5000), obsCont: [], obsFisco: [], procRef: [] } } : {};
     })()),
   };
 
@@ -2427,14 +2460,26 @@ export class SefazService {
       try { allScenarios = await storage.getFiscalScenarios(); } catch (e) { /* ignore */ }
       // Alíquota do Simples Nacional usada para conceder crédito de ICMS
       // (CSOSN 101) no rodapé da NF-e. Configurável em Cenários Fiscais.
-      let snCreditAliq = SN_CREDIT_ALIQ_DEFAULT;
+      // nov/2026: a alíquota passa a ser a do MÊS DA EMISSÃO (tabela simples_aliquota_mensal,
+      // calculada do RBT12 do PGDAS-D — Res. CGSN 140/2018, art. 60 § 1º). O setting antigo
+      // e o padrão só entram se a tabela ainda não tiver nenhuma linha.
+      let snSettingAliq: number | null = null;
       try {
         const row = await storage.getSystemSetting(SN_CREDIT_ALIQ_KEY);
         if (row?.value != null && row.value !== '') {
           const parsed = parseFloat(String(row.value).replace(',', '.'));
-          if (!isNaN(parsed) && parsed >= 0) snCreditAliq = parsed;
+          if (!isNaN(parsed) && parsed >= 0) snSettingAliq = parsed;
         }
       } catch (e) { /* usa default */ }
+      const _snAliq = await aliquotaCreditoParaEmissao(
+        (invoice as any).emissionDate || new Date(),
+        { settingValue: snSettingAliq, padrao: SN_CREDIT_ALIQ_DEFAULT },
+      );
+      // 6ª faixa / acima do sublimite: o ICMS sai do Simples — não há crédito a conceder.
+      let snCreditAliq = _snAliq.foraDoSimplesIcms ? 0 : _snAliq.aliq;
+      if (_snAliq.desatualizada && (crt === '1' || crt === '2')) {
+        console.warn(`[SEFAZ] ⚠️ Alíquota de crédito do Simples para ${_snAliq.mesEmissao} não lançada em Cenários Fiscais — usando ${snCreditAliq}% (${_snAliq.mesUsado || _snAliq.fonte}).`);
+      }
       // Duplicatas espelhadas nos titulos do Contas a Receber ligados a esta NF (boleto = titulo).
       const duplicatasNf = await loadDuplicatasDaNf(invoice.id, parseFloat(invoice.totalInvoice?.toString() || '0'));
       if (duplicatasNf) console.log(`[SEFAZ] <cobr> espelhado em ${duplicatasNf.length} titulo(s): ${duplicatasNf.map(d => d.dVenc + '=' + d.vDup.toFixed(2)).join(', ')}`);
