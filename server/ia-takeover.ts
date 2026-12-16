@@ -202,7 +202,22 @@ export async function replyImageVia(convId: string, toPhone: string, url: string
     from = c.rows?.[0]?.channel_phone || undefined;
   } catch {}
   const { sendUmblerTalkMedia } = await import('./chat-routes');
-  return sendUmblerTalkMedia(toPhone, url, caption || '', from);
+  let r: any;
+  try { r = await sendUmblerTalkMedia(toPhone, url, caption || '', from); }
+  catch (e: any) { r = { success: false, error: e?.message || String(e) }; }
+  // IMAGEM DA IA NO CHAT (15/12/2026): a imagem saia para o cliente mas NAO era gravada em
+  // chat_messages — no Integra Chat aparecia so "Tabela enviada! 👆" sem nenhuma tabela acima,
+  // e nao dava para saber se ela tinha mesmo saido. Agora: sucesso grava a imagem na conversa
+  // (como mensagem da IA) e a trilha registra o envio ou o erro de cada imagem.
+  const nome = String(url || '').split('?')[0].split('/').pop() || 'imagem';
+  try { await trilha(convId, toPhone, nome, r?.success === false ? 'agente:imagem_falhou' : 'agente:imagem_enviada', r?.success === false ? String(r?.error || 'erro').slice(0, 200) : (r?.messageId ? String(r.messageId).slice(0, 120) : undefined)); } catch {}
+  if (r?.success !== false) {
+    try {
+      await db.execute(sql`INSERT INTO chat_messages (conversation_id, sender_id, sender_type, content, message_type, media_url, metadata, is_read)
+        VALUES (${convId}, 'agent:whatsapp', 'system', ${caption || nome}, 'image', ${url}, ${JSON.stringify({ auto: true, imagemIA: true })}::jsonb, true)`);
+    } catch (e: any) { console.error('[IA-IMAGEM] gravar no chat:', e?.message || e); }
+  }
+  return r;
 }
 
 // Enforcement de canal (painel Gestão de Canais). Decide se a IA pode agir nesta conversa:
