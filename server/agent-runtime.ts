@@ -490,7 +490,9 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
       if (!livre) return `As fotos de ${qual.replace('foto_', '').replace(/_/g, ' ')} ja foram enviadas nesta conversa. Nao envie de novo; siga o atendimento.`;
       const r: any = await ctx.sendImage(`${APP_URL}/campanhas/produtos/foto-${livre}.jpg`);
       if (r && r.success === false) return `Nao consegui enviar a foto (${String(r.error || 'erro').slice(0, 80)}). Siga por texto, curto.`;
-      _materialEnviado.set(base + livre, Date.now());
+      // Ensaio (testar-resposta) devolve {dry:true}: nao marca como enviado — antes o ensaio
+      // bloqueava o envio de verdade da mesma imagem na conversa por 7 dias (caso Le Flower, 15/12).
+      if (!(r && r.dry)) _materialEnviado.set(base + livre, Date.now());
       return `OK: a foto (${qual}, garrafa de 350 ml) JA FOI ENVIADA. Nao descreva a imagem; o sabor tambem existe em 900 ml.`;
     }
     if (name === 'enviar_material') {
@@ -503,7 +505,7 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
       if (!ctx?.sendImage) return 'Este canal nao envia imagem. Passe as informacoes por texto, de forma curta.';
       const r: any = await ctx.sendImage(`${APP_URL}/campanhas/${m.arquivo}`);
       if (r && r.success === false) return `Nao consegui enviar a imagem (${String(r.error || 'erro').slice(0, 80)}). Passe as informacoes por texto, de forma curta.`;
-      _materialEnviado.set(chave, Date.now());
+      if (!(r && r.dry)) _materialEnviado.set(chave, Date.now());
       return `OK: a imagem (${qual}) JA FOI ENVIADA ao cliente. Nao descreva a imagem; continue com uma pergunta curta.`;
     }
     if (name === 'consultar_produto') {
@@ -1616,6 +1618,7 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
     // Retomada do dialogo (ia-reengajar.ts): so escreve, nao executa nenhuma ferramenta.
     if ((ctx as any)?.semFerramentas) tools = undefined;
     const usedTools: string[] = [];
+    const _textoAntes: string[] = [];
     // Buraco 7: o custo de UMA resposta e a soma de TODAS as rodadas de tool-use.
     // Medir so a ultima subestimaria em ate 4x nas conversas que usam ferramenta.
     const _uso = async (modelo: string) => {
@@ -1633,18 +1636,25 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       const content = j.content || [];
       const toolUses = content.filter((c: any) => c.type === 'tool_use');
       if (j.stop_reason === 'tool_use' && toolUses.length && ctx) {
+        // Texto que o modelo escreve JUNTO com a chamada de ferramenta (ex.: responde "os mais
+        // pedidos sao X e Y" e chama enviar_material) era DESCARTADO: so o texto da ultima rodada
+        // ia ao cliente, que recebia so a continuacao ("Disponiveis em 350 e 900 ml...") sem a
+        // resposta. Agora esse texto e guardado e sai antes do texto final (16/12/2026).
+        const _txtRodada = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n').trim();
+        if (_txtRodada) _textoAntes.push(_txtRodada);
         conv.push({ role: 'assistant', content });
         const results: any[] = [];
         for (const tu of toolUses) { usedTools.push(tu.name); const out = await execTool(tu.name, tu.input || {}, ctx); results.push({ type: 'tool_result', tool_use_id: tu.id, content: out }); }
         conv.push({ role: 'user', content: results });
         continue;
       }
-      const reply = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n').trim();
+      const _final = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n').trim();
+      const reply = [..._textoAntes, _final].filter(Boolean).join('\n\n').trim();
       await _registrar(model, usedTools, true);
       return { ok: true, reply, model, usedTools, uso: await _uso(model) };
     }
     await _registrar(model, usedTools, true, 'limite de 4 rodadas de ferramenta atingido');
-    return { ok: true, reply: '', model, usedTools, uso: await _uso(model) };
+    return { ok: true, reply: _textoAntes.join('\n\n').trim(), model, usedTools, uso: await _uso(model) };
   } catch (e: any) {
     await _registrar('', [], false, e?.message || String(e));
     return { ok: false, error: e?.message || String(e) };
