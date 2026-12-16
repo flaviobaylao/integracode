@@ -2453,7 +2453,19 @@ export function registerChatRoutes(app: Express): void {
    if (!isFromMe && (data as any).__channelPhone) {
      try {
        const _cp = String((data as any).__channelPhone).replace(/\D/g, '');
-       if (_cp) await db.execute(sql`UPDATE chat_conversations SET channel_phone = ${_cp} WHERE id = ${conversation.id}`);
+       // NUMERO FIXADO pelo "Trocar numero" (16/12/2026): se o cliente responder no numero antigo,
+       // a conversa continua no numero escolhido pelo atendente. Excecao: mensagem que entra por
+       // numero EXCLUSIVO de vendedor vale sempre (a conversa passa a ser daquele numero).
+       let _manter = false;
+       try {
+         const { numeroFixado } = await import('./trocar-numero');
+         const fixo = await numeroFixado(conversation.id);
+         if (fixo && fixo.slice(-8) !== _cp.slice(-8)) {
+           const { canalExclusivoDoTelefone } = await import('./canal-exclusivo');
+           if (!canalExclusivoDoTelefone(_cp)) _manter = true;
+         }
+       } catch {}
+       if (_cp && !_manter) await db.execute(sql`UPDATE chat_conversations SET channel_phone = ${_cp} WHERE id = ${conversation.id}`);
      } catch (e: any) { console.error('[CANAL-ESPELHO] erro', e?.message || e); }
    }
 

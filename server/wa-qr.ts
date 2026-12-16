@@ -197,6 +197,10 @@ async function saidaLigada(): Promise<boolean> {
   _saidaCache = { em: Date.now(), on };
   return on;
 }
+// Sessoes QR no ar agora (nomes: "7169", "6422"...). Usado pelo "Trocar numero" (16/12/2026).
+export function sessoesConectadas(): string[] {
+  return Array.from(sessoes.entries()).filter(([, s]) => s.estado === "conectado" && !!s.sock).map(([n]) => n);
+}
 function sessaoDoNumero(fone: any): [string, Sessao] | null {
   const d = String(fone || "").replace(/\D/g, "");
   if (d.length < 8) return null;
