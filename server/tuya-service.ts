@@ -52,6 +52,17 @@ const hmac = (s: string) => crypto.createHmac('sha256', ACCESS_SECRET).update(s,
 
 let token: string | null = null;
 let tokenExpiresAt = 0;          // epoch ms
+
+// ---------------------------------------------------------------------------
+// CONTADOR DE CHAMADAS (16/dez/2026): o plano Trial do IoT Core tem cota de
+// 26.000 chamadas de API por MÊS (token incluso) e SUSPENDE o serviço ao estourar
+// (foi o que parou os sensores em nov/dez). Cada chamada real incrementa aqui; o
+// coletor persiste em system_settings 'tuya_api_calls_<AAAA-MM>'.
+// ---------------------------------------------------------------------------
+export const TUYA_TRIAL_MONTHLY_QUOTA = 26000;
+let callsPending = 0;            // chamadas feitas e ainda não persistidas
+export function takeTuyaCallCount(): number { const n = callsPending; callsPending = 0; return n; }
+export const TUYA_CODE_QUOTA_EXCEEDED = new Set([28841101, 28841105, 28841106, 28841107, 1106]);   // "quota/limit exceeded" / sem permissão
 let loginPromise: Promise<void> | null = null;
 
 async function rawCall(method: 'GET' | 'POST', path: string, body?: any): Promise<any> {
@@ -66,6 +77,7 @@ async function rawCall(method: 'GET' | 'POST', path: string, body?: any): Promis
   if (!isToken && token) headers.access_token = token;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
+  callsPending++;
   try {
     const r = await fetch(HOST + path, { method, headers, body: bodyStr || undefined, signal: ctrl.signal });
     const j: any = await r.json().catch(() => ({}));
@@ -158,7 +170,22 @@ export interface TuyaProperty {
   custom_name?: string | null;
 }
 
-/** Todos os DPs atuais do aparelho (38 no E34B), cada um com o `time` da última atualização. */
+/**
+ * STATUS EM LOTE — 1 chamada para até 20 aparelhos (GET /v1.0/iot-03/devices/status?device_ids=a,b,c).
+ * Devolve só code/value (sem o `time` por DP e sem dp_id/type): o coletor usa o horário do polling
+ * como read_at. É o que permite caber na cota do Trial (16/dez/2026).
+ */
+export async function tuyaBatchStatus(deviceIds: string[]): Promise<Record<string, { code: string; value: any }[]>> {
+  const out: Record<string, { code: string; value: any }[]> = {};
+  for (let i = 0; i < deviceIds.length; i += 20) {
+    const ids = deviceIds.slice(i, i + 20);
+    const r: any = await tuyaCall('GET', `/v1.0/iot-03/devices/status?device_ids=${encodeURIComponent(ids.join(','))}`);
+    for (const d of (r || [])) out[String(d.id)] = (d.status || []).map((x: any) => ({ code: String(x.code), value: x.value }));
+  }
+  return out;
+}
+
+/** Todos os DPs atuais do aparelho (38 no E34B), cada um com o `time` da última atualização. (1 chamada POR aparelho — usar só em diagnóstico.) */
 export async function tuyaShadowProperties(deviceId: string): Promise<TuyaProperty[]> {
   const r: any = await tuyaCall('GET', `/v2.0/cloud/thing/${encodeURIComponent(deviceId)}/shadow/properties`);
   return (r?.properties || []).map((p: any) => ({

@@ -362,7 +362,7 @@ export function registerTuyaRoutes(app: Express) {
   app.post('/api/tuya/collect-now', ...guard, async (_req: Request, res: Response) => {
     try {
       if (!isTuyaConfigured()) return res.status(400).json({ error: 'TUYA_ACCESS_SECRET nao configurado no ambiente' });
-      const st = await runTuyaCollector({ forceDeviceRefresh: true });
+      const st = await runTuyaCollector({ forceDeviceRefresh: true, force: true });
       res.json({ ok: st.errors.length === 0, ...st });
     } catch (e: any) { res.status(500).json({ error: e?.message || String(e) }); }
   });

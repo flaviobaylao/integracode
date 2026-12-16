@@ -18,11 +18,23 @@
 import { db } from './db';
 import { sql } from 'drizzle-orm';
 import {
-  isTuyaConfigured, tuyaListDevices, tuyaShadowProperties, TuyaError, tuyaValueParts, type TuyaDevice,
+  isTuyaConfigured, tuyaListDevices, tuyaBatchStatus, TuyaError, tuyaValueParts, takeTuyaCallCount,
+  TUYA_TRIAL_MONTHLY_QUOTA, TUYA_CODE_QUOTA_EXCEEDED, type TuyaDevice,
 } from './tuya-service';
 
-const DEVICE_CACHE_MS = 10 * 60 * 1000;   // relista os aparelhos a cada 10 min
-const CONCURRENCY = 3;                     // leituras simultâneas na nuvem
+// ---------------------------------------------------------------------------
+// ECONOMIA DE COTA (16/dez/2026): Trial do IoT Core = 26.000 chamadas/mês, serviço
+// SUSPENSO ao estourar. Antes: 1 chamada por aparelho por minuto (~6.000/dia).
+// Agora: 1 chamada em LOTE para todos os aparelhos a cada TUYA_POLL_MINUTES
+// (padrão 15 → ~100/dia com token e listagem), listagem a cada 6 h, sem leitura
+// no boot. Com pasteurização em andamento o intervalo cai para 2 min.
+// Para voltar a 2 min no mês seguinte: env TUYA_POLL_MINUTES=2 no Railway
+// (ou system_settings 'tuya_poll_minutes'). O cron continua de 1 em 1 min; é
+// aqui que se decide se é hora de ler.
+// ---------------------------------------------------------------------------
+const DEVICE_CACHE_MS = 6 * 60 * 60 * 1000;   // relista os aparelhos a cada 6 h (1 chamada)
+const DEFAULT_POLL_MINUTES = Number(process.env.TUYA_POLL_MINUTES) > 0 ? Number(process.env.TUYA_POLL_MINUTES) : 15;
+const PASTEUR_POLL_MINUTES = 2;
 
 export interface TuyaCollectorState {
   configured: boolean;
@@ -36,12 +48,47 @@ export interface TuyaCollectorState {
   errors: string[];        // erros da última rodada
   trialExpired: boolean;   // code 28841002 → renovar IoT Core na plataforma Tuya
   totalRuns: number;
+  pollMinutes: number;     // intervalo efetivo entre leituras
+  nextRunAt: string | null;
+  quotaExceeded: boolean;  // Tuya recusou por cota mensal estourada
+  apiCallsMonth: number;   // chamadas feitas no mês corrente (persistido em system_settings)
+  apiCallsQuota: number;   // 26.000 (Trial)
+  skippedTicks: number;    // ticks do cron em que não era hora de ler
 }
 
 const state: TuyaCollectorState = {
   configured: isTuyaConfigured(), running: false, lastRunAt: null, lastOkAt: null, lastDurationMs: null,
   devices: 0, online: 0, inserted: 0, errors: [], trialExpired: false, totalRuns: 0,
+  pollMinutes: DEFAULT_POLL_MINUTES, nextRunAt: null, quotaExceeded: false, apiCallsMonth: 0, apiCallsQuota: TUYA_TRIAL_MONTHLY_QUOTA, skippedTicks: 0,
 };
+let lastPollAt = 0;
+let callsMonthKey = '';
+
+const monthKey = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
+async function persistApiCalls(): Promise<void> {
+  const n = takeTuyaCallCount();
+  const key = `tuya_api_calls_${monthKey()}`;
+  if (callsMonthKey !== key) {   // virou o mês (ou 1ª rodada): carrega o acumulado do banco
+    callsMonthKey = key;
+    const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = ${key} LIMIT 1`).catch(() => ({ rows: [] }));
+    state.apiCallsMonth = Number(r.rows?.[0]?.value) || 0;
+  }
+  if (n > 0) {
+    state.apiCallsMonth += n;
+    await db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES (${key}, ${String(n)}, 'scheduler')
+      ON CONFLICT (key) DO UPDATE SET value = ((COALESCE(NULLIF(system_settings.value, ''), '0'))::bigint + ${n}::bigint)::text, updated_by = 'scheduler'`).catch(() => {});
+  }
+}
+async function pollMinutes(): Promise<number> {
+  let m = DEFAULT_POLL_MINUTES;
+  const r: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'tuya_poll_minutes' LIMIT 1`).catch(() => ({ rows: [] }));
+  const v = Number(r.rows?.[0]?.value);
+  if (v > 0) m = v;
+  // pasteurização em andamento → leitura mais fina só enquanto durar
+  const p: any = await db.execute(sql`SELECT 1 FROM production_orders WHERE pasteurization_started_at IS NOT NULL AND pasteurization_finished_at IS NULL LIMIT 1`).catch(() => ({ rows: [] }));
+  if ((p.rows || []).length) m = Math.min(m, PASTEUR_POLL_MINUTES);
+  return m;
+}
 export const getTuyaCollectorState = (): TuyaCollectorState => ({ ...state, configured: isTuyaConfigured() });
 
 let deviceCache: { at: number; list: TuyaDevice[] } | null = null;
@@ -139,47 +186,70 @@ export async function refreshTuyaDevices(force = false): Promise<TuyaDevice[]> {
 }
 
 // ---------------------------------------------------------------------------
-// Leitura de um aparelho → linhas novas
+// Leitura EM LOTE de todos os aparelhos online → linhas novas
+// read_at = horário do polling (o lote não traz o `time` por DP). Como só se lê a
+// cada N min, cada rodada grava 1 linha por DP por aparelho.
 // ---------------------------------------------------------------------------
-async function collectDevice(d: TuyaDevice): Promise<number> {
-  const props = await tuyaShadowProperties(d.id);
+async function collectBatch(devs: TuyaDevice[], errors: string[]): Promise<number> {
+  if (!devs.length) return 0;
+  const status = await tuyaBatchStatus(devs.map((d) => d.id));
+  const readAt = new Date(); readAt.setMilliseconds(0);
+  const readIso = readAt.toISOString();
   let inserted = 0;
-  for (const p of props) {
-    if (!p.code) continue;
-    const { raw, text, celsius } = tuyaValueParts(p.code, p.value, p.type);
-    const readAt = new Date(p.time);
-    if (isNaN(readAt.getTime())) continue;
-    const readIso = readAt.toISOString();
-    const r: any = await db.execute(sql`
-      INSERT INTO tuya_temperature_readings (device_id, device_name, code, dp_id, value_type, value_raw, value_text, celsius, read_at, collected_at)
-      VALUES (${d.id}, ${d.name}, ${p.code}, ${isFinite(p.dp_id) ? p.dp_id : null}, ${p.type ?? null}, ${raw}, ${text}, ${celsius}, ${readIso}::timestamptz, now())
-      ON CONFLICT (device_id, code, read_at) DO NOTHING
-      RETURNING id`);
-    if ((r.rows || []).length) inserted++;
-    await db.execute(sql`
-      INSERT INTO tuya_device_dps (device_id, code, dp_id, value_type, custom_name, is_temperature, last_seen_at, last_value_raw, last_value_text, last_celsius, last_read_at)
-      VALUES (${d.id}, ${p.code}, ${isFinite(p.dp_id) ? p.dp_id : null}, ${p.type ?? null}, ${p.custom_name ?? null}, ${celsius != null}, now(), ${raw}, ${text}, ${celsius}, ${readIso}::timestamptz)
-      ON CONFLICT (device_id, code) DO UPDATE SET
-        dp_id = COALESCE(EXCLUDED.dp_id, tuya_device_dps.dp_id),
-        value_type = COALESCE(EXCLUDED.value_type, tuya_device_dps.value_type),
-        custom_name = COALESCE(EXCLUDED.custom_name, tuya_device_dps.custom_name),
-        is_temperature = tuya_device_dps.is_temperature OR EXCLUDED.is_temperature,
-        last_seen_at = now(), last_value_raw = EXCLUDED.last_value_raw, last_value_text = EXCLUDED.last_value_text,
-        last_celsius = EXCLUDED.last_celsius, last_read_at = EXCLUDED.last_read_at`);
+  for (const d of devs) {
+    const dps = status[d.id];
+    if (!dps) { errors.push(`${d.name} (${d.id}): sem status no lote`); continue; }
+    try {
+      for (const p of dps) {
+        if (!p.code) continue;
+        const { raw, text, celsius } = tuyaValueParts(p.code, p.value);
+        const r: any = await db.execute(sql`
+          INSERT INTO tuya_temperature_readings (device_id, device_name, code, value_raw, value_text, celsius, read_at, collected_at)
+          VALUES (${d.id}, ${d.name}, ${p.code}, ${raw}, ${text}, ${celsius}, ${readIso}::timestamptz, now())
+          ON CONFLICT (device_id, code, read_at) DO NOTHING
+          RETURNING id`);
+        if ((r.rows || []).length) inserted++;
+        await db.execute(sql`
+          INSERT INTO tuya_device_dps (device_id, code, is_temperature, last_seen_at, last_value_raw, last_value_text, last_celsius, last_read_at)
+          VALUES (${d.id}, ${p.code}, ${celsius != null}, now(), ${raw}, ${text}, ${celsius}, ${readIso}::timestamptz)
+          ON CONFLICT (device_id, code) DO UPDATE SET
+            is_temperature = tuya_device_dps.is_temperature OR EXCLUDED.is_temperature,
+            last_seen_at = now(), last_value_raw = EXCLUDED.last_value_raw, last_value_text = EXCLUDED.last_value_text,
+            last_celsius = EXCLUDED.last_celsius, last_read_at = EXCLUDED.last_read_at`);
+      }
+      await db.execute(sql`UPDATE tuya_devices SET last_poll_at = now(), last_error = NULL WHERE device_id = ${d.id}`);
+    } catch (e: any) {
+      errors.push(`${d.name} (${d.id}): ${e?.message || e}`);
+      db.execute(sql`UPDATE tuya_devices SET last_poll_at = now(), last_error = ${String(e?.message || e).slice(0, 500)} WHERE device_id = ${d.id}`).catch(() => {});
+    }
   }
-  await db.execute(sql`UPDATE tuya_devices SET last_poll_at = now(), last_error = NULL WHERE device_id = ${d.id}`);
   return inserted;
 }
 
 // ---------------------------------------------------------------------------
 // Rodada completa (chamada pelo cron de 1 min e pelo POST /api/tuya/collect-now)
 // ---------------------------------------------------------------------------
-export async function runTuyaCollector(opts: { forceDeviceRefresh?: boolean } = {}): Promise<TuyaCollectorState> {
+export async function runTuyaCollector(opts: { forceDeviceRefresh?: boolean; force?: boolean } = {}): Promise<TuyaCollectorState> {
   if (!isTuyaConfigured()) {
     state.errors = ['TUYA_ACCESS_SECRET nao configurado — coletor parado'];
     return getTuyaCollectorState();
   }
   if (state.running) return getTuyaCollectorState();   // rodada anterior ainda na nuvem
+  // É hora de ler? (cron bate a cada minuto; aqui vale o intervalo configurado)
+  const minutes = await pollMinutes().catch(() => DEFAULT_POLL_MINUTES);
+  state.pollMinutes = minutes;
+  if (!opts.force && lastPollAt && Date.now() - lastPollAt < minutes * 60_000 - 5_000) {
+    state.skippedTicks++;
+    state.nextRunAt = new Date(lastPollAt + minutes * 60_000).toISOString();
+    return getTuyaCollectorState();
+  }
+  // Cota do mês estourada: não insiste (cada tentativa também conta). Tenta de novo a cada 6 h.
+  if (!opts.force && state.quotaExceeded && lastPollAt && Date.now() - lastPollAt < 6 * 3600_000) {
+    state.skippedTicks++;
+    return getTuyaCollectorState();
+  }
+  lastPollAt = Date.now();
+  state.nextRunAt = new Date(lastPollAt + minutes * 60_000).toISOString();
   state.running = true;
   const t0 = Date.now();
   const errors: string[] = [];
@@ -190,32 +260,19 @@ export async function runTuyaCollector(opts: { forceDeviceRefresh?: boolean } = 
     devices = await refreshTuyaDevices(opts.forceDeviceRefresh === true);
     state.trialExpired = false;
     const online = devices.filter((d) => d.online);
-    // Lê também os offline? O shadow devolve o último valor conhecido, mas com o
-    // mesmo `time` → dedupe não insere nada. Só gasta chamada: pula.
-    const queue = online.slice();
-    const worker = async () => {
-      for (;;) {
-        const d = queue.shift();
-        if (!d) return;
-        try {
-          inserted += await collectDevice(d);
-        } catch (e: any) {
-          const msg = `${d.name} (${d.id}): ${e?.message || e}`;
-          errors.push(msg);
-          db.execute(sql`UPDATE tuya_devices SET last_poll_at = now(), last_error = ${String(e?.message || e).slice(0, 500)} WHERE device_id = ${d.id}`).catch(() => {});
-          if (e instanceof TuyaError && e.isTrialExpired) { state.trialExpired = true; queue.length = 0; }
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, queue.length)) }, worker));
+    // Só os online entram no lote (offline devolve valor velho e gasta cota à toa).
+    inserted += await collectBatch(online, errors);
     state.devices = devices.length;
     state.online = online.length;
+    state.quotaExceeded = false;
     if (!errors.length) state.lastOkAt = new Date().toISOString();
   } catch (e: any) {
-    errors.push(`listagem/tabelas: ${e?.message || e}`);
+    errors.push(`lote/listagem/tabelas: ${e?.message || e}`);
     if (e instanceof TuyaError && e.isTrialExpired) state.trialExpired = true;
+    if (e instanceof TuyaError && (TUYA_CODE_QUOTA_EXCEEDED.has(e.code) || /quota|limit|exceed/i.test(e.message))) state.quotaExceeded = true;
     deviceCache = null;   // força relistar na próxima
   } finally {
+    await persistApiCalls().catch(() => {});
     state.running = false;
     state.lastRunAt = new Date().toISOString();
     state.lastDurationMs = Date.now() - t0;
@@ -223,10 +280,10 @@ export async function runTuyaCollector(opts: { forceDeviceRefresh?: boolean } = 
     state.errors = errors;
     state.totalRuns++;
     if (inserted || errors.length) {
-      console.log(`🌡️ [TUYA] rodada: ${devices.length} aparelho(s), ${inserted} leitura(s) nova(s), ${errors.length} erro(s) em ${state.lastDurationMs} ms${state.trialExpired ? ' — ⚠️ TRIAL IoT CORE VENCIDO (renovar na plataforma Tuya)' : ''}`);
+      console.log(`🌡️ [TUYA] rodada: ${devices.length} aparelho(s), ${inserted} leitura(s) nova(s), ${errors.length} erro(s) em ${state.lastDurationMs} ms · chamadas no mês ${state.apiCallsMonth}/${TUYA_TRIAL_MONTHLY_QUOTA} · próxima em ${state.pollMinutes} min${state.trialExpired ? ' — ⚠️ TRIAL IoT CORE VENCIDO (renovar na plataforma Tuya)' : ''}${state.quotaExceeded ? ' — ⚠️ COTA MENSAL DA TUYA ESTOURADA' : ''}`);
       for (const er of errors) console.error('   [TUYA] ', er);
     }
-    const reg = JSON.stringify({ at: state.lastRunAt, devices: devices.length, inserted, errors: errors.slice(0, 5), trialExpired: state.trialExpired });
+    const reg = JSON.stringify({ at: state.lastRunAt, devices: devices.length, inserted, errors: errors.slice(0, 5), trialExpired: state.trialExpired, quotaExceeded: state.quotaExceeded, apiCallsMonth: state.apiCallsMonth, pollMinutes: state.pollMinutes });
     db.execute(sql`INSERT INTO system_settings (key, value, updated_by) VALUES ('tuya_collector_last', ${reg}, 'scheduler')
                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by`).catch(() => {});
   }

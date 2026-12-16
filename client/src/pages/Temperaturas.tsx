@@ -240,10 +240,18 @@ export default function Temperaturas() {
             <div className="p-2 bg-emerald-100 rounded-lg"><Thermometer className="h-6 w-6 text-emerald-700" /></div>
             <div>
               <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Temperaturas</h1>
-              <p className="text-sm text-gray-500">Controladores Coel (nuvem Tuya) — leitura a cada 60 s, histórico permanente</p>
+              <p className="text-sm text-gray-500">Controladores Coel (nuvem Tuya) — leitura a cada {collector?.pollMinutes || 15} min, histórico permanente</p>
             </div>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            {collector?.quotaExceeded && (
+              <Badge className="bg-red-100 text-red-700 hover:bg-red-100 gap-1"><AlertTriangle className="h-3 w-3" /> Cota mensal da Tuya estourada — volta no dia 1º</Badge>
+            )}
+            {collector?.apiCallsQuota > 0 && (
+              <span className={`text-xs flex items-center gap-1 ${collector.apiCallsMonth / collector.apiCallsQuota > 0.8 ? 'text-red-600 font-medium' : 'text-gray-500'}`} title="Chamadas à API Tuya no mês corrente (cota do plano Trial: 26.000/mês; estourou = serviço suspenso até o dia 1º)">
+                Tuya: {Number(collector.apiCallsMonth || 0).toLocaleString('pt-BR')} / {Number(collector.apiCallsQuota).toLocaleString('pt-BR')} chamadas no mês
+              </span>
+            )}
             {collector?.trialExpired && (
               <Badge className="bg-red-100 text-red-700 hover:bg-red-100 gap-1"><AlertTriangle className="h-3 w-3" /> Trial IoT Core vencido — renovar na plataforma Tuya</Badge>
             )}

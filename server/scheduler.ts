@@ -242,7 +242,9 @@ cron.schedule('25 * * * *', async () => {
   }
 }, { timezone: 'America/Sao_Paulo' });
 
-// 🌡️ TEMPERATURAS TUYA (27/out/2026) — a cada 60 s lê os controladores Coel E34B
+// 🌡️ TEMPERATURAS TUYA (27/out/2026; economia de cota 16/dez) — o cron bate a cada 60 s,
+// mas o coletor só chama a nuvem a cada TUYA_POLL_MINUTES (padrão 15; 2 durante pasteurização),
+// em UMA chamada em lote p/ todos os controladores Coel E34B
 // vinculados ao projeto Tuya "Integra Honest" (nuvem, Western America) e grava em
 // tuya_temperature_readings (dedupe pelo carimbo do aparelho; SEM purga — histórico
 // permanente). Lista de aparelhos relistada a cada 10 min. Se TUYA_ACCESS_SECRET
@@ -270,15 +272,9 @@ cron.schedule('0 12,18 * * *', async () => {
   }
 }, { timezone: 'America/Sao_Paulo' });
 
-// Primeira leitura logo no boot (não espera o próximo minuto cheio).
-(async () => {
-  try {
-    const { runTuyaCollector } = await import('./tuya-collector');
-    await runTuyaCollector({ forceDeviceRefresh: true });
-  } catch (error: any) {
-    console.error('[SCHEDULER] coletor Tuya no boot:', error?.message || error);
-  }
-})();
+// (16/dez/2026) Leitura no boot REMOVIDA: cada deploy/restart gastava chamadas da cota
+// mensal da Tuya (26.000 no Trial). O cron de 1 min + intervalo interno (TUYA_POLL_MINUTES,
+// padrão 15) cuida da cadência; leitura em lote (1 chamada p/ todos os aparelhos).
 
 // 🌡️📲 RELATÓRIO DE TEMPERATURAS POR WHATSAPP (27/out/2026, pedido Flavio) — a cada 2 h
 // entre 07h e 22h BRT (07,09,11,13,15,17,19,21), TODOS os dias (sáb/dom/feriados incluídos),
