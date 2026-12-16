@@ -490,7 +490,9 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
       if (!livre) return `As fotos de ${qual.replace('foto_', '').replace(/_/g, ' ')} ja foram enviadas nesta conversa. Nao envie de novo; siga o atendimento.`;
       const r: any = await ctx.sendImage(`${APP_URL}/campanhas/produtos/foto-${livre}.jpg`);
       if (r && r.success === false) return `Nao consegui enviar a foto (${String(r.error || 'erro').slice(0, 80)}). Siga por texto, curto.`;
-      _materialEnviado.set(base + livre, Date.now());
+      // Ensaio (testar-resposta) devolve {dry:true}: nao marca como enviado — antes o ensaio
+      // bloqueava o envio de verdade da mesma imagem na conversa por 7 dias (caso Le Flower, 15/12).
+      if (!(r && r.dry)) _materialEnviado.set(base + livre, Date.now());
       return `OK: a foto (${qual}, garrafa de 350 ml) JA FOI ENVIADA. Nao descreva a imagem; o sabor tambem existe em 900 ml.`;
     }
     if (name === 'enviar_material') {
@@ -503,7 +505,7 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
       if (!ctx?.sendImage) return 'Este canal nao envia imagem. Passe as informacoes por texto, de forma curta.';
       const r: any = await ctx.sendImage(`${APP_URL}/campanhas/${m.arquivo}`);
       if (r && r.success === false) return `Nao consegui enviar a imagem (${String(r.error || 'erro').slice(0, 80)}). Passe as informacoes por texto, de forma curta.`;
-      _materialEnviado.set(chave, Date.now());
+      if (!(r && r.dry)) _materialEnviado.set(chave, Date.now());
       return `OK: a imagem (${qual}) JA FOI ENVIADA ao cliente. Nao descreva a imagem; continue com uma pergunta curta.`;
     }
     if (name === 'consultar_produto') {
