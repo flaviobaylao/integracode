@@ -33,7 +33,7 @@ type Estado = "desconectado" | "conectando" | "aguardando_qr" | "conectado" | "e
 interface Sessao { sock: any; estado: Estado; qr: string | null; qrEm: number; erro: string | null; numero: string | null; tentativas: number; parar: boolean }
 const sessoes = new Map<string, Sessao>();
 // 14/12/2026: 6422 (Leticia) e 8875 (Gilmar) — numeros exclusivos de vendedor (ver canal-exclusivo.ts).
-const NOMES = ["7169", "2630", "6422", "8875"]; // ordem: 7169 primeiro (menos movimento)
+const NOMES = ["7169", "2630", "6422", "8875", "9505"]; // 16/12: 9505 = Carlos T (exclusivo) // ordem: 7169 primeiro (menos movimento)
 
 let tabelas: Promise<void> | null = null;
 function garantirTabelas() {
@@ -534,7 +534,7 @@ export function registerWaQr(app: Express) {
         const texto = `⚠️ *Integra Chat*: o número final *${nome}* está DESCONECTADO (último movimento ${ult}). Mensagens de clientes nesse número não estão chegando.\n\nVerifique o celular dele (ligado, com internet, WhatsApp aberto) e, se preciso, reconecte em Integra Chat → Conexões do WhatsApp → ${nome} → Gerar QR code.`;
         try {
           // Sai por outro numero QR que esteja no ar (nao pelo que caiu); sem nenhum, vai pelo padrao.
-          const vivo = NOMES.find(n => n !== nome && sessoes.get(n)?.estado === "conectado" && !["6422", "8875"].includes(n));
+          const vivo = NOMES.find(n => n !== nome && sessoes.get(n)?.estado === "conectado" && !["6422", "8875", "9505"].includes(n));
           let de: string | undefined;
           if (vivo) { const d = String(sessoes.get(vivo)?.numero || "").replace(/^55/, ""); de = "55" + (d.length === 10 ? d.slice(0, 2) + "9" + d.slice(2) : d); }
           const cfg: any = await db.execute(sql`SELECT value FROM system_settings WHERE key = 'gestor_whatsapp' LIMIT 1`);

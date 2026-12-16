@@ -1527,6 +1527,13 @@ export function registerChatRoutes(app: Express): void {
   app.get("/api/chat/messages/:conversationId", authenticateUser, async (req, res) => {
     try {
       const { conversationId } = req.params;
+      // Numero exclusivo (16/12/2026): so o dono, a IA e admin/administrativo/coordenador leem.
+      try {
+        const cu: any = (req as any).currentUser;
+        const { podeNoCanal } = await import('./canal-exclusivo');
+        const v = await podeNoCanal(conversationId, cu?.id, cu?.role);
+        if (!v.ok) return res.status(403).json({ error: v.message || 'Sem acesso a esta conversa' });
+      } catch {}
       const messages = await storage.getChatMessages(conversationId);
       res.json(messages);
     } catch (error) {

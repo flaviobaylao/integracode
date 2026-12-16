@@ -8,11 +8,21 @@
 import { db } from "./db";
 import { sql } from "drizzle-orm";
 
-export const NUMEROS_EXCLUSIVOS: Record<string, { telefone: string; dono: string; userId: string }> = {
-  // userId = cadastro de usuario do dono ("Leticia N" e "Gilmar M", conferidos em 14/12).
+// soProprio (16/12/2026, regra do Flavio): o dono e vendedor externo e so ve as conversas do
+// PROPRIO numero — nenhuma conversa dos outros numeros (2946, 7169, 2630...). Nas conversas do
+// numero dele so entram ele, a IA e admin/administrativo/coordenador.
+export const NUMEROS_EXCLUSIVOS: Record<string, { telefone: string; dono: string; userId: string; soProprio?: boolean }> = {
+  // userId = cadastro de usuario do dono ("Leticia N" e "Gilmar M", conferidos em 14/12; "Carlos T" em 16/12).
   "6422": { telefone: "5562993256422", dono: "Letícia", userId: "9faf8fa3-698d-4f90-9607-3f1ff7787a2b" },
-  "8875": { telefone: "5562993248875", dono: "Gilmar", userId: "omie-vendor-3882132483" },
+  "8875": { telefone: "5562993248875", dono: "Gilmar", userId: "omie-vendor-3882132483", soProprio: true },
+  "9505": { telefone: "5562984859505", dono: "Carlos T", userId: "omie-vendor-4325830798", soProprio: true },
 };
+// Canais soProprio de que este usuario e dono (vazio = usuario comum).
+async function canaisSoProprio(userId: string | null | undefined): Promise<string[]> {
+  if (!userId) return [];
+  const d = await donos().catch(() => ({} as Record<string, string | null>));
+  return Object.entries(NUMEROS_EXCLUSIVOS).filter(([c, x]) => x.soProprio && d[c] === String(userId)).map(([c]) => c);
+}
 // 14/12: coordenador tambem (Flavio).
 export const PAPEIS_LIVRES = ["admin", "administrative", "coordinator"];
 
@@ -65,8 +75,13 @@ export async function exclusividadeDaConversa(conversationId: string): Promise<{
 // Pode este usuario ver/escrever/capturar a conversa? (so olha a exclusividade do numero)
 export async function podeNoCanal(conversationId: string, userId: string | null | undefined, role?: string | null): Promise<{ ok: boolean; message?: string }> {
   const ex = await exclusividadeDaConversa(conversationId);
-  if (!ex) return { ok: true };
   if (role && PAPEIS_LIVRES.includes(String(role))) return { ok: true };
+  if (!ex) {
+    // Vendedor de numero proprio (Gilmar, Carlos T) nao entra em conversa de outro numero.
+    const meus = await canaisSoProprio(userId);
+    if (meus.length) return { ok: false, message: `Você só atende as conversas do seu número (final ${meus.join(", ")}).` };
+    return { ok: true };
+  }
   if (ex.donoUserId && userId && String(ex.donoUserId) === String(userId)) return { ok: true };
   return { ok: false, message: `Esta conversa é do número exclusivo de ${NUMEROS_EXCLUSIVOS[ex.canal].dono} (final ${ex.canal}).` };
 }
@@ -75,8 +90,10 @@ export async function podeNoCanal(conversationId: string, userId: string | null 
 export async function filtrarListaPorCanal<T extends { channelPhone?: any }>(lista: T[], userId: string | null | undefined, role?: string | null): Promise<T[]> {
   if (role && PAPEIS_LIVRES.includes(String(role))) return lista;
   const d = await donos().catch(() => ({} as Record<string, string | null>));
+  const meus = await canaisSoProprio(userId);
   return lista.filter((c) => {
     const canal = canalExclusivoDoTelefone(c.channelPhone);
+    if (meus.length) return !!canal && meus.includes(canal); // so as do proprio numero
     if (!canal) return true;
     return !!userId && d[canal] === String(userId);
   });
