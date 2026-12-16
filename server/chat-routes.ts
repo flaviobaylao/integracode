@@ -2586,6 +2586,22 @@ export function registerChatRoutes(app: Express): void {
       // Resposta que uma PESSOA deu pelo celular (ou pelo Umbler) no 2630/7169: entra como
       // atendente, e a IA sai da conversa — igual a quem responde pelo Integra Chat.
       const _celular = isFromMe && (data as any).__humanoCelular ? String((data as any).__humanoCelular) : null;
+      // 🔁 ECO DA PROPRIA MENSAGEM (15/12/2026, casos VEKI STUDIO e repescagem do 2630): a mensagem
+      // que a IA/o sistema acabou de mandar volta minutos depois como "enviada pelo celular" (eco do
+      // WhatsApp/Umbler). Era gravada de novo — aparecia duplicada no chat e, como "celular", ainda
+      // tirava a IA da conversa (humanoAssumiu). Texto igual de nossa parte nos ultimos 15 min = eco:
+      // nao grava, nao tira a IA. Nada e enviado ao cliente aqui.
+      if (isFromMe && finalContent && String(finalContent).trim().length >= 8) {
+        try {
+          const eco: any = await db.execute(sql`SELECT 1 FROM chat_messages WHERE conversation_id = ${conversation.id}
+            AND sender_type <> 'customer' AND content = ${String(finalContent)}
+            AND created_at > now() - interval '15 minutes' LIMIT 1`);
+          if (eco.rows?.length) {
+            console.log(`🔁 [WEBHOOK] eco ignorado (${conversation.id}): ${String(finalContent).slice(0, 50)}`);
+            return res.json({ success: true, eco: true });
+          }
+        } catch (e: any) { console.error('[WEBHOOK] eco', e?.message || e); }
+      }
       const savedMsg = await storage.createChatMessage({
         conversationId: conversation.id,
         senderId: isFromMe ? (_celular ? 'celular:' + _celular : 'system') : (customer?.id || 'unknown'),
