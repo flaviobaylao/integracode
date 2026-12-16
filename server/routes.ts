@@ -12841,10 +12841,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const todos = Array.from(new Set(billingIds.filter(Boolean)));
     if (!todos.length) return 0;
     await storage.updateBillingsStatus(todos, 'Em Rota');
-    const bsbSet = new Set(bsbIds);
+    void bsbIds;
     const grupos: Array<[string, string[]]> = [
-      ['em_rota_bsb', todos.filter((b) => bsbSet.has(b))],
-      ['em_rota', todos.filter((b) => !bsbSet.has(b))],
+      // Colunas BSB saíram do funil (16/dez/2026): rota do BARUC também vai para "Em Rota".
+      ['em_rota', todos],
     ];
     let movidos = 0;
     for (const [etapa, ids] of grupos) {
@@ -12853,7 +12853,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         UPDATE billing_pipeline
            SET stage = ${etapa}, updated_at = NOW()
          WHERE id IN (${sql.join(ids.map((bid) => sql`${bid}`), sql`, `)})
-           AND stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb')
+           AND stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'anapolis')
          RETURNING id`);
       const linhas = r?.rows || [];
       movidos += linhas.length;
@@ -13223,10 +13223,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         try {
           const r: any = await db.execute(sql`
             UPDATE billing_pipeline
-               SET stage = CASE WHEN stage = 'aguardando_rota_bsb' THEN stage ELSE 'aguardando_rota' END,
+               SET stage = CASE WHEN stage IN ('aguardando_rota_bsb', 'anapolis') THEN stage ELSE 'aguardando_rota' END,
                    updated_at = NOW()
              WHERE id IN (${sql.join(excludedOrderIds.map((bid) => sql`${bid}`), sql`, `)})
-               AND stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb')
+               AND stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'anapolis')
              RETURNING id, stage
           `);
           const linhas = r?.rows || [];
@@ -13844,7 +13844,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const r: any = await db.execute(sql`
         WITH ativos AS (
           SELECT bp.id FROM billing_pipeline bp
-          WHERE bp.stage::text IN ('pedido','a_faturar','faturado','impresso','bsb','aguardando_rota','aguardando_rota_bsb','outras_cidades','em_rota','em_rota_bsb')
+          WHERE bp.stage::text IN ('pedido','a_faturar','faturado','impresso','anapolis','bsb','aguardando_rota','aguardando_rota_bsb','outras_cidades','em_rota','em_rota_bsb')
           UNION
           SELECT s.billing_id FROM delivery_route_stops s
           JOIN delivery_routes r ON r.id = s.route_id

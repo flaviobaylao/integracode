@@ -53,7 +53,7 @@ export const ETAPAS_FORA_DA_CONTAGEM = ["em_rota", "entregue", "lixeira", "bsb",
 // vigente (foi faturado e voltou de etapa sem estorno).
 export const ETAPAS_PRE_FATURAMENTO = ["agendado", "pedido", "a_faturar"];
 // Compat: etapas pós-faturamento que contam (todas as demais).
-export const ETAPAS_FATURADO_SEM_ROTA = ["faturado", "impresso", "aguardando_rota", "outras_cidades"];
+export const ETAPAS_FATURADO_SEM_ROTA = ["faturado", "impresso", "aguardando_rota", "outras_cidades", "anapolis"];
 const DESTINOS_ABERTURA = ["flavio", "lanucy", "cinthia", "naiara"]; // quem pode abrir o dia
 const DESTINOS_NOTIFICACAO = ["flavio", "lanucy", "naiara"];          // quem é notificado
 export const TITULO_SEM_ABERTURA = "NOTIFICACAO - TENTATIVA DE FATURAMENTO SEM ABERTURA DE ESTOQUE DIA";

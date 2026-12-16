@@ -104,9 +104,9 @@ const STAGES = [
   { key: 'a_faturar', label: 'A Faturar', icon: FileText, color: 'bg-yellow-500', badgeColor: 'bg-yellow-100 text-yellow-800' },
   { key: 'faturado', label: 'Faturado', icon: FileText, color: 'bg-orange-500', badgeColor: 'bg-orange-100 text-orange-800' },
   { key: 'impresso', label: 'Impresso', icon: Printer, color: 'bg-purple-500', badgeColor: 'bg-purple-100 text-purple-800' },
-  { key: 'bsb', label: 'BSB', icon: MapPin, color: 'bg-pink-500', badgeColor: 'bg-pink-100 text-pink-800' },
-  { key: 'aguardando_rota_bsb', label: 'Ag. Rota BSB', icon: Clock, color: 'bg-teal-600', badgeColor: 'bg-teal-100 text-teal-800' },
-  { key: 'em_rota_bsb', label: 'Em Rota BSB', icon: Truck, color: 'bg-sky-600', badgeColor: 'bg-sky-100 text-sky-800' },
+  // ANÁPOLIS (16/dez/2026): coluna de espera de rota dos pedidos de Anápolis. Substitui as colunas
+  // BSB / Ag. Rota BSB / Em Rota BSB, que saíram do funil (cards dessas etapas migram no boot).
+  { key: 'anapolis', label: 'Anápolis', icon: MapPin, color: 'bg-teal-600', badgeColor: 'bg-teal-100 text-teal-800' },
   { key: 'outras_cidades', label: 'Outras Cidades', icon: MapPin, color: 'bg-violet-500', badgeColor: 'bg-violet-100 text-violet-800' },
   { key: 'aguardando_rota', label: 'Aguardando Rota', icon: Clock, color: 'bg-gray-500', badgeColor: 'bg-gray-100 text-gray-800' },
   { key: 'em_rota', label: 'Em Rota', icon: Truck, color: 'bg-indigo-500', badgeColor: 'bg-indigo-100 text-indigo-800' },
@@ -143,7 +143,7 @@ const OPERATION_LABELS: Record<string, string> = {
 const RETURNED_FISCAL = ['returned', 'devolvida', 'devolvido'];
 
 // Etapas cujos cards podem virar entrega (mesma origem usada por getPendingDeliveries no servidor)
-const ROUTABLE_STAGES = new Set(['impresso', 'aguardando_rota', 'aguardando_rota_bsb']);
+const ROUTABLE_STAGES = new Set(['impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'anapolis']);
 
 /* ---------------------- MARCADOR DE ATRASO NA ENTREGA ----------------------
    Da etapa "Faturado" ate ANTES de "Entregue", o card mostra a data em que foi
@@ -153,7 +153,7 @@ const ROUTABLE_STAGES = new Set(['impresso', 'aguardando_rota', 'aguardando_rota
      3 dias uteis     -> vermelho  acima de 3   -> roxo
    Fora dessas etapas (pedido, a faturar, entregue, lixeira...) nao aparece. */
 const DELAY_STAGES = new Set([
-  'faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb',
+  'faturado', 'impresso', 'anapolis', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb',
   'outras_cidades', 'aguardando_rota', 'em_rota',
 ]);
 
@@ -193,7 +193,7 @@ function delayMarker(item: BillingPipelineItem, stageKey: string) {
 }
 
 // Etapas em que faz sentido marcar prioridade de entrega (o pedido ainda vai ser roteirizado)
-const STAGES_PRIORIZAVEIS = new Set(['aguardando_rota', 'aguardando_rota_bsb', 'impresso', 'bsb']);
+const STAGES_PRIORIZAVEIS = new Set(['aguardando_rota', 'aguardando_rota_bsb', 'impresso', 'bsb', 'anapolis']);
 
 const CANCELLED_ONLY_FISCAL = ['cancelled', 'canceled', 'cancelada'];
 const RED_FISCAL = [...CANCELLED_ONLY_FISCAL, ...RETURNED_FISCAL];
@@ -274,7 +274,7 @@ const PRAZOS_BOLETO_PARCELADOS = ['21/28', '28/35'];
 // ALERTA DE BLOQUEIO: etapas do funil (fora de Bloqueados/Entregue/Lixeira) em que, se o MESMO
 // cliente tiver simultaneamente um card em Bloqueados, o nome fantasia deve aparecer em VERMELHO
 // com o motivo do bloqueio no tooltip — sinalizando pendencia a resolver antes do faturamento.
-const STAGES_ALERTA_BLOQUEIO = new Set(['agendado', 'pedido', 'a_faturar', 'faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota']);
+const STAGES_ALERTA_BLOQUEIO = new Set(['agendado', 'pedido', 'a_faturar', 'faturado', 'impresso', 'anapolis', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota']);
 
 // Normaliza um nome para comparação (minúsculas, sem acentos, sem pontuação, espaços colapsados)
 function normName(s: string): string {
@@ -833,7 +833,7 @@ export default function BillingPipeline() {
       // A partir de "Faturado" (e etapas seguintes), o pedido já tem NF — o PDF sai
       // com o número da NF. Antes disso (pedido, agendado, a faturar…), sai com o
       // número do pedido. A presença de invoiceNumber também força o modo NF.
-      const FATURADO_EM_DIANTE = new Set(['faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota', 'entregue']);
+      const FATURADO_EM_DIANTE = new Set(['faturado', 'impresso', 'anapolis', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota', 'entregue']);
       const faturado = FATURADO_EM_DIANTE.has(item.stage) || !!item.invoiceNumber;
       generateOrcamentoPdf({
         customer: {
@@ -1195,7 +1195,7 @@ export default function BillingPipeline() {
     [selectedItems]
   );
 
-  // 🚚 Roteirização com IA a partir do Pipeline (cards em Impresso / Aguardando Rota / Ag. Rota BSB)
+  // 🚚 Roteirização com IA a partir do Pipeline (cards em Impresso / Aguardando Rota / Anápolis)
   const [routePlannerOpen, setRoutePlannerOpen] = useState(false);
   const routableSelectedIds = useMemo(
     () => selectedItems.filter((i: any) => ROUTABLE_STAGES.has(i.stage)).map((i: any) => i.id),
@@ -1408,7 +1408,7 @@ export default function BillingPipeline() {
       // FATURAR PEDIDO AMORIX (04/dez/2026): pedido de cliente da Amorix pode ser faturado pela Honest.
       // Etapa fiscal/logística = exceção "Faturar pela Honest" (o servidor grava quem moveu) e segue o fluxo.
       if (stage === 'entregue') { if (window.confirm(`Confirmar que a Amorix entregou o pedido de ${item.customerName}?`)) amorixEntregueMutation.mutate(item.id); return; }
-      else if (['a_faturar', 'faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota'].includes(stage)) {
+      else if (['a_faturar', 'faturado', 'impresso', 'anapolis', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota'].includes(stage)) {
         const _nome = STAGES.find((s) => s.key === stage)?.label || stage;
         if (!window.confirm(`Faturar pela Honest o pedido de ${item.customerName} (cliente da Amorix) e mover para "${_nome}"?\nEle segue o fluxo normal (NF-e, título, estoque) e fica marcado como "Amorix · faturar pela Honest".`)) return;
       }

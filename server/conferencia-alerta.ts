@@ -55,7 +55,7 @@ export async function furosGravidadeAlta(dias = 30): Promise<{ chave: string; la
        AND NOT EXISTS (SELECT 1 FROM receivables r WHERE r.fiscal_invoice_id = fi.id AND r.deleted_at IS NULL)`,
     `COALESCE(NULLIF(fi.total_invoice::text,'')::numeric,0)`));
   out.push(await q("Pedido entregue sem título", "pedido_sem_receivable",
-    `billing_pipeline bp WHERE bp.stage IN ('faturado','impresso','aguardando_rota','em_rota','entregue','bsb','em_rota_bsb','agendado','outras_cidades','aguardando_rota_bsb')
+    `billing_pipeline bp WHERE bp.stage IN ('faturado','impresso','aguardando_rota','em_rota','entregue','bsb','em_rota_bsb','agendado','outras_cidades','aguardando_rota_bsb','anapolis')
        AND COALESCE(bp.operation_type,'venda') = 'venda' AND bp.created_at >= '${de}' AND bp.created_at < ${ateExcl}
        AND NOT EXISTS (SELECT 1 FROM receivables r WHERE (r.billing_pipeline_id = bp.id OR r.sales_card_id = bp.sales_card_id) AND r.deleted_at IS NULL)`,
     `COALESCE(NULLIF(bp.sale_value::text,'')::numeric,0)`));

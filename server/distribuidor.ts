@@ -93,7 +93,7 @@ export async function vendedoresDistribuidores(): Promise<Array<{ id: string; no
 }
 
 /** Estagios que um pedido sell-out NAO pode visitar (sao do faturamento/entrega da Honest). */
-export const ESTAGIOS_PROIBIDOS_SELLOUT = new Set(['a_faturar', 'faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota']);
+export const ESTAGIOS_PROIBIDOS_SELLOUT = new Set(['a_faturar', 'faturado', 'impresso', 'anapolis', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota']);
 
 // =============================================================================
 // BRASÍLIA VIA AMORIX POR VENDEDOR (01/dez/2026, Flavio): "todos os pedidos de Brasília do

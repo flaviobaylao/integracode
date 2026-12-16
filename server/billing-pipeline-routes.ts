@@ -62,7 +62,7 @@ async function validateCustomerFiscalData(item: any): Promise<{ valid: boolean; 
 
 // Etapas VÁLIDAS do funil de faturamento (billing_pipeline.stage). NÃO inclui 'bloqueado':
 // bloquear é feito pela tabela blocked_orders via POST /:id/block, não por mudança de stage.
-const BILLING_STAGES = ['agendado', 'pedido', 'amorix', 'a_faturar', 'faturado', 'impresso', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota', 'entregue', 'lixeira'] as const;
+const BILLING_STAGES = ['agendado', 'pedido', 'amorix', 'a_faturar', 'faturado', 'impresso', 'anapolis', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades', 'aguardando_rota', 'em_rota', 'entregue', 'lixeira'] as const;
 
 // Garante (idempotente, 1x por processo) o valor 'lixeira' no enum do Postgres.
 let __lixeiraStageReady = false;
@@ -2815,7 +2815,7 @@ export function registerBillingPipelineRoutes(app: Express) {
   // (o pedido é atribuído primeiro e vai para o início da rota do motorista) e
   // `is_priority` na parada salva, que o app do entregador destaca.
   // ==========================================================================
-  const STAGES_PRIORIZAVEIS = ['aguardando_rota', 'aguardando_rota_bsb', 'impresso', 'bsb'];
+  const STAGES_PRIORIZAVEIS = ['aguardando_rota', 'aguardando_rota_bsb', 'impresso', 'bsb', 'anapolis'];
 
   // Adiciona uma OBSERVAÇÃO carimbada (data/hora/quem incluiu) ao card. Append-only: nunca
   // apaga o que já existe. Vale para os cards em Bloqueados, Agendado, Pedido e A Faturar.

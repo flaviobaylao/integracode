@@ -3476,7 +3476,7 @@ export class DatabaseStorage implements IStorage {
         bp.omie_instance_id as "omieInstanceId"
       FROM billing_pipeline bp
       LEFT JOIN customers c ON c.id = bp.customer_id
-      WHERE bp.stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb')
+      WHERE bp.stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'anapolis')
         AND NOT EXISTS (
           SELECT 1 FROM delivery_route_stops drs
           JOIN delivery_routes dr ON dr.id = drs.route_id
@@ -8901,7 +8901,7 @@ export class DatabaseStorage implements IStorage {
       // Cards ainda em "Aguardando Rota" que já estão num RASCUNHO de rota
       // (salva sem enviar): mostra entregador/data com a marca "rascunho".
       const aguardandoIds = rowsC
-        .filter(r => ['aguardando_rota', 'aguardando_rota_bsb', 'impresso'].includes(String(r.stage || '')))
+        .filter(r => ['aguardando_rota', 'aguardando_rota_bsb', 'anapolis', 'impresso'].includes(String(r.stage || '')))
         .map(r => String(r.id));
       if (aguardandoIds.length) {
         const idList = sql.join(aguardandoIds.map((i: string) => sql`${i}`), sql`, `);

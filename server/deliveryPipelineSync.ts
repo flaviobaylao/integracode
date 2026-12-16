@@ -19,7 +19,7 @@ import { sql } from 'drizzle-orm';
 import { db } from './db';
 
 // Etapas de onde um card pode sair para entrar em rota
-export const STAGES_ORIGEM_ROTA = ['impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'bsb'] as const;
+export const STAGES_ORIGEM_ROTA = ['impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'bsb', 'anapolis'] as const;
 // Etapas em que o card está enquanto a rota corre
 export const STAGES_EM_ROTA = ['em_rota', 'em_rota_bsb'] as const;
 
@@ -50,7 +50,7 @@ export async function appendStageHistory(
 export async function resolverEtapaDeRetorno(
   billingPipelineId: string,
   vehicleType?: string | null,
-): Promise<{ stage: 'aguardando_rota' | 'aguardando_rota_bsb'; motivo: string } | null> {
+): Promise<{ stage: 'aguardando_rota' | 'anapolis'; motivo: string } | null> {
   const q: any = await db.execute(sql`
     SELECT stage, stage_history FROM billing_pipeline WHERE id = ${billingPipelineId} LIMIT 1
   `);
@@ -58,7 +58,8 @@ export async function resolverEtapaDeRetorno(
   if (!row) return null;
 
   const atual = String(row.stage || '');
-  if (atual === 'em_rota_bsb') return { stage: 'aguardando_rota_bsb', motivo: 'card estava em Em Rota BSB' };
+  // Colunas BSB saíram do funil (16/dez/2026): quem vinha de BSB/Anápolis volta para Anápolis.
+  if (atual === 'em_rota_bsb') return { stage: 'anapolis', motivo: 'card estava em Em Rota BSB' };
   if (atual === 'em_rota') {
     // Um card pode ter entrado em rota vindo de "Ag. Rota BSB" e mesmo assim estar
     // em "em_rota" (rota montada sem veículo BARUC). O histórico desempata.
@@ -68,8 +69,8 @@ export async function resolverEtapaDeRetorno(
         : JSON.parse(String(row.stage_history || '[]'));
       for (let i = hist.length - 1; i >= 0; i--) {
         const s = String(hist[i]?.stage || '');
-        if (s === 'aguardando_rota_bsb' || s === 'bsb') {
-          return { stage: 'aguardando_rota_bsb', motivo: 'origem BSB no histórico do card' };
+        if (s === 'anapolis' || s === 'aguardando_rota_bsb' || s === 'bsb') {
+          return { stage: 'anapolis', motivo: 'origem Anápolis no histórico do card' };
         }
         if (s === 'aguardando_rota' || s === 'impresso') {
           return { stage: 'aguardando_rota', motivo: 'origem Goiânia no histórico do card' };
@@ -81,7 +82,7 @@ export async function resolverEtapaDeRetorno(
 
   // Card já não está mais em rota (movido manualmente): usa o veículo como pista.
   if (String(vehicleType || '').toLowerCase() === 'baruc') {
-    return { stage: 'aguardando_rota_bsb', motivo: 'rota do veículo BARUC (Brasília)' };
+    return { stage: 'anapolis', motivo: 'rota do veículo BARUC' };
   }
   return { stage: 'aguardando_rota', motivo: 'fallback' };
 }
@@ -97,7 +98,7 @@ export async function marcarCardEntregue(
       UPDATE billing_pipeline
       SET stage = 'entregue', updated_at = NOW()
       WHERE id = ${billingPipelineId}
-        AND stage IN ('em_rota', 'em_rota_bsb', 'impresso', 'aguardando_rota', 'aguardando_rota_bsb')
+        AND stage IN ('em_rota', 'em_rota_bsb', 'impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'anapolis')
     `);
     const moved = r?.rowCount ?? r?.rows?.length ?? 0;
     if (moved > 0) {
@@ -156,15 +157,9 @@ export async function marcarCardDevolvido(
 async function resolverEtapaEmRota(
   billingPipelineId: string,
   vehicleType?: string | null,
-): Promise<'em_rota' | 'em_rota_bsb'> {
-  if (String(vehicleType || '').toLowerCase() === 'baruc') return 'em_rota_bsb';
-  try {
-    const q: any = await db.execute(sql`
-      SELECT stage FROM billing_pipeline WHERE id = ${billingPipelineId} LIMIT 1
-    `);
-    const atual = String((q?.rows || [])[0]?.stage || '');
-    if (atual === 'aguardando_rota_bsb' || atual === 'bsb' || atual === 'em_rota_bsb') return 'em_rota_bsb';
-  } catch { /* ignora: cai no padrão Goiânia */ }
+): Promise<'em_rota'> {
+  // Colunas BSB saíram do funil (16/dez/2026): toda rota enviada vai para "Em Rota".
+  void billingPipelineId; void vehicleType;
   return 'em_rota';
 }
 
@@ -181,7 +176,7 @@ export async function moverCardParaEmRota(
       UPDATE billing_pipeline
       SET stage = ${destino}::billing_pipeline_stage, updated_at = NOW()
       WHERE id = ${billingPipelineId}
-        AND stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'bsb')
+        AND stage IN ('impresso', 'aguardando_rota', 'aguardando_rota_bsb', 'bsb', 'anapolis')
     `);
     const moved = r?.rowCount ?? r?.rows?.length ?? 0;
     if (moved > 0) {
