@@ -60,7 +60,7 @@ export default function IntegraChatConexoes() {
           <section key={s.nome} className="bg-white rounded-xl p-4 shadow-sm" data-testid={`conexao-${s.nome}`}>
             <div className="flex items-center gap-2 mb-3">
               <QrCode className="h-4 w-4 text-[#3b5bdb]" />
-              <span className="font-semibold">{s.nome} — {({ "6422": "Letícia (exclusivo)", "8875": "Gilmar (exclusivo)" } as Record<string, string>)[s.nome] || "conexão por QR code"}</span>
+              <span className="font-semibold">{s.nome} — {({ "6422": "Letícia (exclusivo)", "8875": "Gilmar (exclusivo)", "9505": "Carlos T (exclusivo)" } as Record<string, string>)[s.nome] || "conexão por QR code"}</span>
               <span className={`ml-2 text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 ${s.estado === "conectado" ? "bg-emerald-100 text-emerald-800" : s.estado === "erro" ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-700"}`}>
                 {s.estado === "conectado" ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}{ROTULO[s.estado] || s.estado}
               </span>

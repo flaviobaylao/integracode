@@ -40,6 +40,7 @@ const CANAIS = [
   // 14/12/2026: numeros exclusivos de vendedor (so o dono atende; a IA segue as regras do canal).
   { n: '6422', nome: 'LETÍCIA 6422', papel: 'exclusivo', phone: '5562993256422' },
   { n: '8875', nome: 'GILMAR 8875', papel: 'exclusivo', phone: '5562993248875' },
+  { n: '9505', nome: 'CARLOS T 9505', papel: 'exclusivo', phone: '5562984859505' },
   // 15/12/2026: numero oficial novo, direto na Meta (conta em reais), para anuncios/Instagram.
   { n: '2946', nome: 'HONEST 2946', papel: 'oficial', phone: '5562995702946' },
 ];
