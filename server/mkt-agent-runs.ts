@@ -138,6 +138,7 @@ export type AgentRun = {
   sucesso?: boolean;
   erro?: string | null;
   provedor?: 'anthropic' | 'openai';
+  tokensInCusto?: number; // entrada ponderada pelo cache (escrita 1,25x, leitura 0,1x); sem ela usa tokensIn
 };
 
 export async function registrarRun(r: AgentRun): Promise<void> {
@@ -148,7 +149,7 @@ export async function registrarRun(r: AgentRun): Promise<void> {
     if (!_schemaOk) return;
     const tin = Math.max(0, Number(r.tokensIn || 0));
     const tout = Math.max(0, Number(r.tokensOut || 0));
-    const { usd, brl } = await calcularCusto(r.modelo || '', tin, tout);
+    const { usd, brl } = await calcularCusto(r.modelo || '', r.tokensInCusto != null ? Math.max(0, Number(r.tokensInCusto)) : tin, tout);
     try { await db.execute(sql.raw("ALTER TABLE mkt_agent_runs ADD COLUMN IF NOT EXISTS provedor varchar NOT NULL DEFAULT 'anthropic'")); } catch {}
     await db.execute(sql`
       INSERT INTO mkt_agent_runs
