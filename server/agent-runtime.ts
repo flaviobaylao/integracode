@@ -1422,7 +1422,7 @@ async function gerarLinkPagamento(_input: any, ctx: any): Promise<string> {
   }
 }
 
-async function callAnthropic(model: string, system: string, messages: any[], tools?: any[]): Promise<{ ok: boolean; status: number; j: any }> {
+async function callAnthropic(model: string, system: string | any[], messages: any[], tools?: any[]): Promise<{ ok: boolean; status: number; j: any }> {
   const body: any = { model, max_tokens: 1024, system, messages };
   if (tools && tools.length) body.tools = tools;
   const resp = await fetch(ANTHROPIC_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY as string, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(body) });
@@ -1433,12 +1433,12 @@ async function callAnthropic(model: string, system: string, messages: any[], too
 // CENTRAL DE MARKETING (buraco 7): o `usage` da resposta da Anthropic vinha sendo
 // jogado fora. Le os tokens de UMA resposta; quem soma o loop de tool-use e o
 // generateAgentReply. Tokens de cache tambem sao entrada, entao entram no total.
-function lerUso(j: any): { in: number; out: number } {
+function lerUso(j: any): { in: number; out: number; eq: number } {
   const u = j?.usage || {};
-  const entrada = Number(u.input_tokens || 0)
-    + Number(u.cache_creation_input_tokens || 0)
-    + Number(u.cache_read_input_tokens || 0);
-  return { in: entrada, out: Number(u.output_tokens || 0) };
+  const base = Number(u.input_tokens || 0), criou = Number(u.cache_creation_input_tokens || 0), leu = Number(u.cache_read_input_tokens || 0);
+  // eq = entrada em "tokens de preco cheio": escrita de cache custa 1,25x e leitura 0,1x
+  // (cache da instrucao fixa, 16/12/2026). E o que vai para o calculo de custo.
+  return { in: base + criou + leu, out: Number(u.output_tokens || 0), eq: base + criou * 1.25 + leu * 0.1 };
 }
 
 // Gera resposta. Se ctx (com conversa/cliente) for passado, habilita ferramentas (tool-use loop).
@@ -1449,7 +1449,7 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
   const _t0 = Date.now();
   let _mkt: any = null;
   try { _mkt = await import('./mkt-agent-runs'); } catch (e: any) { console.error('[MKT-RUNS] import:', e?.message || e); }
-  let _tokIn = 0, _tokOut = 0, _rodadas = 0;
+  let _tokIn = 0, _tokOut = 0, _rodadas = 0, _tokEq = 0;
   const _registrar = async (modelo: string, ferramentas: string[], sucesso: boolean, erro?: string) => {
     if (!_mkt) return;
     try {
@@ -1458,7 +1458,7 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
         gatilho: String(ctx?.gatilho || (ctx?.conversationId ? 'chat' : 'teste')),
         canal: String(ctx?.channel || (ctx ? 'whatsapp' : 'interno')),
         entradaRef: ctx?.conversationId || null,
-        modelo, tokensIn: _tokIn, tokensOut: _tokOut, rodadas: Math.max(1, _rodadas),
+        modelo, tokensIn: _tokIn, tokensInCusto: _tokEq, tokensOut: _tokOut, rodadas: Math.max(1, _rodadas),
         ferramentas, duracaoMs: Date.now() - _t0, sucesso, erro: erro || null,
       });
     } catch {}
@@ -1572,15 +1572,24 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
     } catch (e: any) { console.error('[ANUNCIO] bloco prompt:', e?.message || e); }
     let _gestor = '';
     try { const { blocoParaPrompt } = await import('./ia-gestor'); _gestor = await blocoParaPrompt(String(agent.id || agentId)); } catch (e: any) { console.error('[IA-GESTOR] bloco prompt:', e?.message || e); }
-    const systemPrompt = _tempo + '\n\n'
-      + (_igwa ? _igwa + '\n\n' : '')
-      + (_cal ? _cal + '\n\n' : '')
-      + (_cli ? _cli + '\n\n' : '')
-      + (_aviso ? _aviso + '\n\n' : '')
-      + (base ? base + '\n\n' : '')
+    // CACHE DA INSTRUCAO (16/12/2026, custo da API): a parte FIXA (base, conhecimento, papel
+    // do agente, campanhas, regras fixas) vai PRIMEIRO e marcada para cache — a Anthropic cobra
+    // 10% do preco nas releituras dentro de 5 min, entre conversas diferentes. Antes a hora
+    // atual vinha no inicio e mudava o texto a cada minuto, impedindo qualquer reaproveitamento.
+    // A parte que muda (hora, cliente, avisos) vem depois, fora do cache.
+    const _fixo = (base ? base + '\n\n' : '')
       + (kb ? '# BASE DE CONHECIMENTO (fatos da Honest — responda so com o que esta aqui; se faltar, ofereca falar com uma pessoa)\n' + kb + '\n\n' : '')
       + (agent.system_prompt || '')
       + (_gestor ? '\n\n' + _gestor : '');
+    const _variavel = '# CONTEXTO DESTE ATENDIMENTO (muda a cada mensagem)\n' + _tempo + '\n\n'
+      + (_igwa ? _igwa + '\n\n' : '')
+      + (_cal ? _cal + '\n\n' : '')
+      + (_cli ? _cli + '\n\n' : '')
+      + (_aviso ? _aviso + '\n\n' : '');
+    const systemPrompt: any[] = [
+      { type: 'text', text: _fixo || ' ', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: _variavel.trim() },
+    ];
     // normaliza histórico inicial (texto): começa com user, alterna
     const conv: any[] = [];
     for (const m of messages) {
@@ -1622,12 +1631,12 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
     // Buraco 7: o custo de UMA resposta e a soma de TODAS as rodadas de tool-use.
     // Medir so a ultima subestimaria em ate 4x nas conversas que usam ferramenta.
     const _uso = async (modelo: string) => {
-      const c = _mkt ? await _mkt.calcularCusto(modelo, _tokIn, _tokOut).catch(() => ({ brl: 0 })) : { brl: 0 };
+      const c = _mkt ? await _mkt.calcularCusto(modelo, _tokEq, _tokOut).catch(() => ({ brl: 0 })) : { brl: 0 };
       return { tokensIn: _tokIn, tokensOut: _tokOut, custoBrl: Number((c as any).brl || 0), rodadas: Math.max(1, _rodadas) };
     };
     for (let i = 0; i < 4; i++) {
       const { ok, status, j } = await callAnthropic(model, systemPrompt, conv, tools);
-      const u = lerUso(j); _tokIn += u.in; _tokOut += u.out; _rodadas++;
+      const u = lerUso(j); _tokIn += u.in; _tokOut += u.out; _tokEq += u.eq; _rodadas++;
       if (!ok) {
         const erro = 'anthropic ' + status + ': ' + JSON.stringify(j).slice(0, 200);
         await _registrar(model, usedTools, false, erro);
@@ -1733,7 +1742,7 @@ export async function maybeRunAgent(opts: { phone: string; conversationId: strin
     try { const c: any = await db.execute(sql`SELECT customer_id FROM chat_conversations WHERE id=${opts.conversationId} LIMIT 1`); customerId = c.rows?.[0]?.customer_id || null; } catch {}
     const ctx: any = { conversationId: opts.conversationId, customerId, phone, channel, username: handle, sendText: opts.sendText, sendImage: opts.sendImage };
     // histórico recente (10)
-    const h: any = await db.execute(sql`SELECT sender_type, sender_id, content FROM chat_messages WHERE conversation_id = ${opts.conversationId} ORDER BY created_at DESC LIMIT 40`);
+    const h: any = await db.execute(sql`SELECT sender_type, sender_id, content FROM chat_messages WHERE conversation_id = ${opts.conversationId} ORDER BY created_at DESC LIMIT 20`); // 40 -> 20 (16/12/2026, custo)
     // A IA le a conversa inteira recente antes de entrar. O que um ATENDENTE HUMANO escreveu
     // vai marcado, para ela saber o que ja foi combinado com o cliente e seguir dali.
     const hist = (h.rows || []).reverse().map((m: any) => {
