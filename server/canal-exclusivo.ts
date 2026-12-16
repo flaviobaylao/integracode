@@ -153,6 +153,7 @@ export async function numerosDoUsuario(userId: string | null | undefined, role?:
 
 export function registerCanalExclusivo(app: any, authenticateUser: any) {
   garantir().catch((e) => console.error("[CANAL-EXCLUSIVO] init", e?.message || e));
+  import("./trocar-numero").then((m) => m.registerTrocarNumero(app, authenticateUser)).catch((e) => console.error("[TROCAR-NUMERO] init", e?.message || e));
   app.get("/api/chat/meus-numeros", authenticateUser, async (req: any, res: any) => {
     const u = req.currentUser || {};
     res.json({ numeros: await numerosDoUsuario(u.id, u.role) });

@@ -1112,6 +1112,7 @@ export default function IntegraChat() {
                       ? <><span>·</span><span className="truncate font-medium text-gray-700" title="Contato / comprador" data-testid="contato-topo">{contatoConversa(conv)}</span></>
                       : !celular && <><span>·</span><button onClick={() => setPainelContato(true)} className="text-[#3b5bdb] hover:underline whitespace-nowrap" title="Informar o nome do comprador" data-testid="contato-topo-vazio">sem contato</button></>}
                     <span>·</span><span className="truncate">{nomeCanal(conv.channelPhone)}</span>
+                    <TrocarNumero convId={conv.id} />
                     {!celular && <>
                     {(etiquetasPorConversa[conv.id] || []).map(id => etiquetaPorId[id]).filter(Boolean).map((e: any) =>
                       <span key={e.id} className="px-1.5 rounded border text-[10px]" style={{ borderColor: e.color, color: e.color }}>{e.name}</span>)}
@@ -1797,5 +1798,63 @@ function AcoesMensagem({ m, conversas, nomeConversa, atual, onEncaminhar, onCopi
         </PopoverContent>
       </Popover>
     </div>
+  );
+}
+
+// TROCAR NUMERO (16/12/2026): o atendente passa a falar com o cliente por outro numero, sem
+// perder o historico. Lista so os numeros que ele pode usar; os fora do ar aparecem com o motivo.
+function TrocarNumero({ convId }: { convId: string }) {
+  const { toast } = useToast();
+  const [aberto, setAberto] = useState(false);
+  const { data, isLoading, error } = useQuery<any>({
+    queryKey: ["/api/integra-chat/conversations", convId, "numeros"],
+    queryFn: async () => {
+      const r = await fetch(`/api/integra-chat/conversations/${convId}/numeros`, { credentials: "include" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d?.error || `Erro ${r.status}`);
+      return d;
+    },
+    enabled: aberto, staleTime: 0,
+  });
+  const trocar = useMutation({
+    mutationFn: async (telefone: string) => {
+      const r = await fetch(`/api/integra-chat/conversations/${convId}/trocar-numero`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ telefone }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d?.success === false) throw new Error(d?.error || `Erro ${r.status}`);
+      return d;
+    },
+    onSuccess: (d: any) => {
+      setAberto(false);
+      toast({ title: d?.semMudanca ? "A conversa já está neste número" : `Conversa passou para o número ${d.canal}` });
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/conversations"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/integra-chat/conversations", convId] });
+    },
+    onError: (e: any) => toast({ title: "Não trocou o número", description: e.message, variant: "destructive" }),
+  });
+  const numeros: any[] = data?.numeros || [];
+  return (
+    <Popover open={aberto} onOpenChange={setAberto}>
+      <PopoverTrigger asChild>
+        <button className="text-gray-400 hover:text-[#3b5bdb] shrink-0" title="Trocar número" data-testid="trocar-numero" onClick={e => e.stopPropagation()}>
+          <ArrowRightLeft className="h-3.5 w-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 p-2" onClick={e => e.stopPropagation()}>
+        <div className="text-xs font-semibold mb-1">Trocar número da conversa</div>
+        <div className="text-[11px] text-gray-500 mb-2">O histórico continua. As próximas mensagens saem pelo número escolhido, mesmo se o cliente responder no antigo.</div>
+        {isLoading && <div className="text-xs text-gray-400 flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Carregando…</div>}
+        {error && <div className="text-xs text-red-600">{(error as any).message}</div>}
+        <div className="space-y-1">
+          {numeros.map((n: any) => (
+            <button key={n.canal} disabled={!n.disponivel || n.atual || trocar.isPending} onClick={() => trocar.mutate(n.telefone)}
+              className="w-full text-left px-2 py-1.5 rounded border text-xs hover:bg-gray-50 disabled:opacity-60 disabled:hover:bg-transparent" data-testid={`trocar-numero-${n.canal}`}>
+              <div className="font-medium flex items-center gap-1">{n.nome}{n.atual && <span className="text-[10px] text-green-700">(atual)</span>}</div>
+              {!n.disponivel && !n.atual && <div className="text-[10px] text-gray-500">Indisponível: {n.motivo}</div>}
+            </button>
+          ))}
+          {!isLoading && !error && numeros.length === 0 && <div className="text-xs text-gray-400">Nenhum número disponível para você.</div>}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
