@@ -28,7 +28,7 @@ export const TUYA_ACCESS_ID = ACCESS_ID;
 /** Código Tuya quando a assinatura do IoT Core (trial) venceu — renovar em Cloud › Service API › IoT Core › Extend Trial. */
 export const TUYA_CODE_TRIAL_EXPIRED = 28841002;
 /** Códigos de token inválido/expirado — basta relogar. */
-const TOKEN_ERROR_CODES = new Set([1010, 1011, 1012, 1013, 1004]);
+const TOKEN_ERROR_CODES = new Set([1010, 1011, 1012, 1013]);   // 1004 (sign invalid) NÃO é token: relogar só gastaria cota
 
 export class TuyaError extends Error {
   code: number;
@@ -179,7 +179,8 @@ export async function tuyaBatchStatus(deviceIds: string[]): Promise<Record<strin
   const out: Record<string, { code: string; value: any }[]> = {};
   for (let i = 0; i < deviceIds.length; i += 20) {
     const ids = deviceIds.slice(i, i + 20);
-    const r: any = await tuyaCall('GET', `/v1.0/iot-03/devices/status?device_ids=${encodeURIComponent(ids.join(','))}`);
+    // IDs separados por vírgula SEM percent-encoding: a Tuya assina a query crua e devolve 1004 'sign invalid' com %2C.
+    const r: any = await tuyaCall('GET', `/v1.0/iot-03/devices/status?device_ids=${ids.join(',')}`);
     for (const d of (r || [])) out[String(d.id)] = (d.status || []).map((x: any) => ({ code: String(x.code), value: x.value }));
   }
   return out;
