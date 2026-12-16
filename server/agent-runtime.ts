@@ -1618,6 +1618,7 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
     // Retomada do dialogo (ia-reengajar.ts): so escreve, nao executa nenhuma ferramenta.
     if ((ctx as any)?.semFerramentas) tools = undefined;
     const usedTools: string[] = [];
+    const _textoAntes: string[] = [];
     // Buraco 7: o custo de UMA resposta e a soma de TODAS as rodadas de tool-use.
     // Medir so a ultima subestimaria em ate 4x nas conversas que usam ferramenta.
     const _uso = async (modelo: string) => {
@@ -1635,18 +1636,25 @@ export async function generateAgentReply(agentId: string, messages: Array<{ role
       const content = j.content || [];
       const toolUses = content.filter((c: any) => c.type === 'tool_use');
       if (j.stop_reason === 'tool_use' && toolUses.length && ctx) {
+        // Texto que o modelo escreve JUNTO com a chamada de ferramenta (ex.: responde "os mais
+        // pedidos sao X e Y" e chama enviar_material) era DESCARTADO: so o texto da ultima rodada
+        // ia ao cliente, que recebia so a continuacao ("Disponiveis em 350 e 900 ml...") sem a
+        // resposta. Agora esse texto e guardado e sai antes do texto final (16/12/2026).
+        const _txtRodada = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n').trim();
+        if (_txtRodada) _textoAntes.push(_txtRodada);
         conv.push({ role: 'assistant', content });
         const results: any[] = [];
         for (const tu of toolUses) { usedTools.push(tu.name); const out = await execTool(tu.name, tu.input || {}, ctx); results.push({ type: 'tool_result', tool_use_id: tu.id, content: out }); }
         conv.push({ role: 'user', content: results });
         continue;
       }
-      const reply = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n').trim();
+      const _final = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n').trim();
+      const reply = [..._textoAntes, _final].filter(Boolean).join('\n\n').trim();
       await _registrar(model, usedTools, true);
       return { ok: true, reply, model, usedTools, uso: await _uso(model) };
     }
     await _registrar(model, usedTools, true, 'limite de 4 rodadas de ferramenta atingido');
-    return { ok: true, reply: '', model, usedTools, uso: await _uso(model) };
+    return { ok: true, reply: _textoAntes.join('\n\n').trim(), model, usedTools, uso: await _uso(model) };
   } catch (e: any) {
     await _registrar('', [], false, e?.message || String(e));
     return { ok: false, error: e?.message || String(e) };
