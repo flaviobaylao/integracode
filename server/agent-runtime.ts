@@ -69,8 +69,20 @@ const MATERIAIS_CAMPANHA: Record<string, { arquivo: string; legenda: string }> =
   card_revenda: { arquivo: 'card-revenda.jpg', legenda: 'Honest para o seu comercio: 8 sabores, 350 ml e 900 ml, entrega semanal.' },
   tabela_revenda: { arquivo: 'tabela-revenda.jpg', legenda: 'Tabela de precos Honest para revenda (PJ) em Goiania.' },
 };
+// FOTOS DOS PRODUTOS (15/12/2026, enviadas pelo Flavio): garrafa 350 ml de cada sabor, em
+// client/public/campanhas/produtos. Varias versoes por sabor: sai uma que ainda nao foi enviada.
+const FOTOS_PRODUTO: Record<string, string[]> = {
+  foto_acerola: ['acerola-1', 'acerola-2', 'acerola-3'],
+  foto_frutas_vermelhas: ['frutas-vermelhas-1', 'frutas-vermelhas-2', 'frutas-vermelhas-3'],
+  foto_limonada: ['limonada-1', 'limonada-2', 'limonada-3'],
+  foto_maracuja: ['maracuja-1'],
+  foto_morango_limao: ['morango-limao-1'],
+  foto_morango_maracuja: ['morango-maracuja-1', 'morango-maracuja-2'],
+  foto_pink_lemonade: ['pink-lemonade-1', 'pink-lemonade-2', 'pink-lemonade-3'],
+  foto_uva: ['uva-1'],
+};
 const _materialEnviado = new Map<string, number>();
-TOOL_DEFS.push({ name: 'enviar_material', description: 'ENVIA uma IMAGEM pronta ao cliente pelo chat. SEPARE SEMPRE CONSUMIDOR de REVENDEDOR. CONSUMIDOR FINAL (pessoa fisica, para casa): material="card" (card do produto: 100% suco, pedido minimo R$ 80, taxa de entrega R$ 10, cupom de 1a compra) e material="tabela" (precos de consumidor). REVENDEDOR (comercio/PJ: padaria, cafeteria, mercadinho, lanchonete, conveniencia, restaurante, academia etc., ou quem chegou pelo anuncio de revenda): material="card_revenda" (geladeira com os 8 sabores, selos e 2 tamanhos) e material="tabela_revenda" (precos de revenda PJ Goiania, pedido minimo R$ 200). NUNCA envie tabela de consumidor para revendedor nem tabela de revenda para consumidor. Se nao souber o perfil, faca SO essa pergunta ("e para voce/sua casa ou para revender no seu comercio?") e envie na resposta seguinte — nao pergunte comercio, bairro ou cidade antes de passar o preco. Cliente (consumidor ou revendedor) que ja disse estar fora de Goiania/Aparecida: quem vende e o distribuidor Amorix (ver REGRAS FIXAS); NAO envie tabela nem precos. Pedido minimo: consumidor R$ 80, revendedor R$ 200. Envie no inicio do atendimento de quem veio do anuncio e SEMPRE que pedirem precos, tabela ou catalogo: preco se passa por esta imagem, NUNCA digitando lista de precos no texto (nem "a confirmar") Nunca pergunte se pode enviar: envie direto, na mesma resposta. Cada material sai no maximo 1 vez por conversa. Depois de enviar, NAO repita o conteudo da imagem por escrito; siga com uma pergunta curta.', input_schema: { type: 'object', properties: { material: { type: 'string', enum: ['card', 'tabela', 'card_revenda', 'tabela_revenda'], description: 'qual imagem enviar' } }, required: ['material'] } });
+TOOL_DEFS.push({ name: 'enviar_material', description: 'ENVIA uma IMAGEM pronta ao cliente pelo chat. SEPARE SEMPRE CONSUMIDOR de REVENDEDOR. CONSUMIDOR FINAL (pessoa fisica, para casa): material="card" (card do produto: 100% suco, pedido minimo R$ 80, taxa de entrega R$ 10, cupom de 1a compra) e material="tabela" (precos de consumidor). REVENDEDOR (comercio/PJ: padaria, cafeteria, mercadinho, lanchonete, conveniencia, restaurante, academia etc., ou quem chegou pelo anuncio de revenda): material="card_revenda" (geladeira com os 8 sabores, selos e 2 tamanhos) e material="tabela_revenda" (precos de revenda PJ Goiania, pedido minimo R$ 200). NUNCA envie tabela de consumidor para revendedor nem tabela de revenda para consumidor. Se nao souber o perfil, faca SO essa pergunta ("e para voce/sua casa ou para revender no seu comercio?") e envie na resposta seguinte — nao pergunte comercio, bairro ou cidade antes de passar o preco. Cliente (consumidor ou revendedor) que ja disse estar fora de Goiania/Aparecida: quem vende e o distribuidor Amorix (ver REGRAS FIXAS); NAO envie tabela nem precos. Pedido minimo: consumidor R$ 80, revendedor R$ 200. Envie no inicio do atendimento de quem veio do anuncio e SEMPRE que pedirem precos, tabela ou catalogo: preco se passa por esta imagem, NUNCA digitando lista de precos no texto (nem "a confirmar") Nunca pergunte se pode enviar: envie direto, na mesma resposta. Cada material sai no maximo 1 vez por conversa. Depois de enviar, NAO repita o conteudo da imagem por escrito; siga com uma pergunta curta. MAIS INFORMACOES / SABORES / CARDAPIO / CATALOGO: em vez de escrever listas longas, envie o card (consumidor: "card"; revendedor: "card_revenda"). FOTOS: quando pedirem foto, quiserem ver a embalagem ou um sabor, ou para apresentar um sabor, envie material="foto_<sabor>" (foto_acerola, foto_frutas_vermelhas, foto_limonada, foto_maracuja, foto_morango_limao, foto_morango_maracuja, foto_pink_lemonade, foto_uva) — no maximo 3 fotos por resposta. As fotos mostram a garrafa de 350 ml. NUNCA diga que nao consegue enviar fotos.', input_schema: { type: 'object', properties: { material: { type: 'string', enum: ['card', 'tabela', 'card_revenda', 'tabela_revenda', 'foto_acerola', 'foto_frutas_vermelhas', 'foto_limonada', 'foto_maracuja', 'foto_morango_limao', 'foto_morango_maracuja', 'foto_pink_lemonade', 'foto_uva'], description: 'qual imagem enviar' } }, required: ['material'] } });
 TOOL_DEFS.push({ name: 'salvar_dados_cliente', description: 'Guarda o que o cliente contou sobre ELE e o estabelecimento, para as proximas conversas: nome de quem escreve (nome_contato), cargo/funcao, e qualquer informacao util e duradoura (quem recebe as entregas, melhor horario/dia de entrega, como prefere pagar, preferencias de produto, outro contato da empresa). Use na hora em que o cliente disser. NAO use para pedidos, titulos, pagamentos ou notas fiscais (isso ja esta no sistema). Nao avise o cliente que anotou.', input_schema: { type: 'object', properties: { nome_contato: { type: 'string', description: 'nome da pessoa que esta escrevendo, se ela disse' }, cargo: { type: 'string', description: 'cargo ou funcao dela no estabelecimento (dono, gerente, compras...), se disse' }, informacao: { type: 'string', description: 'uma informacao util e duradoura, em uma frase curta' } }, required: [] } });
 TOOL_DEFS.push({ name: 'registrar_indicacao', description: 'Registra a INDICAÇÃO de outro comércio feita pelo cliente desta conversa (programa: R$ 30 de desconto para quem indica e R$ 30 para o indicado no primeiro pedido). Use quando o cliente mandar o nome e o WhatsApp de um estabelecimento. O sistema cria o lead para o vendedor, gera o cupom e já manda a primeira mensagem ao indicado — você só confirma ao cliente que a indicação foi registrada e que o desconto dele é liberado quando o indicado fizer o primeiro pedido.', input_schema: { type: 'object', properties: { nome_estabelecimento: { type: 'string', description: 'nome do comércio indicado' }, telefone: { type: 'string', description: 'WhatsApp do indicado, com DDD' }, contato: { type: 'string', description: 'nome da pessoa de contato, se informado' }, cidade: { type: 'string', description: 'cidade do indicado, se informada' } }, required: ['nome_estabelecimento', 'telefone'] } });
 
@@ -91,7 +103,7 @@ const ORDER_TOOL: any = {
       bairro: { type: 'string' },
       cidade: { type: 'string' },
       cep: { type: 'string' },
-      forma_pagamento: { type: 'string', description: 'SO para cliente que NUNCA comprou: pix, dinheiro, cartão, boleto ou a prazo. Cliente que ja comprou: omita — o sistema usa a do ultimo pedido (so envie se o cliente pedir para mudar).' },
+      forma_pagamento: { type: 'string', description: 'SO para cliente que NUNCA comprou. Consumidor final: SO pix ou cartão. Revendedor: pix, dinheiro, cartão, boleto ou a prazo. Cliente que ja comprou: omita — o sistema usa a do ultimo pedido (so envie se o cliente pedir para mudar).' },
       dia_entrega: { type: 'string', description: 'NAO pergunte: a entrega segue a rota do cliente. Envie so se o proprio cliente pediu um dia especifico.' },
       horario: { type: 'string' },
       observacoes: { type: 'string' },
@@ -469,10 +481,22 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
       if (!row) return 'Nenhum débito vencido encontrado para este cliente.';
       return `Débitos em aberto: total ${brl(row.total_amount)}; atraso máximo ${row.max_days_overdue || 0} dias.`;
     }
+    if (name === 'enviar_material' && FOTOS_PRODUTO[String(input?.material || '').trim()]) {
+      const qual = String(input?.material || '').trim();
+      if (!ctx?.sendImage) return 'Este canal nao envia imagem. Descreva o sabor em uma frase curta.';
+      const base = String(ctx?.conversationId || ctx?.phone || '') + ':' + qual + ':';
+      const opcoes = FOTOS_PRODUTO[qual];
+      const livre = opcoes.find(f => !_materialEnviado.has(base + f));
+      if (!livre) return `As fotos de ${qual.replace('foto_', '').replace(/_/g, ' ')} ja foram enviadas nesta conversa. Nao envie de novo; siga o atendimento.`;
+      const r: any = await ctx.sendImage(`${APP_URL}/campanhas/produtos/foto-${livre}.jpg`);
+      if (r && r.success === false) return `Nao consegui enviar a foto (${String(r.error || 'erro').slice(0, 80)}). Siga por texto, curto.`;
+      _materialEnviado.set(base + livre, Date.now());
+      return `OK: a foto (${qual}, garrafa de 350 ml) JA FOI ENVIADA. Nao descreva a imagem; o sabor tambem existe em 900 ml.`;
+    }
     if (name === 'enviar_material') {
       const qual = String(input?.material || '').trim();
       const m = MATERIAIS_CAMPANHA[qual];
-      if (!m) return 'Material invalido. Use "card", "tabela", "card_revenda" ou "tabela_revenda".';
+      if (!m) return 'Material invalido. Use "card", "tabela", "card_revenda", "tabela_revenda" ou uma foto: ' + Object.keys(FOTOS_PRODUTO).join(', ') + '.';
       const chave = String(ctx?.conversationId || ctx?.phone || '') + ':' + qual;
       const antes = _materialEnviado.get(chave);
       if (antes && Date.now() - antes < 7 * 24 * 3600e3) return `O ${qual} ja foi enviado nesta conversa. Nao envie de novo; siga o atendimento.`;
@@ -1743,6 +1767,13 @@ export async function maybeRunAgent(opts: { phone: string; conversationId: strin
       }
     } catch {}
     const gen = await generateAgentReply(chosenId, hist, ctx);
+    // Resposta VAZIA nao e falha (15/12/2026, casos Eduardo "😉" e Leonardo): o modelo so usou uma
+    // ferramenta ou viu que nao havia o que responder (cliente mandou "ok", emoji, despedida). Antes
+    // isso disparava "atendimento automatico indisponivel" ao cliente + rodizio + aviso a coordenacao.
+    if (gen.ok && !String(gen.reply || '').trim()) {
+      await _t('agente:sem_texto', (gen.usedTools || []).join(',') || 'nada a responder');
+      return;
+    }
     if (!gen.ok || !gen.reply) {
       await _t('agente:modelo_sem_resposta', gen.error || 'resposta vazia');
       // O cliente nao pode ficar no vacuo: aviso fixo (sem modelo), handoff para humano

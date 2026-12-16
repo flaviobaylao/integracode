@@ -123,12 +123,12 @@ function instrucao(tentativa: number, comDesconto: boolean): string {
   const base = '[INSTRUÇÃO INTERNA DO SISTEMA — NÃO é mensagem do cliente] O cliente parou de responder. ';
   const regras = ' Escreva só o texto da mensagem, curta (1 a 3 frases), natural e comercial, chamando pelo nome se souber. Não diga que é mensagem automática nem que ele sumiu. Não use ferramentas. Se a conversa já terminou (pedido registrado, cliente se despediu, disse que não quer, ou pediu para não receber mensagens), responda exatamente: NADA';
   if (tentativa === 1) {
-    return base + 'Retome o diálogo de onde parou para trazê-lo de volta: por exemplo, perguntar se ficou alguma dúvida, sugerir a opção que combina com o que ele perguntou ou pedir o dado que falta para o pedido. NÃO ofereça desconto.' + regras;
+    return base + 'Retome o diálogo de onde parou para trazê-lo de volta: por exemplo, perguntar se ficou alguma dúvida, sugerir a opção que combina com o que ele perguntou ou pedir o dado que falta para o pedido. Não fale de desconto, preço especial ou política de descontos.' + regras;
   }
   if (comDesconto) {
     return base + 'Ele é cliente NOVO (nunca comprou). Ofereça, como uma conquista especial para ele, 10% de desconto nesta PRIMEIRA compra — conte de forma comercial que você conseguiu isso excepcionalmente para fazer dele cliente da Honest. Exemplo do tom: "Jaque, para fazer de você nossa cliente, consegui excepcionalmente 10% de desconto nessa sua primeira compra! Quer que eu já monte o pedido?". Não cite código de cupom. É a única vez que você oferece desconto.' + regras;
   }
-  return base + 'Faça uma última retomada gentil, deixando a porta aberta (ex.: "fico à disposição quando quiser fazer seu pedido"). NÃO ofereça desconto.' + regras;
+  return base + 'Faça uma última retomada gentil, deixando a porta aberta (ex.: "fico à disposição quando quiser fazer seu pedido"). Não fale de desconto, preço especial ou política de descontos.' + regras;
 }
 
 export async function reengajarTick(): Promise<{ ran: boolean; enviadas: number; detalhes: any[] }> {
@@ -187,7 +187,14 @@ export async function reengajarTick(): Promise<{ ran: boolean; enviadas: number;
         const agente = c.agente || await getSetting('agents_default', 'sdr');
         // ctx sem sendText: a retomada não executa ação nenhuma, só escreve.
         const gen = await generateAgentReply(agente, hist, { conversationId: c.id, phone, channel: 'whatsapp', semFerramentas: true });
-        const texto = String(gen.reply || '').trim();
+        let texto = String(gen.reply || '').trim();
+        // A oferta de 10% PRECISA sair (15/12/2026: o modelo recebia a ordem e ignorava, por causa da
+        // regra geral "a IA nao da desconto"). Sem "10%" no texto, vai a frase padrao do Flavio.
+        if (comDesconto && texto && !/^NADA\.?$/i.test(texto) && !/10\s*%/.test(texto)) {
+          let nome = '';
+          try { const { contatoDoTelefone } = await import('./ia-contato'); nome = String((await contatoDoTelefone(phone)) || '').trim().split(/\s+/)[0] || ''; } catch {}
+          texto = (nome ? nome + ', p' : 'P') + 'ara fazer de você nosso cliente, consegui excepcionalmente *10% de desconto* nessa sua primeira compra! 🎉 Quer que eu já monte o seu pedido?';
+        }
         if (!gen.ok || !texto || /^NADA\.?$/i.test(texto) || texto.length > 700) {
           detalhes.push({ conv: c.id, tentativa, pulou: gen.ok ? (texto ? 'NADA/longa' : 'vazia') : gen.error });
           continue;

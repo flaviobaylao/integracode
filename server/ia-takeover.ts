@@ -97,6 +97,9 @@ export async function iaAssumeSozinha(conversationId: string, phone: string): Pr
       const allow = (await getSetting('agents_test_numbers', '')).split(/[,;\s]+/).map(x => x.replace(/\D/g, '')).filter(Boolean);
       if (!allow.includes(d)) return false;
     }
+    // EQUIPE NAO E CLIENTE (15/12/2026, caso Cinthia no 6422): telefone de usuario ativo do
+    // Integra (vendedores, coordenacao, admin) nao recebe resposta da IA.
+    if (await ehDaEquipe(phone)) return false;
     // FASE 0: mesma leitura de pausa que o resto do sistema (ver mkt-fase0.ts).
     { const { iaPausadaConsistente } = await import('./mkt-fase0');
       if (await iaPausadaConsistente(conversationId)) return false; } // ja transferida
@@ -106,6 +109,17 @@ export async function iaAssumeSozinha(conversationId: string, phone: string): Pr
     const av = await avaliarCanal(conversationId);
     return !!(av.ativo && av.iaAtiva && av.dentroHorario);
   } catch { return false; } // na duvida, mantem a fila humana de hoje
+}
+
+export async function ehDaEquipe(phone: string): Promise<boolean> {
+  const d = String(phone || '').replace(/\D/g, '');
+  if (d.length < 8) return false;
+  try {
+    const r: any = await db.execute(sql`SELECT 1 FROM users WHERE coalesce(is_active, true) = true
+      AND length(regexp_replace(coalesce(phone,''), '[^0-9]', '', 'g')) >= 8
+      AND right(regexp_replace(coalesce(phone,''), '[^0-9]', '', 'g'), 8) = right(${d}, 8) LIMIT 1`);
+    return !!r.rows?.length;
+  } catch { return false; }
 }
 
 // Um humano escreveu por ultimo nesta conversa? (mensagens da IA tem sender_id 'agent:%';
