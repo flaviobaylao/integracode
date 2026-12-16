@@ -491,7 +491,7 @@ export async function execTool(name: string, input: any, ctx: any): Promise<stri
       const r: any = await ctx.sendImage(`${APP_URL}/campanhas/produtos/foto-${livre}.jpg`);
       if (r && r.success === false) return `Nao consegui enviar a foto (${String(r.error || 'erro').slice(0, 80)}). Siga por texto, curto.`;
       _materialEnviado.set(base + livre, Date.now());
-      return `OK: a foto (${qual}, garrafa de 350 ml) JA FOI ENVIADA. Nao descreva a imagem. Se o cliente e consumidor, lembre em poucas palavras que para casa o sabor vem na garrafa de 900 ml.`;
+      return `OK: a foto (${qual}, garrafa de 350 ml) JA FOI ENVIADA. Nao descreva a imagem; o sabor tambem existe em 900 ml.`;
     }
     if (name === 'enviar_material') {
       const qual = String(input?.material || '').trim();
