@@ -190,6 +190,13 @@ export function registerIntegraChat(app: Express): void {
       if (isNaN(quando.getTime())) return res.status(400).json({ error: "Data e hora inválidas" });
       if (quando.getTime() < Date.now() + 60000) return res.status(400).json({ error: "Escolha um horário pelo menos 1 minuto à frente" });
       if (quando.getTime() > Date.now() + 90 * 864e5) return res.status(400).json({ error: "Agende para no máximo 90 dias" });
+      try {
+        const _cu: any = (req as any).currentUser;
+        const { podeNoCanal } = await import('./canal-exclusivo');
+        const _v = await podeNoCanal(String(req.params.id), _cu?.id, _cu?.role);
+        if (!_v.ok) return res.status(403).json({ error: _v.message || 'Conversa de número exclusivo', code: 'NUMERO_EXCLUSIVO' });
+      } catch {}
+
       const user = (req as any).currentUser || (req as any).user;
       await db.execute(sql`INSERT INTO integra_chat_agendadas (conversation_id, texto, enviar_em, criado_por, criado_por_nome)
         VALUES (${String(req.params.id)}, ${texto}, ${quando.toISOString()}::timestamptz, ${user?.id || null}, ${nomeUsuario(user)})`);

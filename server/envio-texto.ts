@@ -245,10 +245,12 @@ export async function enviarInterno(toPhone: string, texto: string): Promise<Env
            error: explicaFalha(ultimo, fila[0] || 'padrao') };
 }
 
-export function registerEnvioTexto(app: any) {
+export function registerEnvioTexto(app: any, authenticateUser?: any) {
+  const _auth = authenticateUser || ((_q: any, _s: any, n: any) => n());
   // Reenviar uma mensagem que nao chegou. Nao cria mensagem nova: reaproveita a que ja
   // esta na conversa e atualiza o status dela — assim o historico nao enche de repetidas.
-  app.post('/api/chat/messages/:id/reenviar', async (req: any, res: any) => {
+  // 17/12/2026: exige login e respeita numero exclusivo (antes nao tinha nenhuma checagem).
+  app.post('/api/chat/messages/:id/reenviar', _auth, async (req: any, res: any) => {
     try {
       const id = String(req.params.id || '');
       const m: any = await db.execute(sql`SELECT m.id, m.conversation_id, m.content, m.message_type, m.metadata,
@@ -257,6 +259,12 @@ export function registerEnvioTexto(app: any) {
         WHERE m.id = ${id} LIMIT 1`);
       const msg = m.rows?.[0];
       if (!msg) return res.status(404).json({ error: 'mensagem nao encontrada' });
+      try {
+        const cu: any = req.currentUser;
+        const { podeNoCanal } = await import('./canal-exclusivo');
+        const v = await podeNoCanal(String(msg.conversation_id), cu?.id, cu?.role);
+        if (!v.ok) return res.status(403).json({ error: v.message || 'Conversa de número exclusivo' });
+      } catch {}
       if (String(msg.message_type || 'text') !== 'text') {
         return res.status(400).json({ error: 'por enquanto so da para reenviar mensagem de texto' });
       }

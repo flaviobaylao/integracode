@@ -1029,7 +1029,7 @@ export function registerChatRoutes(app: Express): void {
   try { registerPromessaPagamento(app); }
   catch (e: any) { console.error('[PROMESSA-PGTO] nao registrado:', e?.message || e); }
   // Reenvio de mensagem que nao chegou + diagnostico de envios falhos.
-  try { registerEnvioTexto(app); }
+  try { registerEnvioTexto(app, authenticateUser); }
   catch (e: any) { console.error('[ENVIO-TEXTO] nao registrado:', e?.message || e); }
   // Retomada de contato: o unico caminho legitimo para falar fora da janela de 24h.
   try { registerRetomada(app); }
@@ -1546,6 +1546,13 @@ export function registerChatRoutes(app: Express): void {
   app.post("/api/chat/messages", authenticateUser, async (req, res) => {
     try {
       const validatedData = insertChatMessageSchema.parse(req.body);
+      // Numero exclusivo (17/12/2026): mesma regra do envio normal.
+      try {
+        const _cu: any = (req as any).currentUser;
+        const { podeNoCanal } = await import('./canal-exclusivo');
+        const _v = await podeNoCanal(String((validatedData as any).conversationId), _cu?.id, _cu?.role);
+        if (!_v.ok) return res.status(403).json({ error: _v.message || 'Conversa de número exclusivo', code: 'NUMERO_EXCLUSIVO' });
+      } catch {}
       const message = await storage.createChatMessage(validatedData);
       
       // If message is from agent/system, send via Evolution API
@@ -6571,6 +6578,12 @@ export function registerChatRoutes(app: Express): void {
       const { id } = req.params;
       const { toAgentId } = req.body;
       const currentUser = (req as any).currentUser;
+      try {
+        const _cu: any = (req as any).currentUser;
+        const { podeNoCanal } = await import('./canal-exclusivo');
+        const _v = await podeNoCanal(String(id), _cu?.id, _cu?.role);
+        if (!_v.ok) return res.status(403).json({ error: _v.message || 'Conversa de número exclusivo', code: 'NUMERO_EXCLUSIVO' });
+      } catch {}
       
       if (!toAgentId) {
         return res.status(400).json({ error: "toAgentId é obrigatório" });
