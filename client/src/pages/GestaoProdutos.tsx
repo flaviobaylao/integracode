@@ -55,7 +55,7 @@ interface ItemRow {
 const STAGE_LABELS: Record<string, string> = {
   bloqueado: 'Bloqueado', agendado: 'Agendado', pedido: 'Pedido', a_faturar: 'A Faturar',
   faturado: 'Faturado', impresso: 'Impresso', bsb: 'BSB', aguardando_rota_bsb: 'Ag. Rota BSB',
-  em_rota_bsb: 'Em Rota BSB', outras_cidades: 'Outras Cidades', aguardando_rota: 'Aguardando Rota',
+  em_rota_bsb: 'Em Rota BSB', anapolis: 'Anápolis', outras_cidades: 'Outras Cidades', aguardando_rota: 'Aguardando Rota',
   em_rota: 'Em Rota', entregue: 'Entregue',
 };
 

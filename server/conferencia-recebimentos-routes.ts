@@ -183,7 +183,7 @@ export function registerConferenciaRecebimentos(app: Express) {
           "Pedido de venda já entregue no pipeline, criado no período, sem recebível — entregue e não cobrado.",
           "alta",
           `FROM billing_pipeline bp
-             WHERE bp.stage IN ('faturado','impresso','aguardando_rota','em_rota','entregue','bsb','em_rota_bsb','agendado','outras_cidades','aguardando_rota_bsb')
+             WHERE bp.stage IN ('faturado','impresso','aguardando_rota','em_rota','entregue','bsb','em_rota_bsb','agendado','outras_cidades','aguardando_rota_bsb','anapolis')
                AND COALESCE(bp.operation_type,'venda') = 'venda'
                AND bp.created_at >= '${de}' AND bp.created_at < ${ateExcl}
                AND NOT EXISTS (SELECT 1 FROM receivables r WHERE (r.billing_pipeline_id = bp.id OR r.sales_card_id = bp.sales_card_id) AND r.deleted_at IS NULL)`,

@@ -59,6 +59,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   bsb: { label: "BSB", cls: "bg-violet-100 text-violet-800" },
   aguardando_rota: { label: "Aguardando rota", cls: "bg-orange-100 text-orange-800" },
   aguardando_rota_bsb: { label: "Aguardando rota BSB", cls: "bg-orange-100 text-orange-800" },
+  anapolis: { label: "Anápolis", cls: "bg-orange-100 text-orange-800" },
   outras_cidades: { label: "Outras cidades", cls: "bg-orange-100 text-orange-800" },
   em_rota: { label: "Em rota", cls: "bg-blue-100 text-blue-800" },
   em_rota_bsb: { label: "Em rota BSB", cls: "bg-blue-100 text-blue-800" },

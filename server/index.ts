@@ -3505,6 +3505,26 @@ app.post('/api/admin/checkin/max-dist', async (req: Request, res: Response) => {
   db.execute(sql`ALTER TYPE billing_pipeline_stage ADD VALUE IF NOT EXISTS 'outras_cidades'`).catch(() => {});
   // Etapa "Em Rota BSB": mesmo comportamento de "em_rota", separa as entregas de Brasília (motorista BARUC). Idempotente.
   db.execute(sql`ALTER TYPE billing_pipeline_stage ADD VALUE IF NOT EXISTS 'em_rota_bsb'`).catch(() => {});
+  // ANÁPOLIS (16/dez/2026): nova coluna do funil; as colunas BSB / Ag. Rota BSB / Em Rota BSB saíram.
+  // Os cards que estiverem nelas migram (bsb, aguardando_rota_bsb -> anapolis; em_rota_bsb -> em_rota)
+  // para não ficarem invisíveis. ADD VALUE precisa estar commitado antes do UPDATE: em sequência. Idempotente.
+  (async () => {
+    try {
+      await db.execute(sql`ALTER TYPE billing_pipeline_stage ADD VALUE IF NOT EXISTS 'anapolis'`);
+      const r: any = await db.execute(sql`
+        UPDATE billing_pipeline
+           SET stage = (CASE WHEN stage::text = 'em_rota_bsb' THEN 'em_rota' ELSE 'anapolis' END)::billing_pipeline_stage,
+               stage_history = COALESCE(stage_history, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+                 'stage', CASE WHEN stage::text = 'em_rota_bsb' THEN 'em_rota' ELSE 'anapolis' END,
+                 'changedAt', to_char(NOW() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD"T"HH24:MI:SS'),
+                 'changedBy', 'sistema (colunas BSB removidas)')),
+               updated_at = NOW()
+         WHERE stage::text IN ('bsb', 'aguardando_rota_bsb', 'em_rota_bsb')
+         RETURNING id`);
+      const n = r?.rows?.length || 0;
+      if (n) console.log(`[ANAPOLIS] ${n} card(s) das colunas BSB migrados (Anápolis / Em Rota)`);
+    } catch (e: any) { console.warn('[ANAPOLIS] migração das colunas BSB falhou:', e?.message); }
+  })();
   // Tipo de operacao Transferencia entre filiais (NF de transferencia). Idempotente.
   db.execute(sql`ALTER TYPE operation_type ADD VALUE IF NOT EXISTS 'transferencia'`).catch(() => {});
   // Boleto UNIFICADO: liga um boleto a varios titulos (contas a receber). Quando o

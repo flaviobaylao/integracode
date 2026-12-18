@@ -80,6 +80,7 @@ const STAGE_LABELS: Record<string, string> = {
   bsb: 'BSB',
   aguardando_rota_bsb: 'Ag. Rota BSB',
   em_rota_bsb: 'Em Rota BSB',
+  anapolis: 'Anápolis',
   outras_cidades: 'Outras Cidades',
   aguardando_rota: 'Aguardando Rota',
   em_rota: 'Em Rota',
@@ -90,7 +91,7 @@ const STAGE_LABELS: Record<string, string> = {
 // Ordem lógica do fluxo (do pedido até a entrega) — usada na ordenação por etapa.
 const STAGE_ORDER = [
   'bloqueado', 'agendado', 'pedido', 'a_faturar', 'faturado', 'impresso',
-  'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades',
+  'anapolis', 'bsb', 'aguardando_rota_bsb', 'em_rota_bsb', 'outras_cidades',
   'aguardando_rota', 'em_rota', 'entregue', 'lixeira',
 ];
 
@@ -104,6 +105,7 @@ const STAGE_BADGE: Record<string, string> = {
   bsb: 'bg-pink-100 text-pink-800 border-pink-200',
   aguardando_rota_bsb: 'bg-teal-100 text-teal-800 border-teal-200',
   em_rota_bsb: 'bg-sky-100 text-sky-800 border-sky-200',
+  anapolis: 'bg-teal-100 text-teal-800 border-teal-200',
   outras_cidades: 'bg-violet-100 text-violet-800 border-violet-200',
   aguardando_rota: 'bg-gray-100 text-gray-800 border-gray-200',
   em_rota: 'bg-indigo-100 text-indigo-800 border-indigo-200',
